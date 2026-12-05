@@ -52,6 +52,7 @@ import {
   slipRow,
 } from "@/components/app/ShopSlip";
 import { ListFooter } from "@/components/app/ListFooter";
+import { PAGE_SIZE } from "@/lib/paging";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -373,252 +374,277 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
           Customer tailoring records
         </Button>
       </div>
-      {records ? (
-        <p className="text-sm text-muted-foreground">
-          Look up saved tailoring details and measurements by customer, reference or bag number.
-        </p>
-      ) : (
-        <div className="flex flex-wrap gap-2" aria-label="Order views">
-          {(
-            [
-              ["", "All orders"],
-              ["today", "Due today"],
-              ["week", "Due this week"],
-              ["READY", "Ready for pickup"],
-              ["overdue", "Overdue"],
-              ["board", "Board"],
-            ] as const
-          ).map(([key, label]) => (
-            <Button
-              key={key}
-              size="sm"
-              type="button"
-              variant={status === key ? "default" : "outline"}
-              onClick={() => {
-                setStatus(key);
-                setPage(1);
-              }}
-            >
-              {label}
-            </Button>
-          ))}
-        </div>
-      )}
-      {status !== "board" ? (
-        <section className="rounded-xl border bg-card p-3">
-          <h2 className="mb-3 font-semibold">
-            {records ? "Customer tailoring records" : "Tailoring orders"}
+      <section
+        aria-labelledby="tailoring-list-heading"
+        className="min-w-0 overflow-hidden rounded-xl border bg-card"
+      >
+        <div className="space-y-3 border-b p-4">
+          <h2 id="tailoring-list-heading" className="font-semibold">
+            {records
+              ? "Customer tailoring records"
+              : status === "board"
+                ? "Tailoring board"
+                : "Tailoring orders"}
           </h2>
-          <div className="flex flex-wrap items-end gap-3">
-            <div className="relative w-full sm:w-64">
-              <Search
-                aria-hidden
-                className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground"
-              />
-              <Input
-                value={q}
-                onChange={(event) => {
-                  setQ(event.target.value);
-                  setPage(1);
-                }}
-                aria-label="Search tailoring"
-                placeholder="Search tailoring"
-                className="pl-9"
-              />
-            </div>
-            <label className="text-xs font-medium">
-              Date to filter
-              <select
-                className="mt-1 block h-9 rounded-md border bg-background px-2 text-sm"
-                aria-label="Date to filter"
-                value={dateMode}
-                onChange={(event) => {
-                  setDateMode(event.target.value === "ordered" ? "ordered" : "due");
-                  setPage(1);
-                }}
-              >
-                <option value="due">Due date</option>
-                <option value="ordered">Order date</option>
-              </select>
-            </label>
-            <label className="text-xs font-medium">
-              Date
-              <Input
-                className="mt-1"
-                type="date"
-                value={date}
-                onChange={(event) => {
-                  setDate(event.target.value);
-                  setMonth("");
-                  setYear("");
-                  setPage(1);
-                }}
-              />
-            </label>
-            <label className="text-xs font-medium">
-              Month
-              <select
-                className="mt-1 block h-9 rounded-md border bg-background px-2 text-sm"
-                aria-label="Month"
-                value={month}
-                onChange={(event) => {
-                  setMonth(event.target.value);
-                  setDate("");
-                  setPage(1);
-                }}
-              >
-                <option value="">All months</option>
-                {Array.from({ length: 12 }, (_, index) => (
-                  <option value={String(index + 1).padStart(2, "0")} key={index}>
-                    {new Intl.DateTimeFormat("en-IN", { month: "long", timeZone: "UTC" }).format(
-                      new Date(Date.UTC(2000, index, 1)),
-                    )}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="text-xs font-medium">
-              Year
-              <select
-                className="mt-1 block h-9 rounded-md border bg-background px-2 text-sm"
-                aria-label="Year"
-                value={year || (month ? String(currentYear) : "")}
-                onChange={(event) => {
-                  setYear(event.target.value);
-                  if (!event.target.value) setMonth("");
-                  setDate("");
-                  setPage(1);
-                }}
-              >
-                <option value="">All years</option>
-                {Array.from(
-                  { length: currentYear - 1998 },
-                  (_, index) => currentYear + 1 - index,
-                ).map((value) => (
-                  <option key={value} value={String(value)}>
-                    {value}
-                  </option>
-                ))}
-              </select>
-            </label>
-            {month || year || date ? (
-              <Button
-                size="sm"
-                type="button"
-                variant="ghost"
-                onClick={() => {
-                  setMonth("");
-                  setYear("");
-                  setDate("");
-                  setPage(1);
-                }}
-              >
-                Clear dates
-              </Button>
-            ) : null}
-            {orders.data ? (
-              <p className="ml-auto self-center text-sm text-muted-foreground">
-                {orders.data.total} {orders.data.total === 1 ? "record" : "records"}
-              </p>
-            ) : null}
-          </div>
-        </section>
-      ) : null}
-      {!records ? (
-        <div className="flex flex-wrap gap-3">
-          <Select
-            value={status || "all"}
-            onValueChange={(value) => {
-              setStatus(value === "all" ? "" : value);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger aria-label="Filter tailoring status" className="w-52">
-              <SelectValue placeholder="Due soon" />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="board">Board</SelectItem>
-              <SelectItem value="overdue">Past the delivery date</SelectItem>
-              <SelectItem value="today">Due today</SelectItem>
-              <SelectItem value="week">This week</SelectItem>
-              <SelectItem value="soon">Due soon</SelectItem>
-              <SelectItem value="all">All statuses</SelectItem>
-              {STITCHING_STATUSES.map((item) => (
-                <SelectItem key={item} value={item}>
-                  {item === "PENDING"
-                    ? "All pending"
-                    : item === "TRIAL"
-                      ? "Trial"
-                      : item === "READY"
-                        ? "Ready"
-                        : item === "DELIVERED"
-                          ? "Delivered"
-                          : item}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
           {status !== "board" ? (
-            <Select
-              value={
-                activeSort?.column === "ordered_on"
-                  ? activeSort.direction
-                  : sort?.column === "bag_no" || sort?.column === "product"
-                    ? sort.column
-                    : sort
-                      ? "column"
-                      : "due"
-              }
-              onValueChange={(value) => {
-                setSort(
-                  value === "bag_no" || value === "product"
-                    ? { column: value, direction: "asc" }
-                    : value === "due"
-                      ? null
-                      : { column: "ordered_on", direction: value === "asc" ? "asc" : "desc" },
-                );
-                setPage(1);
-              }}
-            >
-              <SelectTrigger aria-label="Sort orders" className="w-44">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="desc">Newest first</SelectItem>
-                <SelectItem value="asc">Oldest first</SelectItem>
-                <SelectItem value="bag_no">Bag number</SelectItem>
-                <SelectItem value="product">Garment</SelectItem>
-                {dueFilter ? <SelectItem value="due">Due date first</SelectItem> : null}
-                {sort && !["ordered_on", "bag_no", "product"].includes(sort.column) ? (
-                  <SelectItem value="column" disabled>
-                    Column sort
-                  </SelectItem>
-                ) : null}
-              </SelectContent>
-            </Select>
+            <div className="flex flex-wrap items-center gap-2 sm:gap-3">
+              <div className="relative w-full sm:min-w-44 sm:flex-1">
+                <Search
+                  aria-hidden
+                  className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground"
+                />
+                <Input
+                  value={q}
+                  onChange={(event) => {
+                    setQ(event.target.value);
+                    setPage(1);
+                  }}
+                  aria-label="Search tailoring"
+                  placeholder="Search tailoring"
+                  className="pl-9"
+                />
+              </div>
+              {!records ? (
+                <div
+                  role="group"
+                  aria-label="Date to filter"
+                  className="inline-flex rounded-md bg-muted p-0.5"
+                >
+                  {(
+                    [
+                      ["due", "Due date"],
+                      ["ordered", "Order date"],
+                    ] as const
+                  ).map(([mode, label]) => (
+                    <Button
+                      key={mode}
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      aria-pressed={dateMode === mode}
+                      className="h-8 px-2.5 aria-pressed:bg-background aria-pressed:text-primary aria-pressed:shadow-sm"
+                      onClick={() => {
+                        setDateMode(mode);
+                        setPage(1);
+                      }}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+              ) : null}
+              <label>
+                <span className="sr-only">Date</span>
+                <Input
+                  className="w-36"
+                  type="date"
+                  value={date}
+                  onChange={(event) => {
+                    setDate(event.target.value);
+                    setMonth("");
+                    setYear("");
+                    setPage(1);
+                  }}
+                />
+              </label>
+              <label>
+                <span className="sr-only">Month</span>
+                <select
+                  className="h-9 rounded-md border bg-background px-2 text-sm"
+                  aria-label="Month"
+                  value={month}
+                  onChange={(event) => {
+                    setMonth(event.target.value);
+                    setDate("");
+                    setPage(1);
+                  }}
+                >
+                  <option value="">All months</option>
+                  {Array.from({ length: 12 }, (_, index) => (
+                    <option value={String(index + 1).padStart(2, "0")} key={index}>
+                      {new Intl.DateTimeFormat("en-IN", { month: "long", timeZone: "UTC" }).format(
+                        new Date(Date.UTC(2000, index, 1)),
+                      )}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                <span className="sr-only">Year</span>
+                <select
+                  className="h-9 rounded-md border bg-background px-2 text-sm"
+                  aria-label="Year"
+                  value={year || (month ? String(currentYear) : "")}
+                  onChange={(event) => {
+                    setYear(event.target.value);
+                    if (!event.target.value) setMonth("");
+                    setDate("");
+                    setPage(1);
+                  }}
+                >
+                  <option value="">All years</option>
+                  {Array.from(
+                    { length: currentYear - 1998 },
+                    (_, index) => currentYear + 1 - index,
+                  ).map((value) => (
+                    <option key={value} value={String(value)}>
+                      {value}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              {month || year || date ? (
+                <Button
+                  size="sm"
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setMonth("");
+                    setYear("");
+                    setDate("");
+                    setPage(1);
+                  }}
+                >
+                  Clear dates
+                </Button>
+              ) : null}
+              {orders.data ? (
+                <p
+                  className="ml-auto whitespace-nowrap text-sm text-muted-foreground"
+                  aria-live="polite"
+                >
+                  {orders.data.total} {orders.data.total === 1 ? "record" : "records"}
+                </p>
+              ) : null}
+            </div>
+          ) : null}
+          {!records ? (
+            <details open={status === "board" || undefined} className="text-sm">
+              <summary className="w-fit cursor-pointer rounded-sm text-muted-foreground hover:text-foreground">
+                More filters{status && status !== "board" ? " · status filter active" : ""}
+              </summary>
+              <div className="mt-3 space-y-3">
+                <div className="flex flex-wrap gap-2" aria-label="Order views">
+                  {(
+                    [
+                      ["", "All orders"],
+                      ["today", "Due today"],
+                      ["week", "Due this week"],
+                      ["READY", "Ready for pickup"],
+                      ["overdue", "Overdue"],
+                      ["board", "Board"],
+                    ] as const
+                  ).map(([key, label]) => (
+                    <Button
+                      key={key}
+                      size="sm"
+                      type="button"
+                      variant={status === key ? "default" : "outline"}
+                      onClick={() => {
+                        setStatus(key);
+                        setPage(1);
+                      }}
+                    >
+                      {label}
+                    </Button>
+                  ))}
+                </div>
+                <div className="flex flex-wrap gap-3">
+                  <Select
+                    value={status || "all"}
+                    onValueChange={(value) => {
+                      setStatus(value === "all" ? "" : value);
+                      setPage(1);
+                    }}
+                  >
+                    <SelectTrigger aria-label="Filter tailoring status" className="w-52">
+                      <SelectValue placeholder="Due soon" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="board">Board</SelectItem>
+                      <SelectItem value="overdue">Past the delivery date</SelectItem>
+                      <SelectItem value="today">Due today</SelectItem>
+                      <SelectItem value="week">This week</SelectItem>
+                      <SelectItem value="soon">Due soon</SelectItem>
+                      <SelectItem value="all">All statuses</SelectItem>
+                      {STITCHING_STATUSES.map((item) => (
+                        <SelectItem key={item} value={item}>
+                          {item === "PENDING"
+                            ? "All pending"
+                            : item === "TRIAL"
+                              ? "Trial"
+                              : item === "READY"
+                                ? "Ready"
+                                : item === "DELIVERED"
+                                  ? "Delivered"
+                                  : item}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {status !== "board" ? (
+                    <Select
+                      value={
+                        activeSort?.column === "ordered_on"
+                          ? activeSort.direction
+                          : sort?.column === "bag_no" || sort?.column === "product"
+                            ? sort.column
+                            : sort
+                              ? "column"
+                              : "due"
+                      }
+                      onValueChange={(value) => {
+                        setSort(
+                          value === "bag_no" || value === "product"
+                            ? { column: value, direction: "asc" }
+                            : value === "due"
+                              ? null
+                              : {
+                                  column: "ordered_on",
+                                  direction: value === "asc" ? "asc" : "desc",
+                                },
+                        );
+                        setPage(1);
+                      }}
+                    >
+                      <SelectTrigger aria-label="Sort orders" className="w-44">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="desc">Newest first</SelectItem>
+                        <SelectItem value="asc">Oldest first</SelectItem>
+                        <SelectItem value="bag_no">Bag number</SelectItem>
+                        <SelectItem value="product">Garment</SelectItem>
+                        {dueFilter ? <SelectItem value="due">Due date first</SelectItem> : null}
+                        {sort && !["ordered_on", "bag_no", "product"].includes(sort.column) ? (
+                          <SelectItem value="column" disabled>
+                            Column sort
+                          </SelectItem>
+                        ) : null}
+                      </SelectContent>
+                    </Select>
+                  ) : null}
+                </div>
+              </div>
+            </details>
           ) : null}
         </div>
-      ) : null}
-      {orders.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
-      {orders.error instanceof Error ? (
-        <p className="text-sm text-destructive">{orders.error.message}</p>
-      ) : null}
-      {status === "board" ? <StitchingBoard onOpen={onOpen} /> : null}
-      {status !== "board" && !orders.isLoading && rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">
-          {records ? "No customer tailoring records match." : "No tailoring orders match."}
-        </p>
-      ) : null}
-      {status === "board" ? null : (
-        <ListFooter
-          page={page}
-          total={orders.data?.total ?? 0}
-          shown={rows.length}
-          onPage={setPage}
-        />
-      )}
-      {status !== "board" && rows.length > 0 ? (
-        <div className="rounded-2xl border border-border bg-card">
+        {orders.isLoading ? (
+          <p role="status" className="p-4 text-sm text-muted-foreground">
+            Loading…
+          </p>
+        ) : null}
+        {orders.error instanceof Error ? (
+          <p role="alert" className="p-4 text-sm text-destructive">
+            {orders.error.message}
+          </p>
+        ) : null}
+        {status !== "board" && orders.data && rows.length === 0 ? (
+          <p className="p-6 text-center text-sm text-muted-foreground">
+            {records ? "No customer tailoring records match." : "No tailoring orders match."}
+          </p>
+        ) : null}
+        {status !== "board" && rows.length > 0 ? (
           <Table>
             <TableHeader className="bg-muted/40">
               <TableRow>
@@ -791,8 +817,19 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
               })}
             </TableBody>
           </Table>
-        </div>
-      ) : null}
+        ) : null}
+        {status !== "board" && orders.data && orders.data.total > PAGE_SIZE ? (
+          <div className="border-t px-4 py-3">
+            <ListFooter
+              page={page}
+              total={orders.data.total}
+              shown={rows.length}
+              onPage={setPage}
+            />
+          </div>
+        ) : null}
+      </section>
+      {status === "board" ? <StitchingBoard onOpen={onOpen} /> : null}
     </div>
   );
 }
