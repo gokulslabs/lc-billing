@@ -1,6 +1,6 @@
 import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
 import { flushSync } from "react-dom";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
@@ -80,6 +80,14 @@ function InventoryPage() {
             Stock by number, current quantity by group, purchase receipts, and barcode labels.
           </p>
         </div>
+        <nav aria-label="Inventory shortcuts" className="flex flex-wrap gap-2">
+          <Button asChild variant="outline">
+            <Link to="/admin/stock-verification">Stock verification</Link>
+          </Button>
+          <Button asChild variant="outline">
+            <Link to="/admin/products">Manage products</Link>
+          </Button>
+        </nav>
       </div>
       <Tabs defaultValue="stock">
         <TabsList className="h-auto w-full justify-start overflow-x-auto">

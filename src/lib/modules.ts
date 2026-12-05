@@ -143,6 +143,13 @@ export const MODULES: AppModule[] = [
 
 export const MODULE_GROUPS = [
   { title: "Daily work", keys: ["dashboard", "sales", "customers", "stitching", "expenses"] },
-  { title: "Catalogue", keys: ["inventory", "products", "categories", "stock-verification"] },
-  { title: "Management", keys: ["reports", "attendance", "employees", "whatsapp", "settings"] },
+  { title: "Catalogue", keys: ["inventory", "categories"] },
+  { title: "Management", keys: ["reports", "attendance", "employees", "whatsapp"] },
 ];
+
+export const NESTED_MODULES = {
+  "/admin/products": { to: "/admin/categories", label: "Categories" },
+  "/admin/stock-verification": { to: "/admin/inventory", label: "Inventory" },
+  "/admin/settings": { to: "/admin/stitching", label: "Tailoring" },
+  "/admin/reports/advanced-analytics": { to: "/admin/reports", label: "Reports" },
+} as const;

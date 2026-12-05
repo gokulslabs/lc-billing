@@ -1,8 +1,9 @@
 import { useDeferredValue, useState, type ReactNode } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useIsAdmin } from "@/hooks/use-is-admin";
 import { useUnsavedWork } from "@/hooks/use-unsaved-work";
 import type { Customer } from "@/lib/customers";
 import type { StitchingProcess } from "@/lib/settings";
@@ -72,6 +73,7 @@ function StitchingPage() {
 }
 
 function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
+  const isAdmin = useIsAdmin();
   const [q, setQ] = useState("");
   const [dateMode, setDateMode] = useState<"ordered" | "due">("due");
   const [month, setMonth] = useState("");
@@ -164,6 +166,11 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
+          {isAdmin ? (
+            <Button asChild variant="outline">
+              <Link to="/admin/settings">Tailoring settings</Link>
+            </Button>
+          ) : null}
           {status === "board" ? null : (
             <ExportExcelButton
               filename="stitching-orders"

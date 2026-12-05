@@ -14,7 +14,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { useIdleLogout } from "@/hooks/use-idle-logout";
 import { clearActivity, idleWarningText } from "@/lib/idle";
-import { MODULE_GROUPS, MODULES } from "@/lib/modules";
+import { MODULE_GROUPS, MODULES, NESTED_MODULES } from "@/lib/modules";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { Logo } from "@/components/app/Logo";
 import { ThemeToggle } from "@/components/app/ThemeToggle";
@@ -140,12 +140,17 @@ function AuthenticatedLayout() {
   }
 
   const isAdmin = roles.includes("admin");
+  const parent = Object.entries(NESTED_MODULES).find(
+    ([path]) => pathname === path || pathname.startsWith(path + "/"),
+  )?.[1];
   const currentModule = MODULES.find(
     ({ to }) => to && (pathname === to || pathname.startsWith(to + "/")),
   );
   const pageLabel = pathname.startsWith("/admin/reports/advanced-analytics")
     ? "Advanced Analytics"
-    : (currentModule?.label ?? "Overview");
+    : currentModule?.key === "settings"
+      ? "Tailoring settings"
+      : (currentModule?.label ?? "Overview");
 
   return (
     <SidebarProvider
@@ -177,7 +182,12 @@ function AuthenticatedLayout() {
                       return null;
                     return (
                       <SidebarMenuItem key={key}>
-                        <SidebarMenuButton asChild tooltip={item.label} className="h-10 rounded-lg">
+                        <SidebarMenuButton
+                          asChild
+                          tooltip={item.label}
+                          isActive={parent?.to === item.to || currentModule?.to === item.to}
+                          className="h-10 rounded-lg"
+                        >
                           <Link
                             to={item.to}
                             activeProps={{
@@ -235,6 +245,20 @@ function AuthenticatedLayout() {
               Admin
             </Link>
             <ChevronRight className="hidden size-3 text-muted-foreground sm:block" aria-hidden />
+            {parent ? (
+              <>
+                <Link
+                  to={parent.to}
+                  className="hidden text-muted-foreground hover:text-foreground sm:inline"
+                >
+                  {parent.label}
+                </Link>
+                <ChevronRight
+                  className="hidden size-3 text-muted-foreground sm:block"
+                  aria-hidden
+                />
+              </>
+            ) : null}
             <span className="truncate font-medium" aria-current="page">
               {pageLabel}
             </span>
