@@ -11,6 +11,7 @@ export const LEDGER_COLUMNS = [
   "C/AC",
   "BILL PENDING",
   "PAYMENT STATUS",
+  "VISHAL C/A.C",
 ] as const;
 export const TARGET_COLUMNS = [
   "S.NO",
@@ -126,6 +127,7 @@ const shareLabels = [
   "Current account",
   "Bill pending",
   "Payment status",
+  "Vishal C/A.C",
 ];
 
 export function expenseWhatsAppUrl(
@@ -158,6 +160,7 @@ export function expenseWhatsAppUrl(
     `Card: ${money.format(totals.card)}`,
     `Savings account: ${money.format(totals.savingsAccount)}`,
     `Current account: ${money.format(totals.currentAccount)}`,
+    `Vishal C/A.C: ${money.format(totals.vishalCurrentAccount)}`,
     `Bill pending: ${money.format(totals.billPending)}`,
     `Cash expenses: ${money.format(totals.cashExpenses)}`,
     `Hand cash: ${money.format(totals.handCash)}`,
@@ -173,6 +176,7 @@ export function expenseLedgerTotals(records: readonly ExpenseRecord[]) {
     card: 0,
     savingsAccount: 0,
     currentAccount: 0,
+    vishalCurrentAccount: 0,
     billPending: 0,
     handCash: 0,
   };
@@ -185,6 +189,7 @@ export function expenseLedgerTotals(records: readonly ExpenseRecord[]) {
     totals.card += amount(cells[7] ?? "");
     totals.savingsAccount += amount(cells[8] ?? "");
     totals.currentAccount += amount(cells[9] ?? "");
+    totals.vishalCurrentAccount += amount(cells[12] ?? "");
     totals.billPending += amount(cells[10] ?? "");
   }
   totals.handCash = totals.cashReceipts - totals.cashExpenses;

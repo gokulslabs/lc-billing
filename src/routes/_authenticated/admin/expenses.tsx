@@ -418,7 +418,10 @@ function ExpenseTable({
                       <td className="border-x border-border p-3 text-center dark:border-[#806773]">
                         {excelDate(day)}
                       </td>
-                      <td colSpan={8} className="border-x border-border dark:border-[#806773]" />
+                      <td
+                        colSpan={columns.length - 4}
+                        className="border-x border-border dark:border-[#806773]"
+                      />
                       <td className="border-x border-border dark:border-[#806773]" />
                     </tr>
                     <tr className="bg-muted/50">
@@ -436,12 +439,14 @@ function ExpenseTable({
                               : "border-t border-border dark:border-[#806773]"
                           }
                         >
-                          {r.details.map((value, index) => (
+                          {columns.map((_, index) => (
                             <td
                               key={index}
                               className="border-x border-border p-3 text-center dark:border-[#806773]"
                             >
-                              <span className={expenseCellColor(index, value)}>{value || "—"}</span>
+                              <span className={expenseCellColor(index, r.details[index] ?? "")}>
+                                {r.details[index] || "—"}
+                              </span>
                             </td>
                           ))}
                           <td className="whitespace-nowrap p-3">
@@ -558,6 +563,7 @@ function LedgerFooterRows({ totals }: { totals: ReturnType<typeof expenseLedgerT
           totals.currentAccount,
           totals.billPending,
           "",
+          totals.vishalCurrentAccount,
         ]}
       />
       <LedgerFooterRow
@@ -574,10 +580,11 @@ function LedgerFooterRows({ totals }: { totals: ReturnType<typeof expenseLedgerT
           "",
           "",
           "",
+          "",
         ]}
       />
       <LedgerFooterRow
-        cells={["", "", "", "", "", "HAND CASH", totals.handCash, "", "", "", "", ""]}
+        cells={["", "", "", "", "", "HAND CASH", totals.handCash, "", "", "", "", "", ""]}
       />
     </>
   );
@@ -595,7 +602,7 @@ function ExpenseColumnHeaders({
       {columns.map((column, index) => {
         const color =
           sheet === "ledger"
-            ? index < 2 || index === columns.length - 1
+            ? index < 2 || column === "PAYMENT STATUS"
               ? "text-[#FF0000]"
               : index === 2
                 ? "text-foreground"

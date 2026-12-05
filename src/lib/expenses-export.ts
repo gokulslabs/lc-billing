@@ -7,7 +7,7 @@ import {
 } from "@/lib/expenses";
 import type { ExcelCell, ExcelSheet } from "@/lib/excel";
 
-const amountColumns = new Set([1, 2, 6, 7, 8, 9, 10]);
+const amountColumns = new Set([1, 2, 6, 7, 8, 9, 10, 12]);
 const blankLinesBetweenDays = 8;
 const blankLinesBeforeDailyTotals = 3;
 
@@ -98,6 +98,7 @@ export function expenseExportSheets(
       totals.currentAccount,
       totals.billPending,
       "",
+      totals.vishalCurrentAccount,
     ]);
     rowStyles[ledger.length] = "total";
     ledger.push([
@@ -189,8 +190,10 @@ export function expenseExportSheets(
         rowStyles,
         cellStyles,
         grid: true,
-        headerStyles: ["red", "red", "default", ...Array(8).fill("green"), "red"],
-        columnWidths: [30.57, 27.86, 15.14, 30.71, 19.29, 18, 17.86, 15.14, 15, 12.71, 14.71, 18],
+        headerStyles: ["red", "red", "default", ...Array(8).fill("green"), "red", "green"],
+        columnWidths: [
+          30.57, 27.86, 15.14, 30.71, 19.29, 18, 17.86, 15.14, 15, 12.71, 14.71, 18, 18,
+        ],
       },
     },
     {

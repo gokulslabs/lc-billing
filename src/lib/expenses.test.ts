@@ -27,6 +27,7 @@ describe("expenseLedgerTotals", () => {
           "7,743",
           "3,875",
           "",
+          "800",
         ],
       },
       {
@@ -63,6 +64,7 @@ describe("expenseLedgerTotals", () => {
     expect(text).toContain("CHEQUE\nMam GPay / Cheque: 221891 , CHEQUE NO : 106646");
     expect(text).not.toContain("TOT EXPENSES\n");
     expect(text).toContain("Hand cash: 14,253");
+    expect(text).toContain("Vishal C/A.C: 800");
     expect(url!.startsWith("https://wa.me/?text=")).toBe(true);
 
     expect(expenseLedgerTotals(records)).toEqual({
@@ -71,6 +73,7 @@ describe("expenseLedgerTotals", () => {
       cashReceipts: 17203,
       card: 800,
       savingsAccount: 5500,
+      vishalCurrentAccount: 800,
       currentAccount: 7743,
       billPending: 3875,
       handCash: 14253,

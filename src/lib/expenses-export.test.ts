@@ -10,7 +10,7 @@ describe("expenseExportSheets", () => {
         id: "a",
         sheet: "ledger",
         entryDate: "2026-11-01",
-        details: ["TEA", "", "150", "OPENING BALANCES", "", "", "11880", "", "", "", "", ""],
+        details: ["TEA", "", "150", "OPENING BALANCES", "", "", "11880", "", "", "", "", "", "800"],
       },
       {
         id: "b",
@@ -34,6 +34,8 @@ describe("expenseExportSheets", () => {
       titleColumn: 4,
     });
     expect(sheets[0]?.rows[1]?.slice(0, 3)).toEqual(["TEA", "", 150]);
+    expect(sheets[0]?.columns[12]).toBe("VISHAL C/A.C");
+    expect(sheets[0]?.rows[1]?.[12]).toBe(800);
     const ledgerRows = sheets[0]?.rows ?? [];
     const totalsRow = ledgerRows.findIndex((row) => row[0] === "TOT EXPENSES");
     const nextDayMarker = ledgerRows.findIndex((row) => {
@@ -55,6 +57,7 @@ describe("expenseExportSheets", () => {
       0,
       0,
       "",
+      800,
     ]);
     expect(ledgerRows[totalsRow + 2]?.[6]).toEqual({
       formula: `H${totalsRow + 5}-H${totalsRow + 6}`,

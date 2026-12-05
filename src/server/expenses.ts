@@ -4,14 +4,14 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { requireShop } from "@/server/guard";
 import { readAll } from "@/server/read-all";
 import type { Json } from "@/integrations/supabase/types";
-import { expenseLedgerTotals, type ExpenseRecord } from "@/lib/expenses";
+import { expenseLedgerTotals, LEDGER_COLUMNS, type ExpenseRecord } from "@/lib/expenses";
 
 type Env = { Variables: { userId: string } };
 type Row = { id: string; sheet: string; entry_date: string; details: Json };
 const input = z.object({
   sheet: z.enum(["ledger", "target"]),
   entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  details: z.array(z.string().max(300)).max(12),
+  details: z.array(z.string().max(300)).max(LEDGER_COLUMNS.length),
 });
 const expenses = new Hono<Env>();
 expenses.use("*", requireShop);
