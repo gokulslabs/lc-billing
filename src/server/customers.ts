@@ -17,6 +17,8 @@ import { pageRange, readPage } from "@/lib/paging";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
 import { readAll, readIn } from "@/server/read-all";
 
+import { tailoringRecordsAvailable } from "@/server/stitching";
+
 type Env = { Variables: { userId: string } };
 
 type CustomerRow = {
@@ -97,6 +99,7 @@ customers.get("/", async (c) => {
 });
 
 async function customerActivity(ids: string[]): Promise<Record<string, CustomerActivity> | null> {
+  const hasRecords = await tailoringRecordsAvailable();
   const [bills, orders] = await Promise.all([
     readIn<{ id: string; customer_id: string; billed_on: string }>(ids, (chunk, from, to) =>
       supabaseAdmin
@@ -107,14 +110,17 @@ async function customerActivity(ids: string[]): Promise<Record<string, CustomerA
         .order("id")
         .range(from, to),
     ),
-    readIn<{ customer_id: string; status: string }>(ids, (chunk, from, to) =>
-      supabaseAdmin
-        .from("stitching_orders")
-        .select("customer_id, status")
-        .in("customer_id", chunk)
-        .order("id")
-        .range(from, to),
-    ),
+    hasRecords
+      ? readIn<{ customer_id: string; status: string }>(ids, (chunk, from, to) =>
+          supabaseAdmin
+            .from("stitching_orders")
+            .select("customer_id, status")
+            .eq("customer_record", false)
+            .in("customer_id", chunk)
+            .order("id")
+            .range(from, to),
+        )
+      : [],
   ]);
   if (!bills || !orders) return null;
   const amounts = await readIn(
@@ -155,15 +161,27 @@ async function customerActivity(ids: string[]): Promise<Record<string, CustomerA
 
 customers.get("/:id/measurement-cards", async (c) => {
   const id = c.req.param("id");
+  const hasRecords = await tailoringRecordsAvailable();
+  const cardFields = "id,order_no,ordered_on,stitching_product_id";
   const orders = await readAll((from, to) =>
     supabaseAdmin
       .from("stitching_orders")
-      .select("id, order_no, ordered_on, stitching_product_id")
+      .select(hasRecords ? `${cardFields},wearer` : cardFields)
       .eq("customer_id", id)
       .order("ordered_on", { ascending: false })
       .order("created_at", { ascending: false })
       .order("id")
-      .range(from, to),
+      .range(from, to)
+      .overrideTypes<
+        {
+          id: string;
+          order_no: string;
+          ordered_on: string;
+          stitching_product_id: string | null;
+          wearer?: string | null;
+        }[],
+        { merge: false }
+      >(),
   );
   if (!orders) return c.json({ error: "Could not load measurement cards." }, 500);
   const [names, rows] = await Promise.all([
@@ -193,8 +211,10 @@ customers.get("/:id/measurement-cards", async (c) => {
   const cards = orders.rows.flatMap((order) => {
     const garment = order.stitching_product_id ?? "";
     const measurements = byOrder.get(order.id);
-    if (!measurements || seen.has(garment)) return [];
-    seen.add(garment);
+    const personName = order.wearer?.trim() || null;
+    const key = `${garment}:${personName?.toLowerCase() ?? ""}`;
+    if (!measurements || seen.has(key)) return [];
+    seen.add(key);
     return [
       {
         id: order.id,
@@ -202,6 +222,7 @@ customers.get("/:id/measurement-cards", async (c) => {
         orderedOn: order.ordered_on,
         garment: names.get(garment) ?? "Other tailoring",
         productId: garment,
+        personName,
         measurements,
       },
     ];
@@ -301,6 +322,10 @@ customers.get("/:id/history", async (c) => {
   if (error) return c.json({ error: "Could not load this customer." }, 500);
   if (!data) return c.json({ error: "Customer not found." }, 404);
 
+  const hasRecords = await tailoringRecordsAvailable();
+  const orderFields =
+    "id,order_no,bag_no,stitching_product_id,ordered_on,delivery_on,status,amount";
+  const orderSelection = hasRecords ? `${orderFields},customer_record` : orderFields;
   if (exporting) {
     const [billLoaded, orderLoaded, totals] = await Promise.all([
       readAll<BillRow>((from, to) =>
@@ -315,13 +340,12 @@ customers.get("/:id/history", async (c) => {
       readAll<OrderRow>((from, to) =>
         supabaseAdmin
           .from("stitching_orders")
-          .select(
-            "id, order_no, bag_no, stitching_product_id, ordered_on, delivery_on, status, amount",
-          )
+          .select(orderSelection)
           .eq("customer_id", id)
           .order("ordered_on", { ascending: false })
           .order("id", { ascending: false })
-          .range(from, to),
+          .range(from, to)
+          .overrideTypes<OrderRow[], { merge: false }>(),
       ),
       customerTotals(id),
     ]);
@@ -339,7 +363,7 @@ customers.get("/:id/history", async (c) => {
       billed: totals.billed,
       collected: totals.collected,
       orders: orderLoaded.rows.map((row) =>
-        toOrder(row, garments.get(row.stitching_product_id ?? "") ?? ""),
+        toOrder(row, garments.get(row.stitching_product_id ?? "") ?? "", !hasRecords),
       ),
       orderTotal: orderLoaded.rows.length,
       orderPage: 1,
@@ -358,10 +382,7 @@ customers.get("/:id/history", async (c) => {
       .range(billsRange.from, billsRange.to),
     supabaseAdmin
       .from("stitching_orders")
-      .select(
-        "id, order_no, bag_no, stitching_product_id, ordered_on, delivery_on, status, amount",
-        { count: "exact" },
-      )
+      .select(orderSelection, { count: "exact" })
       .eq("customer_id", id)
       .order("ordered_on", { ascending: false })
       .order("id", { ascending: false })
@@ -372,7 +393,7 @@ customers.get("/:id/history", async (c) => {
     return c.json({ error: "Could not load this customer's history." }, 500);
 
   const billRows = (bills.data ?? []) as BillRow[];
-  const orderRows = (orders.data ?? []) as OrderRow[];
+  const orderRows = (orders.data ?? []) as unknown as OrderRow[];
   const detailed = await billDetails(billRows);
   const garments = await garmentNames(orderRows.map((row) => row.stitching_product_id));
   if (!detailed || !garments)
@@ -386,7 +407,7 @@ customers.get("/:id/history", async (c) => {
     billed: totals.billed,
     collected: totals.collected,
     orders: orderRows.map((row) =>
-      toOrder(row, garments.get(row.stitching_product_id ?? "") ?? ""),
+      toOrder(row, garments.get(row.stitching_product_id ?? "") ?? "", !hasRecords),
     ),
     orderTotal: orders.count ?? orderRows.length,
     orderPage,
@@ -479,6 +500,7 @@ function toRow(input: { name: string; address: string; phone: string; bookNo: st
 
 type BillRow = { id: string; bill_no: string; billed_on: string; status: string };
 type OrderRow = {
+  customer_record?: boolean;
   id: string;
   order_no: string;
   bag_no: string | null;
@@ -614,8 +636,9 @@ function emptyBill(row: BillRow): CustomerBill {
   };
 }
 
-function toOrder(row: OrderRow, garment: string): CustomerOrder {
+function toOrder(row: OrderRow, garment: string, legacy: boolean): CustomerOrder {
   return {
+    customerRecord: row.customer_record ?? legacy,
     id: row.id,
     orderNo: row.order_no,
     garment,

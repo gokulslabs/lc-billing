@@ -120,7 +120,7 @@ function CustomerHistoryPage() {
                       order.garment,
                       order.orderedOn,
                       order.deliveryOn ?? "",
-                      order.status,
+                      order.customerRecord ? "Customer record" : order.status,
                       order.amount,
                     ]),
                   },
@@ -153,7 +153,7 @@ function CustomerHistoryPage() {
           <section className="space-y-3">
             <h2 className="font-semibold">Measurements on file</h2>
             <p className="text-sm text-muted-foreground">
-              Latest recorded measurements for each garment, grouped by the order they came from.
+              Latest saved measurements for each person and garment.
             </p>
             {measurements.isLoading ? (
               <p role="status" className="text-sm">
@@ -175,14 +175,16 @@ function CustomerHistoryPage() {
                 <article key={card.id} className="rounded-xl border bg-card p-4">
                   <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <h3 className="text-sm font-semibold">{card.garment}</h3>
+                      <h3 className="text-sm font-semibold">
+                        {card.personName ? `${card.personName} · ${card.garment}` : card.garment}
+                      </h3>
                       <p className="text-xs text-muted-foreground">{slashDate(card.orderedOn)}</p>
                     </div>
                     <a
                       className="text-sm text-primary hover:underline"
                       href={`/admin/stitching?order=${encodeURIComponent(card.id)}`}
                     >
-                      Order {card.orderNo}
+                      Reference {card.orderNo}
                     </a>
                   </div>
                   <dl className="grid grid-cols-2 gap-2">
@@ -276,9 +278,9 @@ function CustomerHistoryPage() {
             />
           </section>
           <section className="space-y-4">
-            <h2 className="text-2xl font-semibold">Stitching</h2>
+            <h2 className="text-2xl font-semibold">Tailoring history</h2>
             {data.orders.length === 0 ? (
-              <p className="text-sm text-muted-foreground">No stitching orders yet.</p>
+              <p className="text-sm text-muted-foreground">No tailoring records yet.</p>
             ) : null}
             {data.orders.length > 0 ? (
               <>
@@ -287,7 +289,7 @@ function CustomerHistoryPage() {
                     <PhoneCard
                       key={order.id}
                       title={`${order.orderNo} · ${order.garment || "Order"}`}
-                      detail={`Bag ${order.bagNo || "—"} · ordered ${order.orderedOn} · delivery ${order.deliveryOn || "—"} · ${order.status} · ${formatRupees(order.amount)}`}
+                      detail={`Bag ${order.bagNo || "—"} · ordered ${order.orderedOn} · delivery ${order.deliveryOn || "—"} · ${order.customerRecord ? "Customer record" : order.status} · ${formatRupees(order.amount)}`}
                     />
                   ))}
                 </PhoneCards>
@@ -307,12 +309,21 @@ function CustomerHistoryPage() {
                     <TableBody>
                       {data.orders.map((order) => (
                         <TableRow key={order.id}>
-                          <TableCell className="font-medium">{order.orderNo}</TableCell>
+                          <TableCell className="font-medium">
+                            <a
+                              className="text-primary hover:underline"
+                              href={`/admin/stitching?order=${encodeURIComponent(order.id)}`}
+                            >
+                              {order.orderNo}
+                            </a>
+                          </TableCell>
                           <TableCell>{order.bagNo || "—"}</TableCell>
                           <TableCell>{order.garment || "—"}</TableCell>
                           <TableCell>{order.orderedOn}</TableCell>
                           <TableCell>{order.deliveryOn || "—"}</TableCell>
-                          <TableCell>{order.status}</TableCell>
+                          <TableCell>
+                            {order.customerRecord ? "Customer record" : order.status}
+                          </TableCell>
                           <TableCell>{formatRupees(order.amount)}</TableCell>
                         </TableRow>
                       ))}

@@ -378,6 +378,13 @@ export type Database = {
       };
       stitching_orders: {
         Row: {
+          customer_record: boolean;
+          wearer: string | null;
+          garment_category: string | null;
+          design_details: string | null;
+          garment_size: string | null;
+          tailoring_notes: string | null;
+          other_measurements: string | null;
           description: string | null;
           processes: string[];
           amount: number;
@@ -394,6 +401,13 @@ export type Database = {
           stitching_product_id: string | null;
         };
         Insert: {
+          customer_record?: boolean;
+          wearer?: string | null;
+          garment_category?: string | null;
+          design_details?: string | null;
+          garment_size?: string | null;
+          tailoring_notes?: string | null;
+          other_measurements?: string | null;
           description?: string | null;
           processes?: string[];
           amount?: number;
@@ -408,6 +422,13 @@ export type Database = {
           stitching_product_id?: string | null;
         };
         Update: {
+          customer_record?: boolean;
+          wearer?: string | null;
+          garment_category?: string | null;
+          design_details?: string | null;
+          garment_size?: string | null;
+          tailoring_notes?: string | null;
+          other_measurements?: string | null;
           description?: string | null;
           processes?: string[];
           amount?: number;
@@ -791,6 +812,10 @@ export type Database = {
         Returns: string;
       };
       save_group_discounts: { Args: { changes: Json }; Returns: undefined };
+      shop_save_tailoring_order: {
+        Args: { p_id: string | null; p_order: Json; p_measurements: Json };
+        Returns: string;
+      };
       shop_update_team_access: {
         Args: {
           actor: string;

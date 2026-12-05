@@ -42,6 +42,7 @@ export type CustomerBill = {
 };
 
 export type CustomerOrder = {
+  customerRecord?: boolean;
   id: string;
   orderNo: string;
   garment: string;
@@ -53,6 +54,7 @@ export type CustomerOrder = {
 };
 
 export type CustomerMeasurementCard = {
+  personName?: string | null;
   id: string;
   orderNo: string;
   orderedOn: string;

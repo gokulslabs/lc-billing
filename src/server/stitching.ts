@@ -5,6 +5,8 @@ import { blankToNull } from "@/lib/customers";
 import {
   cleanMeasurements,
   STITCHING_STATUSES,
+  TAILORING_CATEGORIES,
+  type TailoringCategory,
   stitchingOrderSchema,
   stitchingStatusSchema,
   zodMessage,
@@ -34,12 +36,35 @@ type OrderRow = {
   amount: number | string;
   description: string | null;
   processes: string[];
+  customer_record?: boolean;
+  wearer?: string | null;
+  garment_category?: string | null;
+  design_details?: string | null;
+  garment_size?: string | null;
+  tailoring_notes?: string | null;
+  other_measurements?: string | null;
 };
+
+const orderFields =
+  "id,order_no,customer_id,stitching_product_id,bag_no,ordered_on,delivery_on,status,amount,description,processes";
+const detailFields =
+  "customer_record,wearer,garment_category,design_details,garment_size,tailoring_notes,other_measurements";
+
+export async function tailoringRecordsAvailable() {
+  const { error } = await supabaseAdmin.from("stitching_orders").select("customer_record").limit(0);
+  if (!error) return true;
+  if (error.code === "42703") return false;
+  throw new Error("Could not check tailoring records.");
+}
 
 const stitching = new Hono<Env>();
 stitching.use("*", requireShop);
 
 stitching.get("/board", async (c) => {
+  if (!(await tailoringRecordsAvailable())) {
+    const empty = { orders: [], total: 0 };
+    return c.json({ today: empty, week: empty, ready: empty, overdue: empty });
+  }
   const { data, error } = await supabaseAdmin.rpc("shop_stitching_board", {
     p_today: shopToday(),
   });
@@ -93,6 +118,8 @@ stitching.get("/:id/billing", async (c) => {
 
 stitching.get("/", async (c) => {
   const exporting = c.req.query("export") === "1";
+  const view = c.req.query("view");
+  const scoped = view === "orders" || view === "records";
   if (exporting) {
     const denied = await denyUnlessAdmin(c);
     if (denied) return denied;
@@ -125,21 +152,28 @@ stitching.get("/", async (c) => {
   const safe = q.replace(/[%_,.()]/g, "").toLowerCase();
   const page = readPage(c.req.query("page"));
   if (q && !safe) return c.json({ orders: [], total: 0, page });
+  const hasRecords = scoped && (await tailoringRecordsAvailable());
+  if (view === "orders" && !hasRecords) return c.json({ orders: [], total: 0, page });
+  const namedGarments = safe
+    ? await supabaseAdmin.from("stitching_products").select("id").ilike("name", `%${safe}%`)
+    : { data: [], error: null };
+  if (namedGarments.error) return c.json({ error: "Could not search garments." }, 500);
   const namedCustomers = safe
-    ? await supabaseAdmin.from("customers").select("id").ilike("name", `%${safe}%`).limit(30)
+    ? await supabaseAdmin
+        .from("customers")
+        .select("id")
+        .or(`name.ilike.%${safe}%,phone.ilike.%${safe}%,book_no.ilike.%${safe}%`)
+        .limit(100)
     : { data: [], error: null };
   if (namedCustomers.error) return c.json({ error: "Could not search customers." }, 500);
   const customerIds = ((namedCustomers.data ?? []) as { id: string }[]).map((row) => row.id);
   const today = shopToday();
+  const fields = hasRecords ? `${orderFields},${detailFields}` : orderFields;
   const ordersQuery = () => {
     const ranked = supabaseAdmin
       .from("stitching_orders")
-      .select(
-        sortRelation
-          ? `id, order_no, customer_id, stitching_product_id, bag_no, ordered_on, delivery_on, status, amount, description, processes,${sortRelation}(name)`
-          : "id, order_no, customer_id, stitching_product_id, bag_no, ordered_on, delivery_on, status, amount, description, processes",
-        { count: "exact" },
-      );
+      .select(sortRelation ? `${fields},${sortRelation}(name)` : fields, { count: "exact" });
+    if (hasRecords) ranked.eq("customer_record", view === "records");
     const matched =
       due === "today"
         ? ranked.in("status", ["PENDING", "TRIAL"]).eq("delivery_on", today)
@@ -164,13 +198,18 @@ stitching.get("/", async (c) => {
               .gte(dateColumn, month + "-01")
               .lt(dateColumn, plusDays(month + "-28", 4).slice(0, 7) + "-01")
           : matched;
-    const searched = !safe
-      ? filtered
-      : customerIds.length > 0
-        ? filtered.or(
-            `order_no.ilike.%${safe}%,bag_no.ilike.%${safe}%,customer_id.in.(${customerIds.join(",")})`,
-          )
-        : filtered.or(`order_no.ilike.%${safe}%,bag_no.ilike.%${safe}%`);
+    const garmentIds = namedGarments.data?.map(({ id }) => id) ?? [];
+    const searched = safe
+      ? filtered.or(
+          [
+            `order_no.ilike.%${safe}%`,
+            `bag_no.ilike.%${safe}%`,
+            ...(customerIds.length ? [`customer_id.in.(${customerIds.join(",")})`] : []),
+            ...(garmentIds.length ? [`stitching_product_id.in.(${garmentIds.join(",")})`] : []),
+            ...(hasRecords ? [`wearer.ilike.%${safe}%`, `design_details.ilike.%${safe}%`] : []),
+          ].join(","),
+        )
+      : filtered;
     const orderBy = sortRelation ? `${sortRelation}(name)` : sortColumn;
     if (orderBy && orderBy !== "ordered_on") {
       return searched
@@ -208,7 +247,9 @@ stitching.get("/", async (c) => {
   if (!named) return c.json({ error: "Could not load orders." }, 500);
   const measurements = new Map<string, StitchingMeasurement[]>();
   const details =
-    c.req.query("details") === "1" ? await tailoringListDetails(rows.map(({ id }) => id)) : null;
+    view !== "records" && c.req.query("details") === "1"
+      ? await tailoringListDetails(rows.map(({ id }) => id))
+      : null;
   return c.json({
     orders: rows.map((row) => toOrder(row, named.customers, named.products, measurements)),
     details,
@@ -276,12 +317,15 @@ async function tailoringListDetails(
 stitching.post("/", async (c) => {
   const parsed = await readOrder(c);
   if ("error" in parsed) return c.json({ error: parsed.error }, parsed.status);
+  if (!parsed.deliveryOn) return c.json({ error: "Choose a due date." }, 400);
   const request = stitchingSaveArgs(null, parsed);
   let saved = await saveOrder(request);
   if (saved.error?.code === "23505") {
     saved = await saveOrder(request);
   }
   if (saved.error?.code === "PT409") return c.json({ error: saved.error.message }, 409);
+  if (saved.error?.code === "PGRST202")
+    return c.json({ error: "New tailoring orders require the tailoring database update." }, 503);
   if (saved.error || !saved.data) return c.json({ error: "Could not save the order." }, 500);
   const order = await loadOrder(saved.data);
   if (!order) return c.json({ error: "Order was saved but could not be loaded." }, 500);
@@ -295,6 +339,8 @@ stitching.get("/:id", async (c) => {
 });
 
 stitching.patch("/:id/status", async (c) => {
+  if (!(await tailoringRecordsAvailable()))
+    return c.json({ error: "This preview has customer tailoring records only." }, 409);
   const parsed = stitchingStatusSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
   const { data, error } = await supabaseAdmin
@@ -303,6 +349,7 @@ stitching.patch("/:id/status", async (c) => {
     .eq("id", c.req.param("id"))
     .select("id")
     .maybeSingle();
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
   if (error) return c.json({ error: "Could not move the order." }, 500);
   if (!data) return c.json({ error: "Order not found." }, 404);
   const order = await loadOrder(data.id);
@@ -316,6 +363,11 @@ stitching.patch("/:id", async (c) => {
   if ("error" in parsed) return c.json({ error: parsed.error }, parsed.status);
   const { data, error } = await saveOrder(stitchingSaveArgs(id, parsed));
   if (error?.code === "PT409") return c.json({ error: error.message }, 409);
+  if (error?.code === "PGRST202")
+    return c.json(
+      { error: "Editing tailoring orders requires the tailoring database update." },
+      503,
+    );
   if (error) return c.json({ error: "Could not update the order." }, 500);
   if (!data) return c.json({ error: "Order not found." }, 404);
   const order = await loadOrder(id);
@@ -324,6 +376,8 @@ stitching.patch("/:id", async (c) => {
 });
 
 stitching.delete("/:id", async (c) => {
+  if (!(await tailoringRecordsAvailable()))
+    return c.json({ error: "This preview has customer tailoring records only." }, 409);
   const { error } = await supabaseAdmin
     .from("stitching_orders")
     .delete()
@@ -365,15 +419,15 @@ async function readOrder(c: { req: { json: () => Promise<unknown> } }): Promise<
 }
 
 async function loadOrder(id: string): Promise<StitchingOrder | null> {
+  const available = await tailoringRecordsAvailable();
   const { data, error } = await supabaseAdmin
     .from("stitching_orders")
-    .select(
-      "id, order_no, customer_id, stitching_product_id, bag_no, ordered_on, delivery_on, status, amount, description, processes",
-    )
+    .select(available ? `${orderFields},${detailFields}` : orderFields)
     .eq("id", id)
-    .maybeSingle();
+    .maybeSingle()
+    .overrideTypes<OrderRow, { merge: false }>();
   if (error || !data) return null;
-  const row = data as OrderRow;
+  const row = available ? data : { ...data, customer_record: true };
   const named = await withNames([row]);
   if (!named) return null;
   const measurements = await loadMeasurements([row.id]);
@@ -478,9 +532,7 @@ async function loadMeasurements(
 }
 
 function saveOrder(request: ReturnType<typeof stitchingSaveArgs>) {
-  return request.p_order.tailor_id === undefined
-    ? supabaseAdmin.rpc("shop_save_stitching_order", request)
-    : supabaseAdmin.rpc("shop_save_stitching_assignment", request);
+  return supabaseAdmin.rpc("shop_save_tailoring_order", request);
 }
 
 function stitchingSaveArgs(
@@ -501,6 +553,14 @@ function stitchingSaveArgs(
       ...(input.description !== undefined ? { description: input.description } : {}),
       ...(input.processes !== undefined ? { processes: input.processes } : {}),
       ...(input.tailorId !== undefined ? { tailor_id: input.tailorId } : {}),
+      ...(input.wearer !== undefined ? { wearer: input.wearer || null } : {}),
+      ...(input.category !== undefined ? { garment_category: input.category } : {}),
+      ...(input.design !== undefined ? { design_details: input.design || null } : {}),
+      ...(input.size !== undefined ? { garment_size: input.size || null } : {}),
+      ...(input.notes !== undefined ? { tailoring_notes: input.notes || null } : {}),
+      ...(input.otherMeasurements !== undefined
+        ? { other_measurements: input.otherMeasurements || null }
+        : {}),
     },
     p_measurements: measurements.map(({ label, value }) => ({ label, value })),
   };
@@ -527,6 +587,13 @@ function toOrder(
     amount: Number(row.amount),
     description: row.description,
     processes: row.processes,
+    customerRecord: row.customer_record ?? false,
+    wearer: row.wearer ?? null,
+    category: TAILORING_CATEGORIES.find((category) => category === row.garment_category) ?? null,
+    design: row.design_details ?? null,
+    size: row.garment_size ?? null,
+    notes: row.tailoring_notes ?? null,
+    otherMeasurements: row.other_measurements ?? null,
     measurements: measurements.get(row.id) ?? [],
   };
 }

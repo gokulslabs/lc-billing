@@ -2,10 +2,21 @@ import { useDeferredValue, useState, type ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
+import { Eye, Pencil, Search, Trash2 } from "lucide-react";
+import {
+  Dialog,
+  DialogContent,
+  DialogDescription,
+  DialogHeader,
+  DialogTitle,
+} from "@/components/ui/dialog";
+import { Textarea } from "@/components/ui/textarea";
 import { apiFetch } from "@/lib/api";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { useUnsavedWork } from "@/hooks/use-unsaved-work";
+import { unsavedWork } from "@/lib/unsaved";
 import {
+  customerSchema,
   isUnrecordedName,
   type Customer,
   type CustomerHistory,
@@ -17,6 +28,8 @@ import { billStatusLabel, NEW_COUNTER_FROM } from "@/lib/sales";
 import {
   STITCHING_STATUSES,
   STITCHING_DESCRIPTIONS,
+  TAILORING_CATEGORIES,
+  type TailoringCategory,
   type StitchingMeasurement,
   type StitchingOrder,
   type StitchingProduct,
@@ -75,51 +88,92 @@ function StitchingPage() {
   const [initialCustomerId, setInitialCustomerId] = useState(() =>
     new URLSearchParams(window.location.search).get("customer"),
   );
+  const [readOnly, setReadOnly] = useState(false);
+  function openOrder(id: string, view = false) {
+    setReadOnly(view);
+    setOrderId(id);
+  }
+  function closeOrder() {
+    if (unsavedWork() && !window.confirm("Leave this tailoring form and discard unsaved changes?"))
+      return;
+    const search = new URLSearchParams(window.location.search);
+    if (search.has("order")) {
+      search.delete("order");
+      search.delete("customer");
+      window.history.replaceState(
+        window.history.state,
+        "",
+        search.size ? `?${search}` : "/admin/stitching",
+      );
+    }
+    setInitialCustomerId(null);
+    setOrderId(null);
+  }
+  const screen = orderId && (
+    <OrderScreen
+      key={orderId}
+      id={orderId === "new" ? null : orderId}
+      readOnly={readOnly}
+      initialCustomerId={orderId === "new" ? initialCustomerId : null}
+      onBack={closeOrder}
+      onCreated={(id) => {
+        window.history.replaceState(
+          window.history.state,
+          "",
+          `/admin/stitching?order=${encodeURIComponent(id)}`,
+        );
+        openOrder(id);
+      }}
+    />
+  );
   return (
     <>
-      <div hidden={Boolean(orderId)}>
-        <OrderList onOpen={setOrderId} />
+      <div hidden={Boolean(orderId && orderId !== "new")}>
+        <OrderList onOpen={openOrder} />
       </div>
-      {orderId ? (
-        <OrderScreen
-          id={orderId === "new" ? null : orderId}
-          initialCustomerId={orderId === "new" ? initialCustomerId : null}
-          onBack={() => {
-            const search = new URLSearchParams(window.location.search);
-            if (search.has("order")) {
-              search.delete("order");
-              search.delete("customer");
-              window.history.replaceState(
-                window.history.state,
-                "",
-                search.size ? `?${search}` : "/admin/stitching",
-              );
-            }
-            setInitialCustomerId(null);
-            setOrderId(null);
+      {orderId === "new" ? (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open) closeOrder();
           }}
-          onCreated={(id) => {
-            const pathname = `/admin/stitching?order=${encodeURIComponent(id)}`;
-            window.history.replaceState(window.history.state, "", pathname);
-            setOrderId(id);
-          }}
-        />
-      ) : null}
+        >
+          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
+            <DialogHeader>
+              <DialogTitle>New tailoring order</DialogTitle>
+              <DialogDescription>
+                Choose a customer and enter the details for the new job.
+              </DialogDescription>
+            </DialogHeader>
+            {screen}
+          </DialogContent>
+        </Dialog>
+      ) : (
+        screen
+      )}
     </>
   );
 }
 
-function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
+function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => void }) {
+  const [records, setRecords] = useState(false);
+  const view = records ? "records" : "orders";
   const isAdmin = useIsAdmin();
   const cache = useQueryClient();
   const [q, setQ] = useState("");
   const [dateMode, setDateMode] = useState<"ordered" | "due">("due");
   const [month, setMonth] = useState("");
+  const [year, setYear] = useState("");
+  const currentYear = Number(localToday().slice(0, 4));
   const [date, setDate] = useState("");
   function addDateFilter(params: URLSearchParams) {
     if (date) params.set("date", date);
-    else if (month) params.set("month", month);
-    if (date || month) params.set("dateBy", dateMode);
+    else if (month) params.set("month", `${year || currentYear}-${month}`);
+    else if (year) {
+      params.set("from", `${year}-01-01`);
+      params.set("to", `${year}-12-31`);
+    }
+    if (date || month || year) params.set("dateBy", dateMode);
   }
   const deferred = useDeferredValue(q);
   const opening =
@@ -167,10 +221,10 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
     );
   }
   const orders = useQuery({
-    queryKey: ["stitching-orders", deferred, status, page, sort, month, date, dateMode],
+    queryKey: ["stitching-orders", view, deferred, status, page, sort, month, year, date, dateMode],
     enabled: status !== "board",
     queryFn: () => {
-      const params = new URLSearchParams({ details: "1" });
+      const params = new URLSearchParams({ view, details: "1" });
       if (sort) {
         params.set("sort", sort.column);
         params.set("dir", sort.direction);
@@ -206,17 +260,38 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
     onError: (error: Error) => toast.error(error.message),
   });
 
+  const deleteOrder = useMutation({
+    mutationFn: (id: string) => apiFetch(`/api/stitching-orders/${id}`, { method: "DELETE" }),
+    onSuccess: () => {
+      toast.success("Order removed.");
+      void cache.invalidateQueries({ queryKey: ["stitching-orders"] });
+      void cache.invalidateQueries({ queryKey: ["stitching-board"] });
+      void cache.invalidateQueries({ queryKey: ["customers"] });
+    },
+    onError: (error) => toast.error(error.message),
+  });
+  function changeView(next: boolean) {
+    setRecords(next);
+    setStatus("");
+    setPage(1);
+    setDate("");
+    setMonth("");
+    setYear("");
+    setDateMode(next ? "ordered" : "due");
+    setSort(null);
+  }
+
   return (
     <div className="mx-auto w-full min-w-0 max-w-[100rem] space-y-5 p-4 md:p-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="font-semibold">Tailoring orders</h1>
+          <h1 className="font-semibold">Tailoring</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             {status === "board"
               ? "Past the delivery date, due today, this week, and ready for pickup."
               : status === "overdue"
                 ? "Pending and trial orders whose delivery date has passed."
-                : "Find orders, review measurements, and track deliveries."}
+                : "Manage measurements, fittings, and tailor assignments."}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -227,9 +302,9 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
           ) : null}
           {status === "board" ? null : (
             <ExportExcelButton
-              filename="stitching-orders"
+              filename={records ? "customer-tailoring-records" : "stitching-orders"}
               load={async () => {
-                const params = new URLSearchParams({ export: "1" });
+                const params = new URLSearchParams({ view, export: "1" });
                 if (sort) {
                   params.set("sort", sort.column);
                   params.set("dir", sort.direction);
@@ -249,7 +324,7 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
                 );
                 return [
                   {
-                    name: "Orders",
+                    name: records ? "Customer records" : "Orders",
                     columns: [
                       "Order",
                       "Bag",
@@ -258,8 +333,7 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
                       "Garment",
                       "Ordered",
                       "Delivery",
-                      "Status",
-                      "Amount",
+                      ...(records ? [] : ["Status", "Amount"]),
                     ],
                     rows: data.orders.map((order) => [
                       order.orderNo,
@@ -269,8 +343,7 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
                       order.productName,
                       order.orderedOn,
                       order.deliveryOn ?? "",
-                      order.status,
-                      order.amount,
+                      ...(records ? [] : [order.status, order.amount]),
                     ]),
                   },
                 ];
@@ -283,178 +356,258 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
         </div>
       </div>
       <div className="flex flex-wrap gap-2" aria-label="Tailoring views">
-        {(
-          [
-            ["", "All orders"],
-            ["today", "Due today"],
-            ["week", "Due this week"],
-            ["READY", "Ready for pickup"],
-            ["overdue", "Overdue"],
-            ["board", "Board"],
-          ] as const
-        ).map(([key, label]) => (
-          <Button
-            key={key}
-            size="sm"
-            type="button"
-            variant={status === key ? "default" : "outline"}
-            onClick={() => {
-              setStatus(key);
+        <Button
+          size="sm"
+          variant={records ? "outline" : "default"}
+          aria-pressed={!records}
+          onClick={() => changeView(false)}
+        >
+          Orders
+        </Button>
+        <Button
+          size="sm"
+          variant={records ? "default" : "outline"}
+          aria-pressed={records}
+          onClick={() => changeView(true)}
+        >
+          Customer tailoring records
+        </Button>
+      </div>
+      {records ? (
+        <p className="text-sm text-muted-foreground">
+          Look up saved tailoring details and measurements by customer, reference or bag number.
+        </p>
+      ) : (
+        <div className="flex flex-wrap gap-2" aria-label="Order views">
+          {(
+            [
+              ["", "All orders"],
+              ["today", "Due today"],
+              ["week", "Due this week"],
+              ["READY", "Ready for pickup"],
+              ["overdue", "Overdue"],
+              ["board", "Board"],
+            ] as const
+          ).map(([key, label]) => (
+            <Button
+              key={key}
+              size="sm"
+              type="button"
+              variant={status === key ? "default" : "outline"}
+              onClick={() => {
+                setStatus(key);
+                setPage(1);
+              }}
+            >
+              {label}
+            </Button>
+          ))}
+        </div>
+      )}
+      {status !== "board" ? (
+        <section className="rounded-xl border bg-card p-3">
+          <h2 className="mb-3 font-semibold">
+            {records ? "Customer tailoring records" : "Tailoring orders"}
+          </h2>
+          <div className="flex flex-wrap items-end gap-3">
+            <div className="relative w-full sm:w-64">
+              <Search
+                aria-hidden
+                className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground"
+              />
+              <Input
+                value={q}
+                onChange={(event) => {
+                  setQ(event.target.value);
+                  setPage(1);
+                }}
+                aria-label="Search tailoring"
+                placeholder="Search tailoring"
+                className="pl-9"
+              />
+            </div>
+            <label className="text-xs font-medium">
+              Date to filter
+              <select
+                className="mt-1 block h-9 rounded-md border bg-background px-2 text-sm"
+                aria-label="Date to filter"
+                value={dateMode}
+                onChange={(event) => {
+                  setDateMode(event.target.value === "ordered" ? "ordered" : "due");
+                  setPage(1);
+                }}
+              >
+                <option value="due">Due date</option>
+                <option value="ordered">Order date</option>
+              </select>
+            </label>
+            <label className="text-xs font-medium">
+              Date
+              <Input
+                className="mt-1"
+                type="date"
+                value={date}
+                onChange={(event) => {
+                  setDate(event.target.value);
+                  setMonth("");
+                  setYear("");
+                  setPage(1);
+                }}
+              />
+            </label>
+            <label className="text-xs font-medium">
+              Month
+              <select
+                className="mt-1 block h-9 rounded-md border bg-background px-2 text-sm"
+                aria-label="Month"
+                value={month}
+                onChange={(event) => {
+                  setMonth(event.target.value);
+                  setDate("");
+                  setPage(1);
+                }}
+              >
+                <option value="">All months</option>
+                {Array.from({ length: 12 }, (_, index) => (
+                  <option value={String(index + 1).padStart(2, "0")} key={index}>
+                    {new Intl.DateTimeFormat("en-IN", { month: "long", timeZone: "UTC" }).format(
+                      new Date(Date.UTC(2000, index, 1)),
+                    )}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <label className="text-xs font-medium">
+              Year
+              <select
+                className="mt-1 block h-9 rounded-md border bg-background px-2 text-sm"
+                aria-label="Year"
+                value={year || (month ? String(currentYear) : "")}
+                onChange={(event) => {
+                  setYear(event.target.value);
+                  if (!event.target.value) setMonth("");
+                  setDate("");
+                  setPage(1);
+                }}
+              >
+                <option value="">All years</option>
+                {Array.from(
+                  { length: currentYear - 1998 },
+                  (_, index) => currentYear + 1 - index,
+                ).map((value) => (
+                  <option key={value} value={String(value)}>
+                    {value}
+                  </option>
+                ))}
+              </select>
+            </label>
+            {month || year || date ? (
+              <Button
+                size="sm"
+                type="button"
+                variant="ghost"
+                onClick={() => {
+                  setMonth("");
+                  setYear("");
+                  setDate("");
+                  setPage(1);
+                }}
+              >
+                Clear dates
+              </Button>
+            ) : null}
+            {orders.data ? (
+              <p className="ml-auto self-center text-sm text-muted-foreground">
+                {orders.data.total} {orders.data.total === 1 ? "record" : "records"}
+              </p>
+            ) : null}
+          </div>
+        </section>
+      ) : null}
+      {!records ? (
+        <div className="flex flex-wrap gap-3">
+          <Select
+            value={status || "all"}
+            onValueChange={(value) => {
+              setStatus(value === "all" ? "" : value);
               setPage(1);
             }}
           >
-            {label}
-          </Button>
-        ))}
-      </div>
-      {status !== "board" ? (
-        <div className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-3">
-          <label className="text-xs font-medium">
-            Date to filter
-            <select
-              className="mt-1 block h-9 rounded-md border bg-background px-2 text-sm"
-              value={dateMode}
-              onChange={(event) => {
-                setDateMode(event.target.value === "ordered" ? "ordered" : "due");
+            <SelectTrigger aria-label="Filter tailoring status" className="w-52">
+              <SelectValue placeholder="Due soon" />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="board">Board</SelectItem>
+              <SelectItem value="overdue">Past the delivery date</SelectItem>
+              <SelectItem value="today">Due today</SelectItem>
+              <SelectItem value="week">This week</SelectItem>
+              <SelectItem value="soon">Due soon</SelectItem>
+              <SelectItem value="all">All statuses</SelectItem>
+              {STITCHING_STATUSES.map((item) => (
+                <SelectItem key={item} value={item}>
+                  {item === "PENDING"
+                    ? "All pending"
+                    : item === "TRIAL"
+                      ? "Trial"
+                      : item === "READY"
+                        ? "Ready"
+                        : item === "DELIVERED"
+                          ? "Delivered"
+                          : item}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          {status !== "board" ? (
+            <Select
+              value={
+                activeSort?.column === "ordered_on"
+                  ? activeSort.direction
+                  : sort?.column === "bag_no" || sort?.column === "product"
+                    ? sort.column
+                    : sort
+                      ? "column"
+                      : "due"
+              }
+              onValueChange={(value) => {
+                setSort(
+                  value === "bag_no" || value === "product"
+                    ? { column: value, direction: "asc" }
+                    : value === "due"
+                      ? null
+                      : { column: "ordered_on", direction: value === "asc" ? "asc" : "desc" },
+                );
                 setPage(1);
               }}
             >
-              <option value="due">Due date</option>
-              <option value="ordered">Order date</option>
-            </select>
-          </label>
-          <label className="text-xs font-medium">
-            Date
-            <Input
-              className="mt-1"
-              type="date"
-              value={date}
-              onChange={(event) => {
-                setDate(event.target.value);
-                setMonth("");
-                setPage(1);
-              }}
-            />
-          </label>
-          <label className="text-xs font-medium">
-            Month
-            <Input
-              className="mt-1"
-              type="month"
-              value={month}
-              onChange={(event) => {
-                setMonth(event.target.value);
-                setDate("");
-                setPage(1);
-              }}
-            />
-          </label>
-          {month || date ? (
-            <Button
-              size="sm"
-              type="button"
-              variant="ghost"
-              onClick={() => {
-                setMonth("");
-                setDate("");
-                setPage(1);
-              }}
-            >
-              Clear dates
-            </Button>
+              <SelectTrigger aria-label="Sort orders" className="w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="desc">Newest first</SelectItem>
+                <SelectItem value="asc">Oldest first</SelectItem>
+                <SelectItem value="bag_no">Bag number</SelectItem>
+                <SelectItem value="product">Garment</SelectItem>
+                {dueFilter ? <SelectItem value="due">Due date first</SelectItem> : null}
+                {sort && !["ordered_on", "bag_no", "product"].includes(sort.column) ? (
+                  <SelectItem value="column" disabled>
+                    Column sort
+                  </SelectItem>
+                ) : null}
+              </SelectContent>
+            </Select>
           ) : null}
         </div>
       ) : null}
-      <div className="flex flex-wrap gap-3">
-        <Input
-          value={q}
-          onChange={(event) => {
-            setQ(event.target.value);
-            setPage(1);
-          }}
-          aria-label="Search tailoring orders"
-          placeholder="Order, bag or customer"
-          className="w-64"
-        />
-        <Select
-          value={status || "all"}
-          onValueChange={(value) => {
-            setStatus(value === "all" ? "" : value);
-            setPage(1);
-          }}
-        >
-          <SelectTrigger aria-label="Filter tailoring status" className="w-52">
-            <SelectValue placeholder="Due soon" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="board">Board</SelectItem>
-            <SelectItem value="overdue">Past the delivery date</SelectItem>
-            <SelectItem value="today">Due today</SelectItem>
-            <SelectItem value="week">This week</SelectItem>
-            <SelectItem value="soon">Due soon</SelectItem>
-            <SelectItem value="all">All statuses</SelectItem>
-            {STITCHING_STATUSES.map((item) => (
-              <SelectItem key={item} value={item}>
-                {item === "PENDING"
-                  ? "All pending"
-                  : item === "TRIAL"
-                    ? "Trial"
-                    : item === "READY"
-                      ? "Ready"
-                      : item === "DELIVERED"
-                        ? "Delivered"
-                        : item}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        {status !== "board" ? (
-          <Select
-            value={
-              activeSort?.column === "ordered_on"
-                ? activeSort.direction
-                : sort?.column === "bag_no" || sort?.column === "product"
-                  ? sort.column
-                  : sort
-                    ? "column"
-                    : "due"
-            }
-            onValueChange={(value) => {
-              setSort(
-                value === "bag_no" || value === "product"
-                  ? { column: value, direction: "asc" }
-                  : value === "due"
-                    ? null
-                    : { column: "ordered_on", direction: value === "asc" ? "asc" : "desc" },
-              );
-              setPage(1);
-            }}
-          >
-            <SelectTrigger aria-label="Sort orders" className="w-44">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="desc">Newest first</SelectItem>
-              <SelectItem value="asc">Oldest first</SelectItem>
-              <SelectItem value="bag_no">Bag number</SelectItem>
-              <SelectItem value="product">Garment</SelectItem>
-              {dueFilter ? <SelectItem value="due">Due date first</SelectItem> : null}
-              {sort && !["ordered_on", "bag_no", "product"].includes(sort.column) ? (
-                <SelectItem value="column" disabled>
-                  Column sort
-                </SelectItem>
-              ) : null}
-            </SelectContent>
-          </Select>
-        ) : null}
-      </div>
       {orders.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
       {orders.error instanceof Error ? (
         <p className="text-sm text-destructive">{orders.error.message}</p>
       ) : null}
       {status === "board" ? <StitchingBoard onOpen={onOpen} /> : null}
       {status !== "board" && !orders.isLoading && rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No orders yet.</p>
+        <p className="text-sm text-muted-foreground">
+          {records ? "No customer tailoring records match." : "No tailoring orders match."}
+        </p>
       ) : null}
       {status === "board" ? null : (
         <ListFooter
@@ -469,13 +622,19 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
           <Table>
             <TableHeader className="bg-muted/40">
               <TableRow>
-                {sortHeader("Order", "order_no")}
+                {sortHeader(records ? "Reference" : "Order", "order_no")}
                 {sortHeader("Customer", "customer")}
-                <TableHead>Tailor</TableHead>
-                <TableHead>Due</TableHead>
-                <TableHead>Charge</TableHead>
-                <TableHead>Billing</TableHead>
-                {sortHeader("Status", "status")}
+                {records ? (
+                  <TableHead>Recorded</TableHead>
+                ) : (
+                  <>
+                    <TableHead>Tailor</TableHead>
+                    <TableHead>Due</TableHead>
+                    <TableHead>Charge</TableHead>
+                    <TableHead>Billing</TableHead>
+                    {sortHeader("Status", "status")}
+                  </>
+                )}
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
@@ -488,7 +647,7 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
                       <button
                         type="button"
                         className="text-left font-medium hover:underline"
-                        onClick={() => onOpen(order.id)}
+                        onClick={() => onOpen(order.id, records)}
                       >
                         {order.productName || "Tailoring"}
                       </button>
@@ -496,9 +655,14 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
                         {order.orderNo}
                         {order.bagNo ? ` · Bag ${order.bagNo}` : ""}
                       </p>
-                      <p className="text-xs text-muted-foreground">
-                        Ordered {slashDate(order.orderedOn)}
-                      </p>
+                      {order.wearer ? (
+                        <p className="text-xs text-primary">For {order.wearer}</p>
+                      ) : null}
+                      {order.category || order.size || order.design ? (
+                        <p className="text-xs text-muted-foreground">
+                          {[order.category, order.design, order.size].filter(Boolean).join(" · ")}
+                        </p>
+                      ) : null}
                     </TableCell>
                     <TableCell>
                       <Link
@@ -512,69 +676,115 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
                         <p className="text-xs text-muted-foreground">{order.customerPhone}</p>
                       ) : null}
                     </TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {details ? (details.tailorName ?? "Unassigned") : "—"}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap">
-                      {order.deliveryOn ? slashDate(order.deliveryOn) : "—"}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap tabular-nums">
-                      {formatRupees(order.amount)}
-                    </TableCell>
-                    <TableCell>
-                      {details?.bill ? (
-                        <a
-                          className="whitespace-nowrap rounded-md bg-emerald-500/10 px-2 py-1 text-xs font-medium hover:underline"
-                          href={`/admin/sales?bill=${encodeURIComponent(details.bill.id)}`}
-                        >
-                          Bill {details.bill.billNo}
-                        </a>
-                      ) : details?.billingEnabled && order.amount > 0 ? (
-                        <a
-                          className="whitespace-nowrap text-sm font-medium text-primary hover:underline"
-                          href={`/admin/sales?${new URLSearchParams({ view: "new", customer: order.customerId, stitching: order.orderNo })}`}
-                        >
-                          Create bill
-                        </a>
-                      ) : (
-                        <span className="whitespace-nowrap text-xs text-muted-foreground">
-                          {details
-                            ? details.billingEnabled
-                              ? "No charge"
-                              : "Review history"
-                            : "—"}
-                        </span>
-                      )}
-                    </TableCell>
-                    <TableCell>
-                      <select
-                        aria-label={`Status for order ${order.orderNo}`}
-                        value={order.status}
-                        disabled={updateStatus.isPending}
-                        className={`h-8 rounded-full border px-2 text-xs font-medium ${order.status === "READY" ? "bg-emerald-500/10" : order.status === "TRIAL" ? "bg-sky-500/10" : order.status === "PENDING" ? "bg-amber-500/15" : "bg-muted"}`}
-                        onChange={(event) => {
-                          const status = event.target.value as StitchingStatus;
-                          if (
-                            !window.confirm(
-                              `Mark order ${order.orderNo} ${status.toLowerCase()}?`,
-                            ) ||
-                            !confirmOldOrder(order.deliveryOn)
-                          )
-                            return;
-                          updateStatus.mutate({ id: order.id, status });
-                        }}
-                      >
-                        {STITCHING_STATUSES.map((value) => (
-                          <option key={value} value={value}>
-                            {value[0] + value.slice(1).toLowerCase()}
-                          </option>
-                        ))}
-                      </select>
-                    </TableCell>
+                    {records ? (
+                      <TableCell>{slashDate(order.orderedOn)}</TableCell>
+                    ) : (
+                      <>
+                        <TableCell className="whitespace-nowrap">
+                          {details ? (details.tailorName ?? "Unassigned") : "—"}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          {order.deliveryOn ? slashDate(order.deliveryOn) : "—"}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap tabular-nums">
+                          {formatRupees(order.amount)}
+                        </TableCell>
+                        <TableCell>
+                          {details?.bill ? (
+                            <a
+                              className="whitespace-nowrap rounded-md bg-emerald-500/10 px-2 py-1 text-xs font-medium hover:underline"
+                              href={`/admin/sales?bill=${encodeURIComponent(details.bill.id)}`}
+                            >
+                              Bill {details.bill.billNo}
+                            </a>
+                          ) : details?.billingEnabled && order.amount > 0 ? (
+                            <a
+                              className="whitespace-nowrap text-sm font-medium text-primary hover:underline"
+                              href={`/admin/sales?${new URLSearchParams({ view: "new", customer: order.customerId, stitching: order.orderNo })}`}
+                            >
+                              Create bill
+                            </a>
+                          ) : (
+                            <span className="whitespace-nowrap text-xs text-muted-foreground">
+                              {details
+                                ? details.billingEnabled
+                                  ? "No charge"
+                                  : "Review history"
+                                : "—"}
+                            </span>
+                          )}
+                        </TableCell>
+                        <TableCell>
+                          <select
+                            aria-label={`Status for order ${order.orderNo}`}
+                            value={order.status}
+                            disabled={updateStatus.isPending}
+                            className={`h-8 rounded-full border px-2 text-xs font-medium ${order.status === "READY" ? "bg-emerald-500/10" : order.status === "TRIAL" ? "bg-sky-500/10" : order.status === "PENDING" ? "bg-amber-500/15" : "bg-muted"}`}
+                            onChange={(event) => {
+                              const status = event.target.value as StitchingStatus;
+                              if (
+                                !window.confirm(
+                                  `Mark order ${order.orderNo} ${status.toLowerCase()}?`,
+                                ) ||
+                                !confirmOldOrder(order.deliveryOn)
+                              )
+                                return;
+                              updateStatus.mutate({ id: order.id, status });
+                            }}
+                          >
+                            {STITCHING_STATUSES.map((value) => (
+                              <option key={value} value={value}>
+                                {value[0] + value.slice(1).toLowerCase()}
+                              </option>
+                            ))}
+                          </select>
+                        </TableCell>
+                      </>
+                    )}
                     <TableCell className="text-right">
-                      <Button variant="ghost" size="sm" onClick={() => onOpen(order.id)}>
-                        Open
-                      </Button>
+                      <div className="flex justify-end">
+                        <Button
+                          variant="ghost"
+                          size="icon"
+                          aria-label={`View ${order.orderNo}`}
+                          title="View"
+                          onClick={() => onOpen(order.id, true)}
+                        >
+                          <Eye aria-hidden />
+                        </Button>
+                        {!records ? (
+                          <>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`Edit ${order.orderNo}`}
+                              title="Edit"
+                              onClick={() => onOpen(order.id)}
+                            >
+                              <Pencil aria-hidden />
+                            </Button>
+                            {isAdmin ? (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label={`Delete ${order.orderNo}`}
+                                title="Delete"
+                                disabled={deleteOrder.isPending}
+                                onClick={() => {
+                                  if (
+                                    window.confirm(
+                                      `Remove order ${order.orderNo}? This cannot be undone.`,
+                                    )
+                                  )
+                                    deleteOrder.mutate(order.id);
+                                }}
+                              >
+                                <Trash2 aria-hidden />
+                              </Button>
+                            ) : null}
+                          </>
+                        ) : null}
+                      </div>
                     </TableCell>
                   </TableRow>
                 );
@@ -689,11 +899,13 @@ function confirmOldOrder(deliveryOn: string | null): boolean {
 function OrderScreen({
   id,
   initialCustomerId,
+  readOnly,
   onBack,
   onCreated,
 }: {
   id: string | null;
   initialCustomerId: string | null;
+  readOnly: boolean;
   onBack: () => void;
   onCreated: (id: string) => void;
 }) {
@@ -728,6 +940,14 @@ function OrderScreen({
     queryKey: ["settings"],
     queryFn: () => apiFetch<{ processes: StitchingProcess[] }>("/api/settings"),
   });
+  const [specification, setSpecification] = useState({
+    wearer: "",
+    category: "Women" as TailoringCategory,
+    design: "",
+    size: "",
+    notes: "",
+    otherMeasurements: "",
+  });
   const [description, setDescription] = useState("");
   const [processes, setProcesses] = useState<string[]>([]);
   const processNames = [
@@ -737,6 +957,7 @@ function OrderScreen({
     ]),
   ];
   const [customerQuery, setCustomerQuery] = useState("");
+  const [mobileQuery, setMobileQuery] = useState("");
   const [customerId, setCustomerId] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
@@ -779,7 +1000,11 @@ function OrderScreen({
   const family = useFamilyMeasurements(customerId);
   const availableProfiles =
     family.data?.profiles.filter((profile) => profile.productId === productId) ?? [];
-  const reusable = cards.data?.cards.find((card) => card.productId === productId);
+  const reusable = cards.data?.cards.find(
+    (card) =>
+      card.productId === productId &&
+      (card.personName ?? "").toLowerCase() === specification.wearer.trim().toLowerCase(),
+  );
   function printCopy(next: "customer" | "office") {
     if (!order) return;
     const body = next === "customer" ? customerCopyHtml(order) : officeCopyHtml(order);
@@ -809,13 +1034,33 @@ function OrderScreen({
       description !== "" ||
       processes.length > 0 ||
       measurements.some((row) => row.label.trim().length > 0 || row.value.trim().length > 0);
+  const specificationDirty =
+    specification.wearer !== (order?.wearer ?? "") ||
+    specification.category !== (order?.category ?? "Women") ||
+    specification.design !== (order?.design ?? "") ||
+    specification.size !== (order?.size ?? "") ||
+    specification.notes !== (order?.notes ?? "") ||
+    specification.otherMeasurements !== (order?.otherMeasurements ?? "");
   useUnsavedWork(
     id ? `stitch-${id}` : "stitch-new",
-    orderDirty || assignmentOverride !== undefined,
+    !readOnly &&
+      !order?.customerRecord &&
+      (orderDirty ||
+        mobileQuery.trim().length > 0 ||
+        specificationDirty ||
+        assignmentOverride !== undefined),
   );
   const mode = id ?? "new";
   if (order && seen !== order.id) {
     setSeen(order.id);
+    setSpecification({
+      wearer: order.wearer ?? "",
+      category: order.category ?? "Women",
+      design: order.design ?? "",
+      size: order.size ?? "",
+      notes: order.notes ?? "",
+      otherMeasurements: order.otherMeasurements ?? "",
+    });
     setCustomerId(order.customerId);
     setCustomerName(order.customerName);
     setCustomerPhone(order.customerPhone);
@@ -830,20 +1075,57 @@ function OrderScreen({
     setMeasurements(order.measurements.length ? order.measurements : [{ label: "", value: "" }]);
   }
   const customers = useQuery({
-    queryKey: ["customers", "stitching", customerQuery],
-    enabled: !id,
+    queryKey: ["customers", "stitching", mobileQuery, customerQuery],
+    enabled: !id && Boolean(mobileQuery.trim() || customerQuery.trim()) && !customerId,
     queryFn: () => {
       const params = new URLSearchParams();
-      if (customerQuery.trim()) params.set("q", customerQuery.trim());
+      const search = mobileQuery.trim() || customerQuery.trim();
+      if (search) params.set("q", search);
       const suffix = params.size ? `?${params.toString()}` : "";
       return apiFetch<{ customers: Customer[] }>(`/api/customers${suffix}`);
     },
+  });
+
+  const createCustomer = useMutation({
+    mutationFn: async () => {
+      const input = customerSchema.safeParse({
+        name: customerQuery,
+        phone: mobileQuery,
+        address: "",
+        bookNo: "",
+      });
+      if (!input.success)
+        throw new Error(input.error.issues[0]?.message ?? "Check the customer details.");
+      const create = (confirmDuplicate: boolean) =>
+        apiFetch<{ customer: Customer }>("/api/customers", {
+          method: "POST",
+          body: JSON.stringify({ ...input.data, confirmDuplicate }),
+        });
+      try {
+        return await create(false);
+      } catch (error) {
+        if (!(error instanceof Error) || !error.message.includes("already on another customer"))
+          throw error;
+        if (
+          !window.confirm("This mobile number belongs to another customer. Create a separate card?")
+        )
+          return null;
+        return create(true);
+      }
+    },
+    onSuccess: (result) => {
+      if (!result) return;
+      selectCustomer(result.customer);
+      void queryClient.invalidateQueries({ queryKey: ["customers"] });
+    },
+    onError: (error) => toast.error(error.message),
   });
 
   const save = useMutation({
     mutationFn: () => {
       const value = Number(amount);
       if (!customerId) throw new Error("Choose a customer.");
+      if (!id && !deliveryOn) throw new Error("Choose a due date.");
       if (!Number.isFinite(value)) throw new Error("Enter an amount.");
       const body = JSON.stringify({
         customerId,
@@ -855,7 +1137,8 @@ function OrderScreen({
         amount: value,
         description: description || null,
         processes,
-        measurements,
+        measurements: measurements.filter(({ label, value }) => !label || value.trim()),
+        ...specification,
         ...(assignmentOverride !== undefined ? { tailorId: assignmentOverride } : {}),
       });
       if (id)
@@ -874,6 +1157,9 @@ function OrderScreen({
       }
       setAssignmentOverride(undefined);
       void queryClient.invalidateQueries({ queryKey: ["stitching-orders"] });
+      void queryClient.invalidateQueries({ queryKey: ["stitching-board"] });
+      void queryClient.invalidateQueries({ queryKey: ["customers"] });
+      void queryClient.invalidateQueries({ queryKey: ["customer-measurement-cards", customerId] });
       void queryClient.invalidateQueries({ queryKey: ["stitching-order", result.order.id] });
       void queryClient.invalidateQueries({ queryKey: ["stitching-billing", result.order.id] });
       void queryClient.invalidateQueries({ queryKey: ["billable-stitching"] });
@@ -887,6 +1173,7 @@ function OrderScreen({
     onSuccess: () => {
       toast.success("Order removed.");
       void queryClient.invalidateQueries({ queryKey: ["stitching-orders"] });
+      void queryClient.invalidateQueries({ queryKey: ["stitching-board"] });
       onBack();
     },
     onError: (error: Error) => toast.error(error.message),
@@ -897,16 +1184,15 @@ function OrderScreen({
       measurements.some((row) => row.value.trim()) &&
       !window.confirm("Replace the measurement values entered on this order?")
     )
-      return;
+      return false;
     const key = (label: string) => label.trim().toLowerCase();
     const prior = new Map(previous.map(({ label, value }) => [key(label), value]));
     const currentFields = new Set(measurements.map(({ label }) => key(label)));
     setMeasurements([
-      ...measurements
-        .filter(({ label }) => prior.has(key(label)))
-        .map(({ label }) => ({ label, value: prior.get(key(label)) ?? "" })),
+      ...measurements.map(({ label }) => ({ label, value: prior.get(key(label)) ?? "" })),
       ...previous.filter(({ label }) => !currentFields.has(key(label))),
     ]);
+    return true;
   }
 
   function chooseProduct(nextId: string) {
@@ -927,54 +1213,80 @@ function OrderScreen({
     );
   }
 
-  return (
-    <div className="mx-auto max-w-3xl space-y-8 p-6 md:p-10">
-      <div>
-        <div className="flex flex-wrap items-center gap-3">
-          <h1 className="text-4xl font-semibold">
-            {order ? `Order ${order.orderNo}` : "New order"}
-          </h1>
-          <Button type="button" variant="outline" onClick={onBack}>
-            Order list
-          </Button>
-        </div>
-        {order ? (
-          <div className="mt-4 flex flex-wrap items-center gap-3">
-            <Button
-              type="button"
-              variant="outline"
-              className="rounded-full"
-              onClick={() => printCopy("customer")}
-            >
-              Customer copy
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              className="rounded-full"
-              onClick={() => printCopy("office")}
-            >
-              Office copy
-            </Button>
-            <ExportExcelButton
-              filename={`order-${order.orderNo}`}
-              load={async () => [
-                {
-                  name: "Measurements",
-                  columns: ["Field", "Value"],
-                  rows: order.measurements.map((measurement) => [
-                    measurement.label,
-                    measurement.value,
-                  ]),
-                },
-              ]}
-            />
-          </div>
-        ) : null}
-        <p className="mt-2 text-sm text-muted-foreground">
-          Measurements stay as written, including values such as 36+4.
+  if (existing.error) {
+    return (
+      <div className="space-y-3 p-6">
+        <p role="alert" className="text-sm text-destructive">
+          {existing.error.message}
         </p>
+        <Button variant="outline" onClick={onBack}>
+          Back to Tailoring
+        </Button>
       </div>
+    );
+  }
+  if (id && !order)
+    return (
+      <p className="p-6 text-sm" role="status">
+        Loading tailoring details…
+      </p>
+    );
+  if (order && (order.customerRecord || readOnly)) {
+    return (
+      <TailoringDetail order={order} billing={billing} onBack={onBack} printCopy={printCopy} />
+    );
+  }
+
+  return (
+    <div className={id ? "mx-auto max-w-3xl space-y-8 p-6 md:p-10" : "min-w-0"}>
+      {id ? (
+        <div>
+          <div className="flex flex-wrap items-center gap-3">
+            <h1 className="text-4xl font-semibold">
+              {order ? `Order ${order.orderNo}` : "New order"}
+            </h1>
+            <Button type="button" variant="outline" onClick={onBack}>
+              Order list
+            </Button>
+          </div>
+          {order ? (
+            <div className="mt-4 flex flex-wrap items-center gap-3">
+              <Button
+                type="button"
+                variant="outline"
+                className="rounded-full"
+                onClick={() => printCopy("customer")}
+              >
+                Customer copy
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="rounded-full"
+                onClick={() => printCopy("office")}
+              >
+                Office copy
+              </Button>
+              <ExportExcelButton
+                filename={`order-${order.orderNo}`}
+                load={async () => [
+                  {
+                    name: "Measurements",
+                    columns: ["Field", "Value"],
+                    rows: order.measurements.map((measurement) => [
+                      measurement.label,
+                      measurement.value,
+                    ]),
+                  },
+                ]}
+              />
+            </div>
+          ) : null}
+          <p className="mt-2 text-sm text-muted-foreground">
+            Measurements stay as written, including values such as 36+4.
+          </p>
+        </div>
+      ) : null}
       {order && billing ? (
         <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
           <div>
@@ -1028,16 +1340,78 @@ function OrderScreen({
           <p className="text-sm">{customerName}</p>
         ) : (
           <>
-            <Field label="Find customer" id="stitch-customer-search">
-              <Input
-                id="stitch-customer-search"
-                value={customerQuery}
-                onChange={(event) => setCustomerQuery(event.target.value)}
-                placeholder="Name, phone or book no."
-              />
-            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Mobile number" id="stitch-mobile">
+                <Input
+                  id="stitch-mobile"
+                  type="tel"
+                  placeholder="Search by mobile number"
+                  readOnly={Boolean(customerId)}
+                  value={customerId ? customerPhone : mobileQuery}
+                  onChange={(event) => setMobileQuery(event.target.value)}
+                />
+              </Field>
+              <Field label="Customer name" id="stitch-customer-search">
+                <Input
+                  id="stitch-customer-search"
+                  placeholder="Search by name or book number"
+                  readOnly={Boolean(customerId)}
+                  value={customerId ? customerName : customerQuery}
+                  onChange={(event) => setCustomerQuery(event.target.value)}
+                />
+              </Field>
+            </div>
             {customerId ? (
-              <p className="text-sm font-medium">Selected customer · {customerName}</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <p className="text-sm font-medium">Selected customer · {customerName}</p>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    if (
+                      measurements.some((row) => row.value.trim()) &&
+                      !window.confirm("Change customer and clear these measurement values?")
+                    )
+                      return;
+                    setCustomerId("");
+                    setCustomerName("");
+                    setCustomerPhone("");
+                    setMobileQuery("");
+                    setCustomerQuery("");
+                    setSpecification({ ...specification, wearer: "" });
+                    setMeasurements((current) =>
+                      current.map(({ label }) => ({ label, value: "" })),
+                    );
+                  }}
+                >
+                  Change customer
+                </Button>
+              </div>
+            ) : null}
+            {!customerId && customers.isFetching ? (
+              <p className="text-sm" role="status">
+                Searching customers…
+              </p>
+            ) : null}
+            {customers.error ? (
+              <p role="alert" className="text-sm text-destructive">
+                {customers.error.message}
+              </p>
+            ) : null}
+            {!customerId && customers.data?.customers.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No customer cards match this search.</p>
+            ) : null}
+            {!customerId && customerQuery.trim() ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                disabled={createCustomer.isPending}
+                onClick={() => createCustomer.mutate()}
+              >
+                {createCustomer.isPending ? "Adding customer…" : "Add customer card"}
+              </Button>
             ) : null}
             {preselected.isError ? (
               <p className="text-sm text-destructive">
@@ -1045,97 +1419,277 @@ function OrderScreen({
               </p>
             ) : null}
             <div className="max-h-40 space-y-1 overflow-auto">
-              {(customers.data?.customers ?? []).map((customer) => (
-                <button
-                  key={customer.id}
-                  type="button"
-                  className={`block w-full rounded-lg px-3 py-2 text-left text-sm ${customerId === customer.id ? "bg-accent" : "hover:bg-muted"}`}
-                  aria-pressed={customerId === customer.id}
-                  onClick={() => {
-                    if (
-                      customer.id !== customerId &&
-                      measurements.some((row) => row.value.trim())
-                    ) {
+              {!customerId &&
+                (customers.data?.customers ?? []).map((customer) => (
+                  <button
+                    key={customer.id}
+                    type="button"
+                    className={`block w-full rounded-lg px-3 py-2 text-left text-sm ${customerId === customer.id ? "bg-accent" : "hover:bg-muted"}`}
+                    aria-pressed={customerId === customer.id}
+                    onClick={() => {
                       if (
-                        !window.confirm(
-                          "Changing the customer will clear the measurement values. Continue?",
+                        customer.id !== customerId &&
+                        measurements.some((row) => row.value.trim())
+                      ) {
+                        if (
+                          !window.confirm(
+                            "Changing the customer will clear the measurement values. Continue?",
+                          )
                         )
-                      )
-                        return;
-                      setMeasurements((current) =>
-                        current.map(({ label }) => ({ label, value: "" })),
-                      );
-                    }
-                    selectCustomer(customer);
-                  }}
-                >
-                  {[
-                    customer.name,
-                    customer.phone,
-                    customer.bookNo && `Book ${customer.bookNo}`,
-                    customer.address,
-                  ]
-                    .filter(Boolean)
-                    .join(" · ")}
-                </button>
-              ))}
+                          return;
+                        setMeasurements((current) =>
+                          current.map(({ label }) => ({ label, value: "" })),
+                        );
+                      }
+                      selectCustomer(customer);
+                    }}
+                  >
+                    {[
+                      customer.name,
+                      customer.phone,
+                      customer.bookNo && `Book ${customer.bookNo}`,
+                      customer.address,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
+                  </button>
+                ))}
             </div>
           </>
         )}
-        {id ? (
-          <div className="space-y-1">
-            <p className="text-sm font-medium">Garment</p>
-            <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
-              {order?.productName ?? "Loading garment…"}
-            </p>
-            <p className="text-xs text-muted-foreground">
-              These measurements belong to order {order?.orderNo ?? "…"}.
-            </p>
+        <Field label="Stitching for" id="stitch-wearer">
+          <Input
+            id="stitch-wearer"
+            value={specification.wearer}
+            maxLength={80}
+            placeholder={customerName || "Customer"}
+            onChange={(event) => setSpecification({ ...specification, wearer: event.target.value })}
+          />
+        </Field>
+        <fieldset className="space-y-1">
+          <legend className="text-sm font-medium">Category</legend>
+          <div className="inline-flex flex-wrap gap-1 rounded-lg bg-muted p-1">
+            {TAILORING_CATEGORIES.map((category) => (
+              <Button
+                key={category}
+                type="button"
+                size="sm"
+                variant={specification.category === category ? "secondary" : "ghost"}
+                aria-pressed={specification.category === category}
+                onClick={() => setSpecification({ ...specification, category })}
+              >
+                {category}
+              </Button>
+            ))}
           </div>
-        ) : (
-          <Field label="Garment" id="stitch-product">
-            <Select {...(productId ? { value: productId } : {})} onValueChange={chooseProduct}>
-              <SelectTrigger id="stitch-product">
-                <SelectValue placeholder="Choose" />
-              </SelectTrigger>
-              <SelectContent>
-                {(products.data?.products ?? []).map((product) => (
-                  <SelectItem key={product.id} value={product.id}>
-                    {product.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-        )}
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Bag no." id="stitch-bag">
+        </fieldset>
+        <div className="grid gap-3 sm:grid-cols-2">
+          {id ? (
+            <div className="space-y-1">
+              <p className="text-sm font-medium">Garment</p>
+              <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+                {order?.productName ?? "Loading garment…"}
+              </p>
+              <p className="text-xs text-muted-foreground">
+                These measurements belong to order {order?.orderNo ?? "…"}.
+              </p>
+            </div>
+          ) : (
+            <Field label="Stitching type" id="stitch-product">
+              <Select {...(productId ? { value: productId } : {})} onValueChange={chooseProduct}>
+                <SelectTrigger id="stitch-product">
+                  <SelectValue placeholder="Choose" />
+                </SelectTrigger>
+                <SelectContent>
+                  {(products.data?.products ?? []).map((product) => (
+                    <SelectItem key={product.id} value={product.id}>
+                      {product.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </Field>
+          )}
+          <Field label="Design / details (optional)" id="stitch-design">
             <Input
-              id="stitch-bag"
-              value={bagNo}
-              onChange={(event) => setBagNo(event.target.value)}
-              maxLength={40}
+              id="stitch-design"
+              value={specification.design}
+              maxLength={160}
+              placeholder="e.g. Bridal blouse, princess cut"
+              onChange={(event) =>
+                setSpecification({ ...specification, design: event.target.value })
+              }
             />
           </Field>
-          <Field label="Description" id="stitch-description">
-            <Select
-              value={description || "none"}
-              onValueChange={(value) => setDescription(value === "none" ? "" : value)}
+        </div>
+        {productId ? (
+          <div className="space-y-3">
+            {availableProfiles.length ? (
+              <section className="space-y-2 rounded-lg border bg-card p-3">
+                <h3 className="text-sm font-semibold">Family measurement cards</h3>
+                <div className="flex flex-wrap gap-2">
+                  {availableProfiles.map((profile) => (
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      key={profile.id}
+                      onClick={() => {
+                        if (copyMeasurements(profile.measurements) !== false) {
+                          setSpecification({ ...specification, wearer: profile.personName });
+                        }
+                      }}
+                    >
+                      Use {profile.personName}'s measurements
+                    </Button>
+                  ))}
+                </div>
+              </section>
+            ) : null}
+            {reusable ? (
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3">
+                <p className="text-sm">
+                  Saved customer measurements · Reference {reusable.orderNo}
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => copyMeasurements(reusable.measurements)}
+                >
+                  Use previous measurements
+                </Button>
+              </div>
+            ) : null}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="text-lg font-semibold">Measurements</h2>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="rounded-full"
+                  onClick={() => {
+                    const garment =
+                      order?.productName ??
+                      products.data?.products.find((item) => item.id === productId)?.name ??
+                      "";
+                    const url = measurementWhatsAppUrl({
+                      customerName,
+                      orderNo: order?.orderNo ?? "New",
+                      garment,
+                      measurements,
+                    });
+                    if (!url) {
+                      toast.error("Enter measurements before sharing.");
+                      return;
+                    }
+                    window.open(url, "_blank", "noopener,noreferrer");
+                  }}
+                >
+                  Share on WhatsApp
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  className="rounded-full"
+                  onClick={() =>
+                    setMeasurements((current) => [...current, { label: "", value: "" }])
+                  }
+                >
+                  Add row
+                </Button>
+              </div>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+              {measurements.map((row, index) => {
+                const template = products.data?.products
+                  .find((product) => product.id === productId)
+                  ?.measurements.some(
+                    ({ label }) => label.toLowerCase() === row.label.toLowerCase(),
+                  );
+                return (
+                  <div key={index} className="min-w-0 space-y-1 rounded-md bg-muted/40 p-2">
+                    {template ? (
+                      <Label htmlFor={`stitch-value-${index}`} className="block text-xs">
+                        {row.label}
+                      </Label>
+                    ) : (
+                      <Input
+                        aria-label={`Measurement ${index + 1} name`}
+                        value={row.label}
+                        placeholder="Measurement name"
+                        maxLength={40}
+                        onChange={(event) =>
+                          updateRow(setMeasurements, index, { label: event.target.value })
+                        }
+                      />
+                    )}
+                    <Input
+                      id={`stitch-value-${index}`}
+                      aria-label={`Measurement ${index + 1} value`}
+                      value={row.value}
+                      placeholder="Value"
+                      maxLength={40}
+                      onChange={(event) =>
+                        updateRow(setMeasurements, index, { value: event.target.value })
+                      }
+                    />
+                  </div>
+                );
+              })}
+            </div>
+            <Field label="Other measurements (optional)" id="stitch-other-measurements">
+              <Textarea
+                id="stitch-other-measurements"
+                value={specification.otherMeasurements}
+                maxLength={1000}
+                onChange={(event) =>
+                  setSpecification({ ...specification, otherMeasurements: event.target.value })
+                }
+              />
+            </Field>
+          </div>
+        ) : null}
+        <div className="grid gap-4 sm:grid-cols-2">
+          <Field label="Assign tailor" id="stitch-tailor">
+            <select
+              id="stitch-tailor"
+              className="block h-9 w-full rounded-md border bg-background px-2"
+              value={tailorId ?? ""}
+              disabled={tailors.isPending || tailors.isError || save.isPending}
+              onChange={(event) => setAssignmentOverride(event.target.value || null)}
             >
-              <SelectTrigger id="stitch-description">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="none">Select description</SelectItem>
-                {STITCHING_DESCRIPTIONS.map((option) => (
-                  <SelectItem key={option} value={option}>
-                    {option}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+              <option value="">Unassigned</option>
+              {tailorId && !tailors.data?.tailors.some(({ id }) => id === tailorId) ? (
+                <option value={tailorId}>Previously assigned tailor</option>
+              ) : null}
+              {tailors.data?.tailors.map(({ id, name }) => (
+                <option key={id} value={id}>
+                  {name}
+                </option>
+              ))}
+            </select>
+            {tailors.data?.tailors.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                Add someone to the Tailoring department in Team to assign orders.
+              </p>
+            ) : null}
+            {tailors.error ? (
+              <p role="alert" className="text-sm text-destructive">
+                {tailors.error.message}
+              </p>
+            ) : null}
           </Field>
-          <Field label="Amount" id="stitch-amount">
+          <Field label="Due date" id="stitch-delivery">
+            <Input
+              id="stitch-delivery"
+              type="date"
+              value={deliveryOn}
+              required={!id}
+              onChange={(event) => setDeliveryOn(event.target.value)}
+            />
+          </Field>
+          <Field label="Stitching charge ₹ (optional)" id="stitch-amount">
             <Input
               id="stitch-amount"
               readOnly={Boolean(billing?.bill)}
@@ -1144,182 +1698,114 @@ function OrderScreen({
               required
             />
           </Field>
-          <Field label="Date" id="stitch-date">
+          <Field label="Size (optional)" id="stitch-size">
             <Input
-              id="stitch-date"
-              type="date"
-              value={orderedOn}
-              onChange={(event) => setOrderedOn(event.target.value)}
-              required
-            />
-          </Field>
-          <Field label="Delivery" id="stitch-delivery">
-            <Input
-              id="stitch-delivery"
-              type="date"
-              value={deliveryOn}
-              onChange={(event) => setDeliveryOn(event.target.value)}
+              id="stitch-size"
+              value={specification.size}
+              maxLength={40}
+              placeholder="e.g. M, 38"
+              onChange={(event) => setSpecification({ ...specification, size: event.target.value })}
             />
           </Field>
         </div>
-        <Field label="Status" id="stitch-status">
-          <Select value={status} onValueChange={(value) => setStatus(value as StitchingStatus)}>
-            <SelectTrigger id="stitch-status">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {STITCHING_STATUSES.map((item) => (
-                <SelectItem key={item} value={item}>
-                  {item}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-        </Field>
-        <Field label="Assigned tailor (optional)" id="stitch-tailor">
-          <select
-            id="stitch-tailor"
-            className="block h-9 w-full rounded-md border bg-background px-2"
-            value={tailorId ?? ""}
-            disabled={tailors.isPending || tailors.isError || save.isPending}
-            onChange={(event) => setAssignmentOverride(event.target.value || null)}
-          >
-            <option value="">Unassigned</option>
-            {tailorId && !tailors.data?.tailors.some(({ id }) => id === tailorId) ? (
-              <option value={tailorId}>Previously assigned tailor</option>
-            ) : null}
-            {tailors.data?.tailors.map(({ id, name }) => (
-              <option key={id} value={id}>
-                {name}
-              </option>
-            ))}
-          </select>
-          {tailors.data?.tailors.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Add someone to the Tailoring department in Team to assign orders.
-            </p>
-          ) : null}
-          {tailors.error ? (
-            <p role="alert" className="text-sm text-destructive">
-              {tailors.error.message}
-            </p>
-          ) : null}
-        </Field>
-        <fieldset className="space-y-2">
-          <legend className="text-lg font-semibold">Process</legend>
-          {processOptions.isLoading ? <p>Loading processes…</p> : null}
-          {processOptions.isError ? <p role="alert">Could not load the process options.</p> : null}
-          {processNames.map((name) => (
-            <label key={name} className="flex items-center gap-2">
-              <input
-                type="checkbox"
-                checked={processes.includes(name)}
-                onChange={(event) => {
-                  const checked = event.target.checked;
-                  setProcesses((current) =>
-                    checked ? [...current, name] : current.filter((item) => item !== name),
-                  );
-                }}
-              />
-              {name}
-            </label>
-          ))}
-        </fieldset>
-        <div className="space-y-3">
-          {availableProfiles.length ? (
-            <section className="space-y-2 rounded-lg border bg-card p-3">
-              <h3 className="text-sm font-semibold">Family measurement cards</h3>
-              <div className="flex flex-wrap gap-2">
-                {availableProfiles.map((profile) => (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    size="sm"
-                    key={profile.id}
-                    onClick={() => copyMeasurements(profile.measurements)}
-                  >
-                    Use {profile.personName}'s measurements
-                  </Button>
+        {id ? (
+          <Field label="Status" id="stitch-status">
+            <Select value={status} onValueChange={(value) => setStatus(value as StitchingStatus)}>
+              <SelectTrigger id="stitch-status">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {STITCHING_STATUSES.map((item) => (
+                  <SelectItem key={item} value={item}>
+                    {item}
+                  </SelectItem>
                 ))}
-              </div>
-            </section>
-          ) : null}
-          {reusable ? (
-            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3">
-              <p className="text-sm">Previous measurements from order {reusable.orderNo}</p>
-              <Button
-                type="button"
-                variant="outline"
-                size="sm"
-                onClick={() => copyMeasurements(reusable.measurements)}
-              >
-                Use previous measurements
-              </Button>
+              </SelectContent>
+            </Select>
+          </Field>
+        ) : null}
+        <Field label="Notes" id="stitch-notes">
+          <Textarea
+            id="stitch-notes"
+            value={specification.notes}
+            maxLength={1000}
+            onChange={(event) => setSpecification({ ...specification, notes: event.target.value })}
+          />
+        </Field>
+        <details className="rounded-md border p-3">
+          <summary className="cursor-pointer text-sm font-medium">
+            Order date, bag number and shop processes
+          </summary>
+          <div className="mt-3 space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <Field label="Order date" id="stitch-date">
+                <Input
+                  id="stitch-date"
+                  type="date"
+                  value={orderedOn}
+                  onChange={(event) => setOrderedOn(event.target.value)}
+                  required
+                />
+              </Field>
+              <Field label="Bag no." id="stitch-bag">
+                <Input
+                  id="stitch-bag"
+                  value={bagNo}
+                  onChange={(event) => setBagNo(event.target.value)}
+                  maxLength={40}
+                />
+              </Field>
+              <Field label="Description" id="stitch-description">
+                <Select
+                  value={description || "none"}
+                  onValueChange={(value) => setDescription(value === "none" ? "" : value)}
+                >
+                  <SelectTrigger id="stitch-description">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="none">Select description</SelectItem>
+                    {STITCHING_DESCRIPTIONS.map((option) => (
+                      <SelectItem key={option} value={option}>
+                        {option}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
             </div>
-          ) : null}
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <h2 className="text-lg font-semibold">Measurements</h2>
-            <div className="flex flex-wrap gap-2">
-              <Button
-                type="button"
-                variant="outline"
-                className="rounded-full"
-                onClick={() => {
-                  const garment =
-                    order?.productName ??
-                    products.data?.products.find((item) => item.id === productId)?.name ??
-                    "";
-                  const url = measurementWhatsAppUrl({
-                    customerName,
-                    orderNo: order?.orderNo ?? "New",
-                    garment,
-                    measurements,
-                  });
-                  if (!url) {
-                    toast.error("Enter measurements before sharing.");
-                    return;
-                  }
-                  window.open(url, "_blank", "noopener,noreferrer");
-                }}
-              >
-                Share on WhatsApp
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                className="rounded-full"
-                onClick={() => setMeasurements((current) => [...current, { label: "", value: "" }])}
-              >
-                Add row
-              </Button>
-            </div>
+            <fieldset className="space-y-2">
+              <legend className="text-lg font-semibold">Process</legend>
+              {processOptions.isLoading ? <p>Loading processes…</p> : null}
+              {processOptions.isError ? (
+                <p role="alert">Could not load the process options.</p>
+              ) : null}
+              {processNames.map((name) => (
+                <label key={name} className="flex items-center gap-2">
+                  <input
+                    type="checkbox"
+                    checked={processes.includes(name)}
+                    onChange={(event) => {
+                      const checked = event.target.checked;
+                      setProcesses((current) =>
+                        checked ? [...current, name] : current.filter((item) => item !== name),
+                      );
+                    }}
+                  />
+                  {name}
+                </label>
+              ))}
+            </fieldset>
           </div>
-          {measurements.map((row, index) => (
-            <div key={index} className="grid grid-cols-2 gap-3">
-              <Input
-                aria-label={`Measurement ${index + 1} name`}
-                value={row.label}
-                placeholder="FRONT NECK"
-                maxLength={40}
-                onChange={(event) =>
-                  updateRow(setMeasurements, index, { label: event.target.value })
-                }
-              />
-              <Input
-                aria-label={`Measurement ${index + 1} value`}
-                value={row.value}
-                placeholder="36+4"
-                maxLength={40}
-                onChange={(event) =>
-                  updateRow(setMeasurements, index, { value: event.target.value })
-                }
-              />
-            </div>
-          ))}
-        </div>
-        <div className="flex flex-wrap gap-3">
+        </details>
+        <div className="flex flex-wrap justify-end gap-3">
+          {!id ? (
+            <Button type="button" variant="outline" onClick={onBack}>
+              Cancel
+            </Button>
+          ) : null}
           <Button type="submit" className="rounded-full" disabled={save.isPending}>
-            {save.isPending ? "Saving…" : id ? "Save" : "Add order"}
+            {save.isPending ? "Saving…" : "Save"}
           </Button>
           {id ? (
             <Button
@@ -1342,6 +1828,106 @@ function OrderScreen({
   );
 }
 
+function TailoringDetail({
+  order,
+  billing,
+  onBack,
+  printCopy,
+}: {
+  order: StitchingOrder;
+  billing: TailoringBilling | null | undefined;
+  onBack: () => void;
+  printCopy: (copy: "customer" | "office") => void;
+}) {
+  const details = [
+    ["Garment", order.productName],
+    ["Recorded", slashDate(order.orderedOn)],
+    ["Bag", order.bagNo],
+    ["Stitching for", order.wearer],
+    ["Category", order.category],
+    ["Design / details", order.design],
+    ["Size", order.size],
+    [
+      order.customerRecord ? "Original date on file" : "Due date",
+      order.deliveryOn ? slashDate(order.deliveryOn) : null,
+    ],
+    ["Status", order.customerRecord ? null : order.status],
+    [
+      order.customerRecord ? "Amount on file" : "Charge",
+      order.amount ? formatRupees(order.amount) : null,
+    ],
+    ["Description", order.description],
+    ["Process", order.processes?.join(", ")],
+    ["Other measurements", order.otherMeasurements],
+    ["Notes", order.notes],
+  ];
+  return (
+    <div className="mx-auto w-full max-w-4xl space-y-5 p-4 md:p-8">
+      <div className="flex flex-wrap justify-between gap-3">
+        <div>
+          <h1 className="font-semibold">
+            {order.customerRecord ? "Customer tailoring record" : "Tailoring order"} {order.orderNo}
+          </h1>
+          <Link
+            to="/admin/customers/$customerId"
+            params={{ customerId: order.customerId }}
+            className="text-sm text-primary hover:underline"
+          >
+            {order.customerName}
+          </Link>
+        </div>
+        <Button variant="outline" onClick={onBack}>
+          Back to Tailoring
+        </Button>
+      </div>
+      <dl className="grid gap-3 rounded-xl border bg-card p-4 sm:grid-cols-2">
+        {details
+          .filter(([, value]) => Boolean(value))
+          .map(([label, value]) => (
+            <div key={label} className="min-w-0">
+              <dt className="text-xs text-muted-foreground">{label}</dt>
+              <dd className="whitespace-pre-wrap break-words text-sm">{value}</dd>
+            </div>
+          ))}
+      </dl>
+      <section className="space-y-3 rounded-xl border bg-card p-4">
+        <h2 className="font-semibold">Measurements</h2>
+        {order.measurements.length ? (
+          <dl className="grid grid-cols-2 gap-3 sm:grid-cols-3">
+            {order.measurements.map(({ label, value }, index) => (
+              <div key={index} className="min-w-0 rounded bg-muted/50 p-2">
+                <dt className="break-words text-xs text-muted-foreground">{label}</dt>
+                <dd className="break-words text-sm font-medium">{value}</dd>
+              </div>
+            ))}
+          </dl>
+        ) : (
+          <p className="text-sm text-muted-foreground">No measurements recorded.</p>
+        )}
+      </section>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" onClick={() => printCopy("customer")}>
+          Customer copy
+        </Button>
+        <Button variant="outline" onClick={() => printCopy("office")}>
+          Office copy
+        </Button>
+        {order.customerRecord ? (
+          <Button asChild>
+            <a href={`/admin/stitching?order=new&customer=${encodeURIComponent(order.customerId)}`}>
+              New order for this customer
+            </a>
+          </Button>
+        ) : billing?.bill ? (
+          <Button asChild variant="outline">
+            <a href={`/admin/sales?bill=${encodeURIComponent(billing.bill.id)}`}>Open invoice</a>
+          </Button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 function garmentName(name: string): string {
   return name.replace(/ stitching$/i, "");
 }
@@ -1355,7 +1941,7 @@ function customerNameLines(name: string): string[] {
 }
 
 function customerCopyHtml(order: StitchingOrder): string {
-  return `<table><tbody>${shopHeading()}<tr><th class="center" colspan="2"><h4>CUSTOMER STITCHING ORDER COPY</h4></th></tr>${slipRow("ORDER NO.", order.orderNo)}${slipRow("DATE", legacyDate(order.orderedOn))}${slipRow("NAME", order.customerName)}${slipRow("MOBILE NO.", order.customerPhone)}${slipRow("PRODUCT", garmentName(order.productName))}${slipRow("EXPECTED RETURN DATE", order.deliveryOn ? legacyDate(order.deliveryOn) : "")}${slipRow("AMOUNT", plainAmount(order.amount))}<tr><th colspan="2"><h4>NOTE : <br>1. Any complaint for goods should be made within 3 days.<br>2. We are not responsible for any damage or colour fades.<br>3. Amount may vary as per the execution duration.</h4></th></tr></tbody></table>`;
+  return `<table><tbody>${shopHeading()}<tr><th class="center" colspan="2"><h4>${order.customerRecord ? "CUSTOMER TAILORING RECORD" : "CUSTOMER STITCHING ORDER COPY"}</h4></th></tr>${slipRow("ORDER NO.", order.orderNo)}${slipRow("DATE", legacyDate(order.orderedOn))}${slipRow("NAME", order.customerName)}${slipRow("MOBILE NO.", order.customerPhone)}${slipRow("PRODUCT", garmentName(order.productName))}${slipRow("EXPECTED RETURN DATE", order.deliveryOn ? legacyDate(order.deliveryOn) : "")}${slipRow("AMOUNT", plainAmount(order.amount))}<tr><th colspan="2"><h4>NOTE : <br>1. Any complaint for goods should be made within 3 days.<br>2. We are not responsible for any damage or colour fades.<br>3. Amount may vary as per the execution duration.</h4></th></tr></tbody></table>`;
 }
 
 function officeCopyHtml(order: StitchingOrder): string {
@@ -1372,7 +1958,7 @@ function officeCopyHtml(order: StitchingOrder): string {
         `<tr><td><h4>${index + 1}</h4></td><td><h4>${escapePrint(row.label)}</h4></td><td><h4>${escapePrint(row.value)}</h4></td></tr>`,
     )
     .join("");
-  return `<table><tbody>${shopHeading(false)}<tr><th class="center" colspan="2"><h4>STITCHING ORDER COPY</h4></th></tr>${slipRow("ORDER NO.", order.orderNo)}${slipRow("DATE", legacyDate(order.orderedOn))}${slipRow("EXPECTED DATE", order.deliveryOn ? legacyDate(order.deliveryOn) : "")}${slipRow("NAME", order.customerName)}${slipRow("PRODUCT", garmentName(order.productName))}${slipRow("DESCRIPTION", order.description ?? "")}</tbody></table><table><thead><tr><th colspan="2"><h4>PROCESS DETAILS</h4></th></tr><tr><th><h4>SL.NO.</h4></th><th><h4>PROCESS</h4></th></tr></thead><tbody>${processes}</tbody></table><table><thead><tr><th colspan="3"><h4>MEASUREMENT DETAILS</h4></th></tr><tr><th><h4>SL.NO.</h4></th><th><h4>TITLE</h4></th><th><h4>MEASUREMENT</h4></th></tr></thead><tbody>${measurements}</tbody></table>`;
+  return `<table><tbody>${shopHeading(false)}<tr><th class="center" colspan="2"><h4>${order.customerRecord ? "CUSTOMER TAILORING RECORD" : "STITCHING ORDER COPY"}</h4></th></tr>${slipRow("ORDER NO.", order.orderNo)}${slipRow("DATE", legacyDate(order.orderedOn))}${slipRow("EXPECTED DATE", order.deliveryOn ? legacyDate(order.deliveryOn) : "")}${slipRow("NAME", order.customerName)}${slipRow("PRODUCT", garmentName(order.productName))}${slipRow("DESCRIPTION", order.description ?? "")}</tbody></table><table><thead><tr><th colspan="2"><h4>PROCESS DETAILS</h4></th></tr><tr><th><h4>SL.NO.</h4></th><th><h4>PROCESS</h4></th></tr></thead><tbody>${processes}</tbody></table><table><thead><tr><th colspan="3"><h4>MEASUREMENT DETAILS</h4></th></tr><tr><th><h4>SL.NO.</h4></th><th><h4>TITLE</h4></th><th><h4>MEASUREMENT</h4></th></tr></thead><tbody>${measurements}</tbody></table>`;
 }
 
 function updateRow(

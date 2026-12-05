@@ -37,6 +37,15 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       .filter((name) => name.endsWith(".sql"))
       .sort();
     for (const file of files) {
+      if (file === "0036_customer_tailoring_records.sql") {
+        await sql.unsafe(`
+          with customer as (insert into customers (name) values ('Imported tailoring customer') returning id)
+          insert into stitching_orders (customer_id, order_no, ordered_on, delivery_on, status, checkout_billable)
+          select id, 'IMPORTED-REFERENCE', '2026-10-01', '2026-10-20', 'PENDING', false from customer;
+          insert into stitching_order_measurements (order_id, label, value, sort_order)
+          select id, 'WAIST', '34+2', 0 from stitching_orders where order_no = 'IMPORTED-REFERENCE';
+        `);
+      }
       await sql.unsafe(readFileSync(join(dir, file), "utf8"));
     }
   }, 60_000);
@@ -633,5 +642,69 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       await sql`select has_function_privilege('authenticated',
       'shop_update_team_access(uuid,uuid,app_role,text)', 'execute') as allowed`,
     ).toEqual([{ allowed: false }]);
+  });
+
+  it("keeps imported measurements out of the live queue and saves new tailoring details atomically", async () => {
+    const [record] = await sql<{ id: string; customer_id: string; customer_record: boolean }[]>`
+      select id, customer_id, customer_record from stitching_orders where order_no = 'IMPORTED-REFERENCE'
+    `;
+    expect(record?.customer_record).toBe(true);
+    expect(
+      await sql`select value from stitching_order_measurements where order_id = ${record!.id}`,
+    ).toEqual([{ value: "34+2" }]);
+    await expect(
+      sql`update stitching_orders set status = 'READY' where id = ${record!.id}`,
+    ).rejects.toMatchObject({ code: "PT409" });
+    await expect(sql`delete from stitching_orders where id = ${record!.id}`).rejects.toMatchObject({
+      code: "PT409",
+    });
+    const [product] = await sql<{ id: string }[]>`
+      insert into stitching_products (name) values ('Tailoring workflow test garment') returning id
+    `;
+    const order = {
+      customer_id: record!.customer_id,
+      stitching_product_id: product!.id,
+      ordered_on: "2026-10-22",
+      delivery_on: "2026-10-31",
+      status: "PENDING",
+      amount: 220,
+      wearer: "Family member",
+      garment_category: "Women",
+      design_details: "Fitting sample",
+      garment_size: "M",
+      tailoring_notes: "Confirm fitting",
+      other_measurements: "Side zip",
+    };
+    const [fresh] = await sql<{ id: string }[]>`
+      select shop_save_tailoring_order(null, ${sql.json(order)}, '[{"label":"WAIST","value":"30"}]') as id
+    `;
+    expect(
+      await sql`
+      select customer_record, wearer, garment_category, design_details, garment_size, tailoring_notes, other_measurements
+      from stitching_orders where id = ${fresh!.id}
+    `,
+    ).toEqual([
+      {
+        customer_record: false,
+        wearer: order.wearer,
+        garment_category: order.garment_category,
+        design_details: order.design_details,
+        garment_size: order.garment_size,
+        tailoring_notes: order.tailoring_notes,
+        other_measurements: order.other_measurements,
+      },
+    ]);
+    const [board] = await sql<{ order_ids: string[] }[]>`
+      select array(select e ->> 'id' from jsonb_array_elements(shop_stitching_board('2026-11-01')->'overdue'->'orders') e) as order_ids
+    `;
+    expect(board?.order_ids).toContain(fresh!.id);
+    expect(board?.order_ids).not.toContain(record!.id);
+    await expect(sql`
+      select shop_save_tailoring_order(${fresh!.id}, ${sql.json({ ...order, garment_category: "invalid" })},
+        '[{"label":"WAIST","value":"99"}]')
+    `).rejects.toMatchObject({ code: "23514" });
+    expect(
+      await sql`select value from stitching_order_measurements where order_id = ${fresh!.id}`,
+    ).toEqual([{ value: "30" }]);
   });
 });
