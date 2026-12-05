@@ -195,3 +195,17 @@ export function expenseLedgerTotals(records: readonly ExpenseRecord[]) {
   totals.handCash = totals.cashReceipts - totals.cashExpenses;
   return totals;
 }
+
+export function expensesByDescription(records: readonly ExpenseRecord[]) {
+  const groups = new Map<string, { name: string; value: number }>();
+  for (const record of records) {
+    if (record.sheet !== "ledger" || isImportedFooter(record)) continue;
+    const name = record.details[0]?.trim() || "Unspecified";
+    const value = amount(record.details[1] ?? "") + amount(record.details[2] ?? "");
+    if (!value) continue;
+    const key = name.toLowerCase().replace(/\s+/g, " ");
+    const existing = groups.get(key);
+    groups.set(key, { name: existing?.name ?? name, value: (existing?.value ?? 0) + value });
+  }
+  return [...groups.values()].sort((a, b) => b.value - a.value);
+}
