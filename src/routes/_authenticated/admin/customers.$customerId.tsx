@@ -1,6 +1,8 @@
-import { useState } from "react";
-import { createFileRoute, Link } from "@tanstack/react-router";
-import { useQuery } from "@tanstack/react-query";
+import { History, Pencil } from "lucide-react";
+import { CustomerDialog } from "@/components/app/CustomerDialog";
+import { useEffect, useState } from "react";
+import { createFileRoute, Link, useLocation } from "@tanstack/react-router";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
 import {
   isUnrecordedName,
@@ -35,6 +37,9 @@ export const Route = createFileRoute("/_authenticated/admin/customers/$customerI
 
 function CustomerHistoryPage() {
   const { customerId } = Route.useParams();
+  const hash = useLocation({ select: (location) => location.hash });
+  const cache = useQueryClient();
+  const [editing, setEditing] = useState(false);
   const [billPage, setBillPage] = useState(1);
   const [orderPage, setOrderPage] = useState(1);
   const history = useQuery({
@@ -54,6 +59,17 @@ function CustomerHistoryPage() {
   });
   const data = history.data;
   const customer = data?.customer;
+  useEffect(() => {
+    if (customer?.id && hash === "customer-history")
+      document.getElementById("customer-history")?.scrollIntoView();
+  }, [customer?.id, hash]);
+  const initials = customer?.name
+    .trim()
+    .split(/\s+/)
+    .slice(0, 2)
+    .map((word) => word[0])
+    .join("")
+    .toUpperCase();
 
   return (
     <div className="mx-auto max-w-[100rem] space-y-8 p-4 md:p-10">
@@ -67,7 +83,7 @@ function CustomerHistoryPage() {
             <>
               <Button asChild className="rounded-full">
                 <a href={`/admin/sales?view=new&customer=${encodeURIComponent(customer.id)}`}>
-                  New bill
+                  New invoice
                 </a>
               </Button>
               <Button asChild variant="outline" className="rounded-full">
@@ -78,64 +94,72 @@ function CustomerHistoryPage() {
             </>
           ) : null}
           {customer ? (
-            <ExportExcelButton
-              filename="customer-history"
-              load={async () => {
-                const full = await apiFetch<CustomerHistory>(
-                  `/api/customers/${customer.id}/history?export=1`,
-                );
-                return [
-                  {
-                    name: "Bills",
-                    columns: ["Bill no.", "Date", "Net", "Collected", "Balance", "Status"],
-                    rows: full.bills.map((bill) => [
-                      bill.billNo,
-                      bill.billedOn,
-                      bill.total,
-                      bill.collected,
-                      bill.balance,
-                      billStatusLabel(bill.status),
-                    ]),
-                  },
-                  {
-                    name: "Bill lines",
-                    columns: ["Bill no.", "Date", "Inventory no.", "Product", "Qty", "Amount"],
-                    rows: full.bills.flatMap((bill) =>
-                      bill.lines.map((line) => [
+            <>
+              <Button asChild variant="outline" className="rounded-full">
+                <a href="#customer-history">
+                  <History aria-hidden /> History
+                </a>
+              </Button>
+              <ExportExcelButton
+                filename="customer-history"
+                load={async () => {
+                  const full = await apiFetch<CustomerHistory>(
+                    `/api/customers/${customer.id}/history?export=1`,
+                  );
+                  return [
+                    {
+                      name: "Bills",
+                      columns: ["Bill no.", "Date", "Net", "Collected", "Balance", "Status"],
+                      rows: full.bills.map((bill) => [
                         bill.billNo,
                         bill.billedOn,
-                        line.inventoryNo,
-                        line.productName,
-                        line.quantity,
-                        line.amount,
+                        bill.total,
+                        bill.collected,
+                        bill.balance,
+                        billStatusLabel(bill.status),
                       ]),
-                    ),
-                  },
-                  {
-                    name: "Orders",
-                    columns: ["Order", "Bag", "Garment", "Ordered", "Delivery", "Status", "Amount"],
-                    rows: full.orders.map((order) => [
-                      order.orderNo,
-                      order.bagNo ?? "",
-                      order.garment,
-                      order.orderedOn,
-                      order.deliveryOn ?? "",
-                      order.customerRecord ? "Customer record" : order.status,
-                      order.amount,
-                    ]),
-                  },
-                ];
-              }}
-            />
+                    },
+                    {
+                      name: "Bill lines",
+                      columns: ["Bill no.", "Date", "Inventory no.", "Product", "Qty", "Amount"],
+                      rows: full.bills.flatMap((bill) =>
+                        bill.lines.map((line) => [
+                          bill.billNo,
+                          bill.billedOn,
+                          line.inventoryNo,
+                          line.productName,
+                          line.quantity,
+                          line.amount,
+                        ]),
+                      ),
+                    },
+                    {
+                      name: "Orders",
+                      columns: [
+                        "Order",
+                        "Bag",
+                        "Garment",
+                        "Ordered",
+                        "Delivery",
+                        "Status",
+                        "Amount",
+                      ],
+                      rows: full.orders.map((order) => [
+                        order.orderNo,
+                        order.bagNo ?? "",
+                        order.garment,
+                        order.orderedOn,
+                        order.deliveryOn ?? "",
+                        order.customerRecord ? "Customer record" : order.status,
+                        order.amount,
+                      ]),
+                    },
+                  ];
+                }}
+              />
+            </>
           ) : null}
         </div>
-        {customer ? (
-          <p className="mt-2 text-sm text-muted-foreground">
-            {[customer.phone, customer.bookNo ? `Book ${customer.bookNo}` : "", customer.address]
-              .filter(Boolean)
-              .join(" · ") || "No phone or address"}
-          </p>
-        ) : null}
       </div>
       {history.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
       {history.error instanceof Error ? (
@@ -143,11 +167,50 @@ function CustomerHistoryPage() {
       ) : null}
       {data ? (
         <>
-          <div className="grid grid-cols-2 gap-4 lg:grid-cols-4">
-            <Summary label="Bills" value={String(data.billTotal)} />
-            <Summary label="Billed" value={formatRupees(data.billed)} />
-            <Summary label="Collected" value={formatRupees(data.collected)} />
-            <Summary label="Stitching" value={String(data.orderTotal)} />
+          <div className="grid gap-4 lg:grid-cols-[minmax(14rem,1fr)_3fr]">
+            <section
+              aria-label="Customer details"
+              className="space-y-4 rounded-2xl border bg-card p-5"
+            >
+              <div className="flex items-center gap-3">
+                <span
+                  aria-hidden
+                  className="grid size-10 shrink-0 place-items-center rounded-full bg-primary/15 font-semibold text-primary"
+                >
+                  {initials}
+                </span>
+                <div className="min-w-0 flex-1">
+                  <p className="break-words font-semibold">{data.customer.name}</p>
+                  {data.customer.bookNo ? (
+                    <p className="text-xs text-muted-foreground">Book {data.customer.bookNo}</p>
+                  ) : null}
+                </div>
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Edit customer details"
+                  onClick={() => setEditing(true)}
+                >
+                  <Pencil aria-hidden />
+                </Button>
+              </div>
+              <dl className="grid gap-2 border-t pt-3 text-sm">
+                <div>
+                  <dt className="text-xs text-muted-foreground">Phone</dt>
+                  <dd>{data.customer.phone || "—"}</dd>
+                </div>
+                <div>
+                  <dt className="text-xs text-muted-foreground">Address</dt>
+                  <dd className="break-words">{data.customer.address || "—"}</dd>
+                </div>
+              </dl>
+            </section>
+            <div className="grid content-start grid-cols-2 gap-4 xl:grid-cols-4">
+              <Summary label="Bills" value={String(data.billTotal)} />
+              <Summary label="Billed" value={formatRupees(data.billed)} />
+              <Summary label="Collected" value={formatRupees(data.collected)} />
+              <Summary label="Tailoring records and orders" value={String(data.orderTotal)} />
+            </div>
           </div>
           <FamilyMeasurements key={customerId} customerId={customerId} />
           <section className="space-y-3">
@@ -199,7 +262,7 @@ function CustomerHistoryPage() {
               ))}
             </div>
           </section>
-          <section className="space-y-4">
+          <section id="customer-history" className="scroll-mt-20 space-y-4">
             <h2 className="text-2xl font-semibold">Bills</h2>
             {data.bills.length === 0 ? (
               <p className="text-sm text-muted-foreground">No bills yet.</p>
@@ -340,6 +403,18 @@ function CustomerHistoryPage() {
             />
           </section>
         </>
+      ) : null}
+      {editing && customer ? (
+        <CustomerDialog
+          open
+          customer={customer}
+          onOpenChange={setEditing}
+          onSaved={() => {
+            setEditing(false);
+            void cache.invalidateQueries({ queryKey: ["customer-history", customerId] });
+            void cache.invalidateQueries({ queryKey: ["customers"] });
+          }}
+        />
       ) : null}
     </div>
   );

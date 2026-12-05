@@ -194,7 +194,10 @@ function AuthenticatedLayout() {
             <Logo size="sm" />
           </div>
         </SidebarHeader>
-        <SidebarContent className="gap-0 overflow-x-hidden py-1 group-data-[collapsible=icon]:overflow-y-auto">
+        <SidebarContent
+          closeOnLink
+          className="gap-0 overflow-x-hidden py-1 group-data-[collapsible=icon]:overflow-y-auto"
+        >
           {visibleGroups.map(({ title, keys }) => (
             <SidebarGroup
               key={title}

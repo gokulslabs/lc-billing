@@ -1,7 +1,7 @@
 import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Ellipsis, Eye, Pencil, Plus, Printer, RotateCcw, XCircle } from "lucide-react";
+import { Eye, MessageSquare, Pencil, Plus, Printer, RotateCcw, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { completeOperation, operationId } from "@/lib/operation-id";
@@ -33,12 +33,6 @@ import {
 } from "@/components/app/ShopSlip";
 import { ListFooter } from "@/components/app/ListFooter";
 import { Badge } from "@/components/ui/badge";
-import {
-  DropdownMenu,
-  DropdownMenuContent,
-  DropdownMenuItem,
-  DropdownMenuTrigger,
-} from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -79,7 +73,7 @@ export const Route = createFileRoute("/_authenticated/admin/sales")({
 
 const invoiceWorkspace = "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(18rem,24rem)]";
 
-const BILL_ACTIONS = ["view", "edit", "receipt", "return", "cancel"] as const;
+const BILL_ACTIONS = ["view", "edit", "receipt", "return", "share", "cancel"] as const;
 type BillAction = (typeof BILL_ACTIONS)[number];
 type InvoicePeriod = "month" | "day" | "range" | "all";
 
@@ -696,32 +690,48 @@ function SalesHome({
                                 <Pencil aria-hidden />
                               </Button>
                             ) : null}
-                            <DropdownMenu>
-                              <DropdownMenuTrigger asChild>
+                            {bill.status !== "cancelled" && bill.status !== "draft" ? (
+                              <>
                                 <Button
                                   variant="ghost"
                                   size="icon"
-                                  aria-label={`More actions for invoice ${bill.billNo}`}
+                                  title="Return items"
+                                  aria-label={`Return items for invoice ${bill.billNo}`}
+                                  onClick={() => onOpen(bill.id, "return")}
                                 >
-                                  <Ellipsis aria-hidden />
+                                  <RotateCcw aria-hidden />
                                 </Button>
-                              </DropdownMenuTrigger>
-                              <DropdownMenuContent align="end">
-                                <DropdownMenuItem onSelect={() => onOpen(bill.id, "receipt")}>
-                                  <Printer aria-hidden /> Preview receipt
-                                </DropdownMenuItem>
-                                {bill.status !== "cancelled" && bill.status !== "draft" ? (
-                                  <DropdownMenuItem onSelect={() => onOpen(bill.id, "return")}>
-                                    <RotateCcw aria-hidden /> Return items
-                                  </DropdownMenuItem>
-                                ) : null}
-                                {bill.status !== "cancelled" ? (
-                                  <DropdownMenuItem onSelect={() => onOpen(bill.id, "cancel")}>
-                                    <XCircle aria-hidden /> Cancel invoice
-                                  </DropdownMenuItem>
-                                ) : null}
-                              </DropdownMenuContent>
-                            </DropdownMenu>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  title="Share invoice"
+                                  aria-label={`Share invoice ${bill.billNo}`}
+                                  onClick={() => onOpen(bill.id, "share")}
+                                >
+                                  <MessageSquare aria-hidden />
+                                </Button>
+                              </>
+                            ) : null}
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              title="Preview receipt"
+                              aria-label={`Preview receipt for invoice ${bill.billNo}`}
+                              onClick={() => onOpen(bill.id, "receipt")}
+                            >
+                              <Printer aria-hidden />
+                            </Button>
+                            {bill.status !== "cancelled" ? (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                title="Cancel invoice"
+                                aria-label={`Cancel invoice ${bill.billNo}`}
+                                onClick={() => onOpen(bill.id, "cancel")}
+                              >
+                                <XCircle aria-hidden />
+                              </Button>
+                            ) : null}
                           </div>
                         </TableCell>
                       </TableRow>
@@ -890,9 +900,11 @@ function BillScreen({
   const canCancel = (editable || action === "cancel") && invoice?.status !== "cancelled";
   const loadedId = invoice?.id;
   useEffect(() => {
-    if (loadedId && (action === "return" || action === "cancel")) {
+    if (!loadedId) return;
+    if (action === "return" || action === "cancel") {
       document.getElementById(`invoice-${action}`)?.scrollIntoView({ block: "start" });
     }
+    if (action === "share") document.getElementById("invoice-share")?.focus();
   }, [loadedId, action]);
 
   function closeReceipt() {
@@ -1062,7 +1074,12 @@ function BillScreen({
                 </Button>
                 {invoice.status !== "cancelled" && invoice.status !== "draft" ? (
                   <Button asChild variant="outline">
-                    <a href={invoiceWhatsAppUrl(invoice)} target="_blank" rel="noreferrer">
+                    <a
+                      id="invoice-share"
+                      href={invoiceWhatsAppUrl(invoice)}
+                      target="_blank"
+                      rel="noreferrer"
+                    >
                       Share on WhatsApp
                     </a>
                   </Button>
