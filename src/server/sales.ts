@@ -34,6 +34,7 @@ import {
   type InvoiceDetail,
   type InvoiceItem,
   type InvoiceLine,
+  type InvoiceListRow,
   type InvoicePayment,
   type InvoiceSummary,
 } from "@/lib/sales";
@@ -159,7 +160,8 @@ sales.get("/items", async (c) => {
     exporting,
   );
   if ("error" in invoices) return c.json({ error: invoices.error }, 500);
-  if (invoices.rows.length === 0) return c.json({ items: [], total: 0 });
+  if (invoices.rows.length === 0)
+    return c.json({ items: [], total: 0, invoiceTotal: invoices.total });
   const byId = new Map(invoices.rows.map((row) => [row.id, row]));
   const columns = await invoiceLineColumns();
   const data = await readIn<LineRow>([...byId.keys()], (chunk, from, to) =>
@@ -194,7 +196,7 @@ sales.get("/items", async (c) => {
     };
     return [item];
   });
-  return c.json({ items, total: items.length });
+  return c.json({ items, total: items.length, invoiceTotal: invoices.total });
 });
 
 sales.get("/preview", async (c) => {
@@ -339,7 +341,8 @@ sales.get("/", async (c) => {
     if (error || !data) return c.json({ error: "Could not load bills." }, 500);
     const summaries = await summarize(data.rows);
     if ("error" in summaries) return c.json({ error: summaries.error }, 500);
-    return c.json({ invoices: summaries.invoices, total: data.total, page });
+    const invoices = await invoiceListDetails(summaries.invoices);
+    return c.json({ invoices, total: data.total, page });
   }
   const loaded = await loadInvoices(range.from, range.to, q, page, true);
   if ("error" in loaded) return c.json({ error: loaded.error }, 500);
@@ -350,7 +353,8 @@ sales.get("/", async (c) => {
     return c.json({ invoices: chosen, total: chosen.length, page: 1 });
   }
   const start = (page - 1) * PAGE_SIZE;
-  return c.json({ invoices: chosen.slice(start, start + PAGE_SIZE), total: chosen.length, page });
+  const invoices = await invoiceListDetails(chosen.slice(start, start + PAGE_SIZE));
+  return c.json({ invoices, total: chosen.length, page });
 });
 
 sales.post("/checkout", async (c) => {
@@ -803,6 +807,57 @@ async function summarize(
       );
     }),
   };
+}
+
+// Detail fields are loaded for the visible page after the existing filtering and sorting.
+async function invoiceListDetails(bills: InvoiceSummary[]): Promise<InvoiceListRow[]> {
+  const ids = bills.map(({ id }) => id);
+  const [lines, payments, customers] = await Promise.all([
+    readIn<{ invoice_id: string }>(ids, (chunk, from, to) =>
+      supabaseAdmin
+        .from("invoice_lines")
+        .select("invoice_id")
+        .in("invoice_id", chunk)
+        .order("id")
+        .range(from, to),
+    ),
+    readIn<{ invoice_id: string; mode: string | null }>(ids, (chunk, from, to) =>
+      supabaseAdmin
+        .from("payments")
+        .select("invoice_id, mode")
+        .in("invoice_id", chunk)
+        .order("id")
+        .range(from, to),
+    ),
+    readIn<{ id: string; phone: string | null }>(
+      bills.map(({ customerId }) => customerId),
+      (chunk, from, to) =>
+        supabaseAdmin
+          .from("customers")
+          .select("id, phone")
+          .in("id", chunk)
+          .order("id")
+          .range(from, to),
+    ),
+  ]);
+  const counts = new Map<string, number>();
+  for (const line of lines ?? [])
+    counts.set(line.invoice_id, (counts.get(line.invoice_id) ?? 0) + 1);
+
+  const modes = new Map<string, Set<string>>();
+  for (const payment of payments ?? []) {
+    if (isPendingPayment(payment.mode)) continue;
+    const used = modes.get(payment.invoice_id) ?? new Set<string>();
+    used.add(payment.mode ?? "");
+    modes.set(payment.invoice_id, used);
+  }
+  const phones = new Map(customers?.map(({ id, phone }) => [id, phone]));
+  return bills.map((bill) => ({
+    ...bill,
+    itemCount: lines ? (counts.get(bill.id) ?? 0) : null,
+    paymentModes: [...(modes.get(bill.id) ?? [])].sort(),
+    customerPhone: phones.get(bill.customerId) ?? null,
+  }));
 }
 
 async function loadDetail(

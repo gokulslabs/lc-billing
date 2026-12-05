@@ -1,12 +1,13 @@
 import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Ellipsis, Eye, Pencil, Plus, Printer, RotateCcw, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { completeOperation, operationId } from "@/lib/operation-id";
 import { isUnrecordedName, type Customer } from "@/lib/customers";
 import { formatRupees } from "@/lib/products";
-import type { InvoiceDetail, InvoiceItem, InvoiceSummary } from "@/lib/sales";
+import type { InvoiceDetail, InvoiceItem, InvoiceListRow, InvoiceSummary } from "@/lib/sales";
 import {
   billStatusLabel,
   lineAmount,
@@ -16,6 +17,8 @@ import {
   type BillPay,
   type BillSort,
 } from "@/lib/sales";
+import { PAGE_SIZE } from "@/lib/paging";
+import { rangeProblem } from "@/lib/reports";
 import { useUnsavedWork } from "@/hooks/use-unsaved-work";
 import { InvoiceCheckout } from "@/components/app/InvoiceCheckout";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
@@ -29,6 +32,13 @@ import {
   slipRow,
 } from "@/components/app/ShopSlip";
 import { ListFooter } from "@/components/app/ListFooter";
+import { Badge } from "@/components/ui/badge";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import {
@@ -69,100 +79,139 @@ export const Route = createFileRoute("/_authenticated/admin/sales")({
 
 const invoiceWorkspace = "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(18rem,24rem)]";
 
+const BILL_ACTIONS = ["view", "edit", "receipt", "return", "cancel"] as const;
+type BillAction = (typeof BILL_ACTIONS)[number];
+type InvoicePeriod = "month" | "day" | "range" | "all";
+
+const monthLabels = Array.from({ length: 12 }, (_, month) =>
+  new Intl.DateTimeFormat("en-IN", { month: "long", timeZone: "UTC" }).format(
+    new Date(Date.UTC(2020, month, 1)),
+  ),
+);
+
 function SalesPage() {
-  const search = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
-  const opening = search?.get("view") ?? null;
-  const books = search?.get("books") === "old" ? "old" : "new";
-  const [billId, setBillId] = useState<string | null>(search?.get("bill") ?? null);
-  const [newEntry, setNewEntry] = useState(opening === "new");
-  const [list, setList] = useState(opening !== "new");
-  function openBill(id: string) {
+  const [search] = useState(() => new URLSearchParams(window.location.search));
+  const opening = search.get("view");
+  const firstBill = search.get("bill");
+  const [billId, setBillId] = useState(firstBill);
+  const [action, setAction] = useState<BillAction>(
+    () => BILL_ACTIONS.find((mode) => mode === search.get("action")) ?? "edit",
+  );
+  const [newEntry, setNewEntry] = useState(Boolean(firstBill && opening === "new"));
+  const [creating, setCreating] = useState(!firstBill && opening === "new");
+  const [visitedList, setVisitedList] = useState(!firstBill && opening !== "new");
+  const inList = !billId && !creating;
+  const startTab =
+    ["items", "due", "pending", "unrecorded", "close"].find((tab) => tab === opening) ?? "bills";
+
+  function openBill(id: string, mode: BillAction = "edit") {
+    const params = new URLSearchParams({ bill: id, action: mode });
+    window.history.replaceState(window.history.state, "", `/admin/sales?${params}`);
+    setCreating(false);
     setNewEntry(false);
+    setAction(mode);
     setBillId(id);
   }
+
   function backToList() {
     setBillId(null);
-    setList(true);
-    if (window.location.search.includes("bill=") || window.location.search.includes("view=new")) {
-      window.history.replaceState(window.history.state, "", "/admin/sales");
-    }
-  }
-  if (billId) return <BillScreen id={billId} newEntry={newEntry} onBack={backToList} />;
-  if (!list) {
-    return (
-      <InvoiceCheckout
-        customerId={search?.get("customer") ?? null}
-        stitchingNo={search?.get("stitching") ?? null}
-        onBack={backToList}
-        onCreated={(id) => {
-          window.history.replaceState(
-            window.history.state,
-            "",
-            `/admin/sales?bill=${encodeURIComponent(id)}`,
-          );
-          openBill(id);
-        }}
-      />
+    setCreating(false);
+    setVisitedList(true);
+    const params = new URLSearchParams();
+    if (startTab !== "bills") params.set("view", startTab);
+    if (search.get("books") === "old") params.set("books", "old");
+    window.history.replaceState(
+      window.history.state,
+      "",
+      params.size ? `/admin/sales?${params}` : "/admin/sales",
     );
   }
+
   return (
-    <SalesHome
-      onOpen={openBill}
-      onNew={() => {
-        window.history.replaceState(window.history.state, "", "/admin/sales?view=new");
-        setList(false);
-      }}
-      startTab={
-        opening === "due"
-          ? "due"
-          : opening === "pending"
-            ? "pending"
-            : opening === "close"
-              ? "close"
-              : "bills"
-      }
-      books={books}
-    />
+    <>
+      {visitedList ? (
+        <div hidden={!inList}>
+          <SalesHome
+            active={inList}
+            onOpen={openBill}
+            onNew={() => {
+              window.history.replaceState(window.history.state, "", "/admin/sales?view=new");
+              setCreating(true);
+            }}
+            startTab={startTab}
+            books={search.get("books") === "old" ? "old" : "new"}
+          />
+        </div>
+      ) : null}
+      {billId ? (
+        <BillScreen
+          key={`${billId}:${action}`}
+          id={billId}
+          action={action}
+          newEntry={newEntry}
+          onEdit={() => openBill(billId)}
+          onBack={backToList}
+        />
+      ) : creating ? (
+        <InvoiceCheckout
+          customerId={opening === "new" ? search.get("customer") : null}
+          stitchingNo={opening === "new" ? search.get("stitching") : null}
+          onBack={backToList}
+          onCreated={(id) => openBill(id, "view")}
+        />
+      ) : null}
+    </>
   );
 }
 
 function SalesHome({
+  active,
   onOpen,
   onNew,
   startTab,
   books,
 }: {
-  onOpen: (id: string, newEntry?: boolean) => void;
+  active: boolean;
+  onOpen: (id: string, mode?: BillAction) => void;
   onNew: () => void;
   startTab: string;
   books: "new" | "old";
 }) {
   const today = shopToday();
+  const thisYear = Number(today.slice(0, 4));
+  const [tab, setTab] = useState(startTab);
   const [q, setQ] = useState("");
   const [billNumber, setBillNumber] = useState("");
   const deferred = useDeferredValue(q);
+  const [period, setPeriod] = useState<InvoicePeriod>("month");
+  const [year, setYear] = useState(thisYear);
+  const [month, setMonth] = useState(Number(today.slice(5, 7)));
+  const [date, setDate] = useState(today);
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
-  function setDateRange(start: string, end = today) {
-    setFrom(start);
-    setTo(end);
-    setPage(1);
-  }
-  const lastWeek = shopDateOffset(today, -7);
-  const yesterday = shopDateOffset(today, -1);
-  const lastMonth = previousMonthRange(today);
-  const showingToday = from === today && to === today;
-  const looking = deferred.trim().length > 0;
-  const listFrom = looking ? "2000-01-01" : from;
-  const listTo = looking ? today : to;
   const [pay, setPay] = useState<BillPay>("all");
   const [sort, setSort] = useState<BillSort>("date");
   const [direction, setDirection] = useState<"asc" | "desc">("desc");
   const [page, setPage] = useState(1);
+  const monthFrom = `${year}-${String(month).padStart(2, "0")}-01`;
+  const monthTo = new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
+  const listFrom =
+    period === "all" ? "" : period === "day" ? date : period === "month" ? monthFrom : from;
+  const listTo =
+    period === "all" ? "" : period === "day" ? date : period === "month" ? monthTo : to;
+  const dateProblem = period === "all" ? null : rangeProblem(listFrom, listTo);
+  const showFilters = tab === "bills" || tab === "items";
+
+  function changePeriod(next: InvoicePeriod) {
+    setPeriod(next);
+    setPage(1);
+  }
+
   const bills = useQuery({
     queryKey: ["invoices", deferred, listFrom, listTo, pay, sort, direction, page],
+    enabled: active && tab === "bills" && !dateProblem,
     queryFn: () =>
-      apiFetch<{ invoices: InvoiceSummary[]; total: number }>(
+      apiFetch<{ invoices: InvoiceListRow[]; total: number }>(
         `/api/invoices${query({ q: deferred, from: listFrom, to: listTo, page, pay, sort, dir: direction })}`,
       ),
   });
@@ -174,8 +223,9 @@ function SalesHome({
   });
   const items = useQuery({
     queryKey: ["invoice-items", deferred, listFrom, listTo, page],
+    enabled: active && tab === "items" && !dateProblem,
     queryFn: () =>
-      apiFetch<{ items: InvoiceItem[]; total: number }>(
+      apiFetch<{ items: InvoiceItem[]; total: number; invoiceTotal: number }>(
         `/api/invoices/items${query({ q: deferred, from: listFrom, to: listTo, page })}`,
       ),
   });
@@ -194,7 +244,10 @@ function SalesHome({
         "Disc Amt",
         "Net Amt",
       ],
-      lines: [`From date : ${legacyDate(listFrom)}`, `To date : ${legacyDate(listTo)}`],
+      lines:
+        listFrom && listTo
+          ? [`From date : ${legacyDate(listFrom)}`, `To date : ${legacyDate(listTo)}`]
+          : ["All dates"],
       rows: data.invoices.map((bill, index) => [
         index + 1,
         bill.billNo,
@@ -247,142 +300,25 @@ function SalesHome({
   }
 
   return (
-    <div className="mx-auto w-full min-w-0 max-w-[100rem] space-y-8 p-6 md:p-10">
-      <div className="flex flex-wrap items-end justify-between gap-4">
+    <div className="mx-auto w-full min-w-0 max-w-[100rem] space-y-5 p-4 md:p-8">
+      <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
-          <div className="flex flex-wrap items-center gap-3">
-            <Button className="rounded-full" onClick={onNew}>
-              New bill
-            </Button>
-            <Button
-              variant="outline"
-              className="rounded-full"
-              onClick={() => {
-                setFrom(showingToday ? "2000-01-01" : today);
-                setTo(today);
-                setPage(1);
-              }}
-            >
-              {showingToday ? "All bills" : "Today"}
-            </Button>
-          </div>
-          <h1 className="mt-4 text-4xl font-semibold">Invoices</h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            {looking
-              ? "Search checks every date. Use New bill to choose a customer and start a sale."
-              : showingToday
-                ? "Today's bills. Search a name, phone, book, or bill number."
-                : "Bills in these dates. Today returns to this morning."}
+          <h1 className="font-semibold">Invoices</h1>
+          <p className="mt-1 text-sm text-muted-foreground">
+            Create invoices, review payments, and open receipts.
           </p>
         </div>
-      </div>
-      <div className="flex flex-wrap items-end gap-4">
-        <div className="w-full max-w-sm space-y-1">
-          <Label htmlFor="sales-search">Search bills</Label>
-          <Input
-            id="sales-search"
-            value={q}
-            onChange={(event) => {
-              setQ(event.target.value);
-              setPage(1);
-            }}
-            placeholder="Customer name, phone, book or bill number"
-            className="h-12 text-base"
-            autoFocus
-          />
-        </div>
-        <form
-          className="flex flex-wrap items-end gap-2"
-          onSubmit={(event) => {
-            event.preventDefault();
-            if (billNumber.trim() && !openExact.isPending) openExact.mutate(billNumber.trim());
-          }}
-        >
-          <div className="space-y-1">
-            <Label htmlFor="exact-bill-number">Find by bill number</Label>
-            <Input
-              id="exact-bill-number"
-              value={billNumber}
-              onChange={(event) => setBillNumber(event.target.value)}
-            />
-          </div>
-          <Button
-            type="submit"
-            variant="outline"
-            disabled={!billNumber.trim() || openExact.isPending}
-          >
-            {openExact.isPending ? "Looking up…" : "Open bill"}
-          </Button>
-        </form>
-      </div>
-      <div className="flex flex-wrap items-center gap-3">
-        <Button
-          type="button"
-          variant={from === yesterday && to === yesterday ? "default" : "outline"}
-          className="rounded-full"
-          onClick={() => setDateRange(yesterday, yesterday)}
-        >
-          Yesterday
+        <Button type="button" onClick={onNew}>
+          <Plus aria-hidden /> New invoice
         </Button>
-        <Button
-          type="button"
-          variant={from === lastWeek && to === today ? "default" : "outline"}
-          className="rounded-full"
-          onClick={() => setDateRange(lastWeek)}
-        >
-          Last 7 days
-        </Button>
-        <Button
-          type="button"
-          variant={from === lastMonth.from && to === lastMonth.to ? "default" : "outline"}
-          className="rounded-full"
-          onClick={() => setDateRange(lastMonth.from, lastMonth.to)}
-        >
-          Last month
-        </Button>
-        <Input
-          type="date"
-          value={from}
-          onChange={(event) => {
-            setFrom(event.target.value);
-            setPage(1);
-          }}
-          aria-label="From date"
-          className="w-40"
-        />
-        <Input
-          type="date"
-          value={to}
-          onChange={(event) => {
-            setTo(event.target.value);
-            setPage(1);
-          }}
-          aria-label="To date"
-          className="w-40"
-        />
-        <Select
-          value={pay}
-          onValueChange={(value) => {
-            const next = value as BillPay;
-            setPay(next);
-            setPage(1);
-            if (next === "unpaid") {
-              setSort("balance");
-              setDirection("desc");
-            }
-          }}
-        >
-          <SelectTrigger className="w-40" aria-label="Payment">
-            <SelectValue />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All bills</SelectItem>
-            <SelectItem value="unpaid">Not paid</SelectItem>
-            <SelectItem value="paid">Paid in full</SelectItem>
-          </SelectContent>
-        </Select>
-      </div>
-      <Tabs defaultValue={startTab}>
+      </header>
+      <Tabs
+        value={tab}
+        onValueChange={(next) => {
+          setTab(next);
+          setPage(1);
+        }}
+      >
         <TabsList className="h-auto w-full justify-start overflow-x-auto sm:w-auto sm:max-w-full">
           <TabsTrigger value="bills">Bills</TabsTrigger>
           <TabsTrigger value="items">Items</TabsTrigger>
@@ -391,218 +327,522 @@ function SalesHome({
           <TabsTrigger value="unrecorded">Not recorded</TabsTrigger>
           <TabsTrigger value="close">Day close</TabsTrigger>
         </TabsList>
-        <TabsContent value="bills" className="space-y-4">
-          <div className="flex flex-wrap gap-2">
-            <ExportExcelButton
-              filename="bills"
-              load={async () => [{ name: "Bills", ...(await loadBillsExport()) }]}
-            />
-            <PrintTableButton title="Invoice List (Date)" load={loadBillsPrint} />
-          </div>
-          {bills.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
-          {bills.error instanceof Error ? (
-            <p className="text-sm text-destructive">{bills.error.message}</p>
-          ) : null}
-          {!bills.isLoading && rows.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              {looking
-                ? "No bills for this search."
-                : showingToday
-                  ? "No bills today."
-                  : "No bills in these dates."}
-            </p>
-          ) : null}
-          {rows.length > 0 ? (
-            <div className="rounded-2xl border border-border bg-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <SortHead
-                      label="Bill no."
-                      column="bill"
-                      sort={sort}
-                      direction={direction}
-                      onSort={chooseSort}
-                    />
-                    <SortHead
-                      label="Date"
-                      column="date"
-                      sort={sort}
-                      direction={direction}
-                      onSort={chooseSort}
-                    />
-                    <SortHead
-                      label="Customer"
-                      column="customer"
-                      sort={sort}
-                      direction={direction}
-                      onSort={chooseSort}
-                    />
-                    <SortHead
-                      label="Gross"
-                      column="gross"
-                      sort={sort}
-                      direction={direction}
-                      onSort={chooseSort}
-                    />
-                    <SortHead
-                      label="Discount"
-                      column="discount"
-                      sort={sort}
-                      direction={direction}
-                      onSort={chooseSort}
-                    />
-                    <SortHead
-                      label="Net"
-                      column="net"
-                      sort={sort}
-                      direction={direction}
-                      onSort={chooseSort}
-                    />
-                    <SortHead
-                      label="Collected"
-                      column="collected"
-                      sort={sort}
-                      direction={direction}
-                      onSort={chooseSort}
-                    />
-                    <SortHead
-                      label="Balance"
-                      column="balance"
-                      sort={sort}
-                      direction={direction}
-                      onSort={chooseSort}
-                    />
-                    <TableHead>Status</TableHead>
-                    <TableHead />
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rows.map((bill) => (
-                    <TableRow key={bill.id}>
-                      <TableCell className="font-medium">{bill.billNo}</TableCell>
-                      <TableCell className="whitespace-nowrap">
-                        {slashDate(bill.billedOn)}
-                      </TableCell>
-                      <TableCell>
-                        <Link
-                          to="/admin/customers/$customerId"
-                          params={{ customerId: bill.customerId }}
-                          className="hover:underline"
-                        >
-                          {bill.customerName}
-                        </Link>
-                      </TableCell>
-                      <TableCell>{formatRupees(bill.gross)}</TableCell>
-                      <TableCell>{formatRupees(bill.discount)}</TableCell>
-                      <TableCell>{formatRupees(bill.total)}</TableCell>
-                      <TableCell>{formatRupees(bill.collected)}</TableCell>
-                      <TableCell>{formatRupees(bill.balance)}</TableCell>
-                      <TableCell>{billStatusLabel(bill.status)}</TableCell>
-                      <TableCell className="text-right">
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="rounded-full"
-                          onClick={() => onOpen(bill.id)}
-                        >
-                          Open
-                        </Button>
-                      </TableCell>
-                    </TableRow>
+        {showFilters ? (
+          <section
+            className="mt-4 space-y-3 rounded-xl border bg-card p-4"
+            aria-label="Invoice filters"
+          >
+            <div className="flex flex-wrap items-end gap-3">
+              <div className="min-w-44 flex-1 space-y-1">
+                <Label htmlFor="sales-search">Search invoices</Label>
+                <Input
+                  id="sales-search"
+                  value={q}
+                  placeholder="Name, phone, book or invoice no."
+                  onChange={(event) => {
+                    setQ(event.target.value);
+                    setPage(1);
+                  }}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="invoice-date">Invoice date</Label>
+                <Input
+                  type="date"
+                  id="invoice-date"
+                  value={period === "day" ? date : ""}
+                  onChange={(event) => {
+                    if (event.target.value) {
+                      setDate(event.target.value);
+                      changePeriod("day");
+                    } else changePeriod("month");
+                  }}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="invoice-month">Month</Label>
+                <select
+                  id="invoice-month"
+                  className="block h-9 w-full rounded-md border bg-background px-2 text-sm"
+                  value={month}
+                  onChange={(event) => {
+                    setMonth(Number(event.target.value));
+                    changePeriod("month");
+                  }}
+                >
+                  {monthLabels.map((name, index) => (
+                    <option key={name} value={index + 1}>
+                      {name}
+                    </option>
                   ))}
-                </TableBody>
-              </Table>
+                </select>
+              </div>
+              <div className="space-y-1">
+                <Label htmlFor="invoice-year">Year</Label>
+                <select
+                  id="invoice-year"
+                  className="block h-9 w-full rounded-md border bg-background px-2 text-sm"
+                  value={year}
+                  onChange={(event) => {
+                    setYear(Number(event.target.value));
+                    changePeriod("month");
+                  }}
+                >
+                  {Array.from({ length: thisYear - 1999 }, (_, index) => thisYear - index).map(
+                    (option) => (
+                      <option key={option} value={option}>
+                        {option}
+                      </option>
+                    ),
+                  )}
+                </select>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-sm">
+              <Button
+                size="sm"
+                type="button"
+                variant={period === "month" ? "secondary" : "outline"}
+                onClick={() => changePeriod("month")}
+              >
+                Selected month
+              </Button>
+              <Button
+                size="sm"
+                type="button"
+                variant={period === "day" && date === today ? "secondary" : "outline"}
+                onClick={() => {
+                  setDate(today);
+                  changePeriod("day");
+                }}
+              >
+                Today
+              </Button>
+              <Button
+                size="sm"
+                type="button"
+                variant={period === "all" ? "secondary" : "outline"}
+                onClick={() => changePeriod("all")}
+              >
+                All dates
+              </Button>
+              <Button
+                size="sm"
+                type="button"
+                variant={period === "range" ? "secondary" : "outline"}
+                onClick={() => changePeriod("range")}
+              >
+                Date range
+              </Button>
+            </div>
+            {period === "range" ? (
+              <div className="flex flex-wrap gap-3">
+                <label className="space-y-1 text-sm">
+                  From date
+                  <Input
+                    type="date"
+                    value={from}
+                    onChange={(event) => {
+                      setFrom(event.target.value);
+                      setPage(1);
+                    }}
+                  />
+                </label>
+                <label className="space-y-1 text-sm">
+                  To date
+                  <Input
+                    type="date"
+                    value={to}
+                    onChange={(event) => {
+                      setTo(event.target.value);
+                      setPage(1);
+                    }}
+                  />
+                </label>
+              </div>
+            ) : null}
+            {dateProblem ? (
+              <p role="alert" className="text-sm text-destructive">
+                {dateProblem}
+              </p>
+            ) : null}
+            <details className="border-t pt-3">
+              <summary className="cursor-pointer text-sm font-medium">More options</summary>
+              <div className="mt-3 flex flex-wrap items-end gap-3">
+                {tab === "bills" ? (
+                  <>
+                    <Select
+                      value={pay}
+                      onValueChange={(value) => {
+                        setPay(value as BillPay);
+                        setPage(1);
+                      }}
+                    >
+                      <SelectTrigger className="w-40" aria-label="Payment status">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="all">All statuses</SelectItem>
+                        <SelectItem value="unpaid">Not paid in full</SelectItem>
+                        <SelectItem value="paid">Paid in full</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Select value={sort} onValueChange={(value) => chooseSort(value as BillSort)}>
+                      <SelectTrigger className="w-40" aria-label="Sort invoices by">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="date">Invoice date</SelectItem>
+                        <SelectItem value="bill">Invoice number</SelectItem>
+                        <SelectItem value="customer">Customer</SelectItem>
+                        <SelectItem value="gross">Gross amount</SelectItem>
+                        <SelectItem value="discount">Discount</SelectItem>
+                        <SelectItem value="net">Net amount</SelectItem>
+                        <SelectItem value="collected">Amount collected</SelectItem>
+                        <SelectItem value="balance">Balance due</SelectItem>
+                      </SelectContent>
+                    </Select>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      onClick={() => {
+                        setDirection(direction === "asc" ? "desc" : "asc");
+                        setPage(1);
+                      }}
+                    >
+                      {direction === "asc" ? "Ascending" : "Descending"}
+                    </Button>
+                  </>
+                ) : null}
+                <form
+                  className="flex flex-wrap items-end gap-2"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    if (billNumber.trim() && !openExact.isPending)
+                      openExact.mutate(billNumber.trim());
+                  }}
+                >
+                  <div className="space-y-1">
+                    <Label htmlFor="exact-bill-number">Find exact invoice no.</Label>
+                    <Input
+                      id="exact-bill-number"
+                      value={billNumber}
+                      onChange={(event) => setBillNumber(event.target.value)}
+                    />
+                  </div>
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    disabled={!billNumber.trim() || openExact.isPending}
+                  >
+                    Open invoice
+                  </Button>
+                </form>
+              </div>
+            </details>
+          </section>
+        ) : null}
+        <TabsContent value="bills" className="space-y-3">
+          <section className="min-w-0 rounded-xl border bg-card" aria-label="Invoice list">
+            <div className="flex flex-wrap items-center justify-between gap-2 p-4">
+              <h2 className="font-semibold">Invoice list</h2>
+              {!dateProblem && bills.data ? (
+                <p className="text-sm text-muted-foreground">
+                  {bills.data.total.toLocaleString("en-IN")} invoices
+                </p>
+              ) : null}
+            </div>
+            {!dateProblem && bills.isLoading ? (
+              <p role="status" className="px-4 pb-4 text-sm">
+                Loading invoices…
+              </p>
+            ) : null}
+            {!dateProblem && bills.error ? (
+              <p role="alert" className="px-4 pb-4 text-sm text-destructive">
+                {bills.error.message}
+              </p>
+            ) : null}
+            {!dateProblem && bills.isSuccess && !rows.length ? (
+              <p className="px-4 pb-4 text-sm text-muted-foreground">
+                No invoices match these filters.
+              </p>
+            ) : null}
+            {!dateProblem && rows.length > 0 ? (
+              <>
+                <Table>
+                  <TableHeader className="bg-muted/40">
+                    <TableRow>
+                      <SortHead
+                        label="Invoice"
+                        column="bill"
+                        sort={sort}
+                        direction={direction}
+                        onSort={chooseSort}
+                      />
+                      <SortHead
+                        label="Customer"
+                        column="customer"
+                        sort={sort}
+                        direction={direction}
+                        onSort={chooseSort}
+                      />
+                      <SortHead
+                        label="Date"
+                        column="date"
+                        sort={sort}
+                        direction={direction}
+                        onSort={chooseSort}
+                      />
+                      <TableHead>Items</TableHead>
+                      <TableHead>Payment</TableHead>
+                      <SortHead
+                        label="Amount"
+                        column="net"
+                        sort={sort}
+                        direction={direction}
+                        onSort={chooseSort}
+                      />
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {rows.map((bill) => (
+                      <TableRow key={bill.id}>
+                        <TableCell>
+                          <Button
+                            variant="link"
+                            size="sm"
+                            className="h-auto p-0 font-semibold tabular-nums"
+                            onClick={() => onOpen(bill.id, "view")}
+                          >
+                            {bill.billNo}
+                          </Button>
+                        </TableCell>
+                        <TableCell>
+                          <Link
+                            to="/admin/customers/$customerId"
+                            params={{ customerId: bill.customerId }}
+                            className="block min-w-32 font-medium hover:underline"
+                          >
+                            {bill.customerName || "Customer not recorded"}
+                          </Link>
+                          {bill.customerPhone ? (
+                            <p className="mt-0.5 text-xs text-muted-foreground">
+                              {bill.customerPhone}
+                            </p>
+                          ) : null}
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          {slashDate(bill.billedOn)}
+                        </TableCell>
+                        <TableCell className="tabular-nums">{bill.itemCount ?? "—"}</TableCell>
+                        <TableCell>
+                          <div className="flex flex-wrap gap-1">
+                            {bill.paymentModes?.length
+                              ? bill.paymentModes.map((mode) => (
+                                  <Badge
+                                    key={mode}
+                                    variant="secondary"
+                                    className="whitespace-nowrap"
+                                  >
+                                    {paymentModeLabel(mode)}
+                                  </Badge>
+                                ))
+                              : null}
+                            {bill.status !== "paid" || !bill.paymentModes?.length ? (
+                              <Badge
+                                variant={bill.status === "cancelled" ? "destructive" : "outline"}
+                                className="whitespace-nowrap"
+                              >
+                                {bill.status === "open" && bill.balance > 0
+                                  ? "Payment due"
+                                  : billStatusLabel(bill.status)}
+                              </Badge>
+                            ) : null}
+                          </div>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap tabular-nums">
+                          <p className="font-semibold">{formatRupees(bill.total)}</p>
+                          {bill.discount > 0 ? (
+                            <p className="text-xs text-muted-foreground">
+                              {formatRupees(bill.discount)} discount
+                            </p>
+                          ) : null}
+                          {bill.balance > 0 && bill.status !== "cancelled" ? (
+                            <p className="text-xs text-muted-foreground">
+                              {formatRupees(bill.balance)} due
+                            </p>
+                          ) : null}
+                        </TableCell>
+                        <TableCell>
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label={`View invoice ${bill.billNo}`}
+                              title="View invoice"
+                              onClick={() => onOpen(bill.id, "view")}
+                            >
+                              <Eye aria-hidden />
+                            </Button>
+                            {bill.status !== "cancelled" ? (
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label={`Edit invoice ${bill.billNo}`}
+                                title="Edit invoice"
+                                onClick={() => onOpen(bill.id)}
+                              >
+                                <Pencil aria-hidden />
+                              </Button>
+                            ) : null}
+                            <DropdownMenu>
+                              <DropdownMenuTrigger asChild>
+                                <Button
+                                  variant="ghost"
+                                  size="icon"
+                                  aria-label={`More actions for invoice ${bill.billNo}`}
+                                >
+                                  <Ellipsis aria-hidden />
+                                </Button>
+                              </DropdownMenuTrigger>
+                              <DropdownMenuContent align="end">
+                                <DropdownMenuItem onSelect={() => onOpen(bill.id, "receipt")}>
+                                  <Printer aria-hidden /> Preview receipt
+                                </DropdownMenuItem>
+                                {bill.status !== "cancelled" && bill.status !== "draft" ? (
+                                  <DropdownMenuItem onSelect={() => onOpen(bill.id, "return")}>
+                                    <RotateCcw aria-hidden /> Return items
+                                  </DropdownMenuItem>
+                                ) : null}
+                                {bill.status !== "cancelled" ? (
+                                  <DropdownMenuItem onSelect={() => onOpen(bill.id, "cancel")}>
+                                    <XCircle aria-hidden /> Cancel invoice
+                                  </DropdownMenuItem>
+                                ) : null}
+                              </DropdownMenuContent>
+                            </DropdownMenu>
+                          </div>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+                <div className="border-t border-border p-4">
+                  <ListFooter
+                    page={page}
+                    total={bills.data?.total ?? 0}
+                    shown={rows.length}
+                    onPage={setPage}
+                  />
+                </div>
+              </>
+            ) : null}
+          </section>
+          {!dateProblem ? (
+            <div className="flex flex-wrap gap-2">
+              <ExportExcelButton
+                filename="bills"
+                load={async () => [{ name: "Bills", ...(await loadBillsExport()) }]}
+              />
+              <PrintTableButton title="Invoice List (Date)" load={loadBillsPrint} />
             </div>
           ) : null}
-          <ListFooter
-            page={page}
-            total={bills.data?.total ?? 0}
-            shown={rows.length}
-            onPage={setPage}
-          />
         </TabsContent>
         <TabsContent value="items" className="space-y-4">
-          <ExportExcelButton
-            filename="bill-items"
-            load={async () => {
-              const data = await apiFetch<{ items: InvoiceItem[] }>(
-                `/api/invoices/items${query({ q: deferred, from: listFrom, to: listTo, export: true })}`,
-              );
-              return [
-                {
-                  name: "Bill items",
-                  columns: [
-                    "Bill no.",
-                    "Date",
-                    "Customer",
-                    "Inventory no.",
-                    "Code",
-                    "Group",
-                    "Product",
-                    "Qty",
-                    "Rate",
-                    "Amount",
-                  ],
-                  rows: data.items.map((item) => [
-                    item.billNo,
-                    item.billedOn,
-                    item.customerName,
-                    item.inventoryNo,
-                    item.productCode,
-                    item.groupName,
-                    item.productName,
-                    item.quantity,
-                    item.rate,
-                    item.amount,
-                  ]),
-                },
-              ];
-            }}
-          />
-          {items.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
-          {items.error instanceof Error ? (
-            <p className="text-sm text-destructive">{items.error.message}</p>
-          ) : null}
-          {(items.data?.items.length ?? 0) === 0 && !items.isLoading ? (
-            <p className="text-sm text-muted-foreground">No bill lines yet.</p>
-          ) : null}
-          {(items.data?.items.length ?? 0) > 0 ? (
-            <div className="rounded-2xl border border-border bg-card">
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Bill no.</TableHead>
-                    <TableHead>Date</TableHead>
-                    <TableHead>Customer</TableHead>
-                    <TableHead>Inventory no.</TableHead>
-                    <TableHead>Product</TableHead>
-                    <TableHead>Qty</TableHead>
-                    <TableHead>Rate</TableHead>
-                    <TableHead>Amount</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {(items.data?.items ?? []).map((item) => (
-                    <TableRow key={item.id}>
-                      <TableCell>{item.billNo}</TableCell>
-                      <TableCell>{item.billedOn}</TableCell>
-                      <TableCell>{item.customerName}</TableCell>
-                      <TableCell>{item.inventoryNo}</TableCell>
-                      <TableCell>
-                        {item.productCode} · {item.productName}
-                      </TableCell>
-                      <TableCell>{item.quantity}</TableCell>
-                      <TableCell>{formatRupees(item.rate)}</TableCell>
-                      <TableCell>{formatRupees(item.amount)}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </div>
-          ) : null}
-          {(items.data?.items.length ?? 0) > 0 ? (
-            <p className="text-sm text-muted-foreground">Lines from the bills on this page.</p>
+          {!dateProblem ? (
+            <>
+              <ExportExcelButton
+                filename="bill-items"
+                load={async () => {
+                  const data = await apiFetch<{ items: InvoiceItem[] }>(
+                    `/api/invoices/items${query({ q: deferred, from: listFrom, to: listTo, export: true })}`,
+                  );
+                  return [
+                    {
+                      name: "Bill items",
+                      columns: [
+                        "Bill no.",
+                        "Date",
+                        "Customer",
+                        "Inventory no.",
+                        "Code",
+                        "Group",
+                        "Product",
+                        "Qty",
+                        "Rate",
+                        "Amount",
+                      ],
+                      rows: data.items.map((item) => [
+                        item.billNo,
+                        item.billedOn,
+                        item.customerName,
+                        item.inventoryNo,
+                        item.productCode,
+                        item.groupName,
+                        item.productName,
+                        item.quantity,
+                        item.rate,
+                        item.amount,
+                      ]),
+                    },
+                  ];
+                }}
+              />
+              {items.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
+              {items.error instanceof Error ? (
+                <p className="text-sm text-destructive">{items.error.message}</p>
+              ) : null}
+              {(items.data?.items.length ?? 0) === 0 && !items.isLoading ? (
+                <p className="text-sm text-muted-foreground">No bill lines yet.</p>
+              ) : null}
+              {(items.data?.items.length ?? 0) > 0 ? (
+                <div className="rounded-2xl border border-border bg-card">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Bill no.</TableHead>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Customer</TableHead>
+                        <TableHead>Inventory no.</TableHead>
+                        <TableHead>Product</TableHead>
+                        <TableHead>Qty</TableHead>
+                        <TableHead>Rate</TableHead>
+                        <TableHead>Amount</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {(items.data?.items ?? []).map((item) => (
+                        <TableRow key={item.id}>
+                          <TableCell>{item.billNo}</TableCell>
+                          <TableCell>{item.billedOn}</TableCell>
+                          <TableCell>{item.customerName}</TableCell>
+                          <TableCell>{item.inventoryNo}</TableCell>
+                          <TableCell>
+                            {item.productCode} · {item.productName}
+                          </TableCell>
+                          <TableCell>{item.quantity}</TableCell>
+                          <TableCell>{formatRupees(item.rate)}</TableCell>
+                          <TableCell>{formatRupees(item.amount)}</TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              ) : null}
+              {(items.data?.items.length ?? 0) > 0 ? (
+                <p className="text-sm text-muted-foreground">Lines from the bills on this page.</p>
+              ) : null}
+              <ListFooter
+                page={page}
+                total={items.data?.invoiceTotal ?? 0}
+                shown={Math.min(
+                  PAGE_SIZE,
+                  Math.max(0, (items.data?.invoiceTotal ?? 0) - (page - 1) * PAGE_SIZE),
+                )}
+                onPage={setPage}
+              />
+            </>
           ) : null}
         </TabsContent>
         <TabsContent value="due">
@@ -624,15 +864,19 @@ function SalesHome({
 
 function BillScreen({
   id,
+  action,
   newEntry,
+  onEdit,
   onBack,
 }: {
   id: string;
+  action: BillAction;
   newEntry: boolean;
+  onEdit: () => void;
   onBack: () => void;
 }) {
   const queryClient = useQueryClient();
-  const [receiptOpen, setReceiptOpen] = useState(false);
+  const [receiptOpen, setReceiptOpen] = useState(action === "receipt");
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [discountOpen, setDiscountOpen] = useState(false);
   const receiptFrame = useRef<HTMLIFrameElement>(null);
@@ -641,6 +885,21 @@ function BillScreen({
     queryFn: () => apiFetch<{ invoice: InvoiceDetail }>(`/api/invoices/${id}`),
   });
   const invoice = bill.data?.invoice;
+  const editable = action === "edit";
+  const canReturn = (editable || action === "return") && invoice?.status !== "cancelled";
+  const canCancel = (editable || action === "cancel") && invoice?.status !== "cancelled";
+  const loadedId = invoice?.id;
+  useEffect(() => {
+    if (loadedId && (action === "return" || action === "cancel")) {
+      document.getElementById(`invoice-${action}`)?.scrollIntoView({ block: "start" });
+    }
+  }, [loadedId, action]);
+
+  function closeReceipt() {
+    setReceiptOpen(false);
+    if (action === "receipt") onBack();
+  }
+
   const refresh = () => {
     void queryClient.invalidateQueries({ queryKey: ["invoice", id] });
     void queryClient.invalidateQueries({ queryKey: ["invoices"] });
@@ -650,7 +909,11 @@ function BillScreen({
   };
 
   const invoiceLines = invoice ? (
-    <div className="rounded-2xl border border-border bg-card">
+    <section
+      id="invoice-return"
+      aria-label="Invoice items"
+      className="scroll-mt-16 rounded-xl border border-border bg-card"
+    >
       <Table>
         <TableHeader>
           <TableRow>
@@ -664,13 +927,16 @@ function BillScreen({
             <TableHead>Discount</TableHead>
             <TableHead>Status</TableHead>
             <TableHead>Amount</TableHead>
-            <TableHead />
+            {canReturn ? <TableHead>Actions</TableHead> : null}
           </TableRow>
         </TableHeader>
         <TableBody>
           {invoice.lines.length === 0 ? (
             <TableRow>
-              <TableCell colSpan={newEntry ? 11 : 10} className="text-muted-foreground">
+              <TableCell
+                colSpan={9 + Number(newEntry) + Number(canReturn)}
+                className="text-muted-foreground"
+              >
                 No lines yet.
               </TableCell>
             </TableRow>
@@ -698,21 +964,21 @@ function BillScreen({
               <TableCell>{formatRupees(line.discount)}</TableCell>
               <TableCell className="capitalize">{line.status}</TableCell>
               <TableCell>{formatRupees(line.amount)}</TableCell>
-              <TableCell className="text-right">
-                {invoice.status !== "cancelled" ? (
+              {canReturn ? (
+                <TableCell className="text-right">
                   <ReturnLine
                     line={line}
                     invoiceId={invoice.id}
                     onSaved={refresh}
                     removeFromBill={newEntry && invoice.collected === 0}
                   />
-                ) : null}
-              </TableCell>
+                </TableCell>
+              ) : null}
             </TableRow>
           ))}
         </TableBody>
       </Table>
-    </div>
+    </section>
   ) : null;
 
   return (
@@ -767,7 +1033,8 @@ function BillScreen({
                 {invoice.billedOn} · {billStatusLabel(invoice.status)}
               </p>
             ) : null}
-            {invoice &&
+            {editable &&
+            invoice &&
             invoice.status !== "cancelled" &&
             !invoice.lines.some((line) => line.stitchingOrderId) ? (
               <ChangeBillCustomer invoice={invoice} onSaved={refresh} />
@@ -778,30 +1045,69 @@ function BillScreen({
           </Button>
         </div>
         {invoice && !newEntry ? (
-          <section className="w-full max-w-2xl rounded-2xl border border-primary/30 bg-card p-5 shadow-sm print:hidden md:p-6">
-            <div className="flex flex-wrap items-center justify-between gap-4">
-              <div>
-                <p className="text-base font-semibold text-foreground">Balance due</p>
-                <p className="mt-1 font-display text-4xl font-semibold tabular-nums text-foreground">
-                  {formatRupees(invoice.balance)}
-                </p>
+          <section
+            className="space-y-4 rounded-xl border bg-card p-4 print:hidden md:p-5"
+            aria-label="Invoice summary"
+          >
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <h2 className="font-semibold">Invoice summary</h2>
+              <div className="flex flex-wrap gap-2">
+                {!editable && invoice.status !== "cancelled" ? (
+                  <Button type="button" variant="outline" onClick={onEdit}>
+                    <Pencil aria-hidden /> Edit invoice
+                  </Button>
+                ) : null}
+                <Button type="button" variant="outline" onClick={() => setReceiptOpen(true)}>
+                  <Printer aria-hidden /> Preview receipt
+                </Button>
+                {invoice.status !== "cancelled" && invoice.status !== "draft" ? (
+                  <Button asChild variant="outline">
+                    <a href={invoiceWhatsAppUrl(invoice)} target="_blank" rel="noreferrer">
+                      Share on WhatsApp
+                    </a>
+                  </Button>
+                ) : null}
               </div>
-              <Button
-                variant="outline"
-                className="rounded-full"
-                onClick={() => setReceiptOpen(true)}
-              >
-                Print
-              </Button>
             </div>
-            {invoice.status !== "cancelled" && invoice.balance > 0 ? (
-              <CollectForm
-                key={`${invoice.id}-${invoice.balance}`}
-                invoiceId={invoice.id}
-                billNo={invoice.billNo}
-                balance={invoice.balance}
-                onSaved={refresh}
-              />
+            <dl className="grid grid-cols-2 gap-3 md:grid-cols-5">
+              {[
+                {
+                  label: "Subtotal",
+                  value:
+                    invoice.gross ??
+                    invoice.lines.reduce(
+                      (sum, line) => sum + lineAmount(line.quantity, line.rate),
+                      0,
+                    ),
+                },
+                {
+                  label: "Discount",
+                  value:
+                    invoice.discount ?? invoice.lines.reduce((sum, line) => sum + line.discount, 0),
+                },
+                { label: "Invoice total", value: invoice.total },
+                { label: "Collected", value: invoice.collected },
+                { label: "Balance due", value: invoice.balance },
+              ].map(({ label, value }) => (
+                <div key={label} className="min-w-0 rounded-lg bg-muted/40 p-3">
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="mt-1 font-semibold tabular-nums">{formatRupees(value)}</dd>
+                </div>
+              ))}
+            </dl>
+            {editable && invoice.status !== "cancelled" && invoice.balance > 0 ? (
+              <details className="border-t pt-3" open>
+                <summary className="cursor-pointer text-sm font-medium">Record payment</summary>
+                <div className="mt-3 max-w-xl">
+                  <CollectForm
+                    key={`${invoice.id}-${invoice.balance}`}
+                    invoiceId={invoice.id}
+                    billNo={invoice.billNo}
+                    balance={invoice.balance}
+                    onSaved={refresh}
+                  />
+                </div>
+              </details>
             ) : null}
           </section>
         ) : null}
@@ -813,7 +1119,7 @@ function BillScreen({
       {invoice?.remarks ? (
         <p className="text-sm text-muted-foreground">Reason: {invoice.remarks}</p>
       ) : null}
-      {invoice && invoice.status !== "cancelled" ? (
+      {editable && invoice && invoice.status !== "cancelled" ? (
         <div className={newEntry ? invoiceWorkspace : undefined}>
           <div className="min-w-0 space-y-4">
             <section className="rounded-xl border bg-card p-4">
@@ -898,10 +1204,10 @@ function BillScreen({
           ) : null}
         </div>
       ) : null}
-      {invoice && invoice.status !== "cancelled" && !newEntry ? (
+      {editable && invoice && invoice.status !== "cancelled" && !newEntry ? (
         <InvoiceDiscountForm invoice={invoice} onSaved={refresh} />
       ) : null}
-      {!newEntry ? invoiceLines : null}
+      {!newEntry || !editable ? invoiceLines : null}
       {invoice ? (
         <div className="grid gap-6 md:grid-cols-2">
           <section className="space-y-3">
@@ -926,7 +1232,8 @@ function BillScreen({
                   · {paymentLabel(payment.mode)} · {formatRupees(payment.amount)}
                   {payment.showroom ? ` · ${payment.showroom}` : ""}
                 </p>
-                {invoice.status !== "cancelled" &&
+                {editable &&
+                invoice.status !== "cancelled" &&
                 (payment.mode === "PENDING" || payment.paidOn === shopToday()) ? (
                   <RemovePayment invoiceId={invoice.id} paymentId={payment.id} onSaved={refresh} />
                 ) : null}
@@ -936,13 +1243,18 @@ function BillScreen({
               <p className="text-sm text-muted-foreground">No payments or pending promises yet.</p>
             ) : null}
           </section>
-          {invoice.status !== "cancelled" ? (
-            <CancelForm invoice={invoice} onSaved={refresh} onRemoved={onBack} />
+          {canCancel ? (
+            <section id="invoice-cancel" className="scroll-mt-16" aria-label="Cancel invoice">
+              <CancelForm invoice={invoice} onSaved={refresh} onRemoved={onBack} />
+            </section>
           ) : null}
         </div>
       ) : null}
       {invoice ? (
-        <Dialog open={receiptOpen} onOpenChange={setReceiptOpen}>
+        <Dialog
+          open={receiptOpen}
+          onOpenChange={(open) => (open ? setReceiptOpen(true) : closeReceipt())}
+        >
           <DialogContent className="flex max-h-[92vh] w-[min(96vw,38rem)] flex-col">
             <DialogHeader>
               <DialogTitle>Bill {invoice.billNo} preview</DialogTitle>
@@ -957,18 +1269,14 @@ function BillScreen({
               srcDoc={salesBillDocument(invoice)}
             />
             <DialogFooter>
-              <Button
-                variant="outline"
-                className="rounded-full"
-                onClick={() => setReceiptOpen(false)}
-              >
+              <Button variant="outline" className="rounded-full" onClick={closeReceipt}>
                 Close
               </Button>
               <Button
                 className="rounded-full"
                 onClick={() => printHtmlInSameTab(salesBillDocument(invoice))}
               >
-                Print bill
+                Print / Save PDF
               </Button>
             </DialogFooter>
           </DialogContent>
@@ -1710,6 +2018,20 @@ function CancelForm({
   );
 }
 
+function invoiceWhatsAppUrl(invoice: InvoiceDetail): string {
+  const text = [
+    "Ladies Collections",
+    `Invoice ${invoice.billNo} · ${slashDate(invoice.billedOn)}`,
+    ...invoice.lines.map(
+      (line) => `${line.productName} × ${line.quantity} · ${formatRupees(line.amount)}`,
+    ),
+    `Total ${formatRupees(invoice.total)}`,
+    `Paid ${formatRupees(invoice.collected)}`,
+    `Balance due ${formatRupees(invoice.balance)}`,
+  ].join("\n");
+  return `https://wa.me/?text=${encodeURIComponent(text)}`;
+}
+
 function salesBillHtml(invoice: InvoiceDetail): string {
   const gross = invoice.lines.reduce((sum, line) => sum + lineAmount(line.quantity, line.rate), 0);
   const discount = invoice.lines.reduce((sum, line) => sum + line.discount, 0);
@@ -2251,19 +2573,6 @@ function CloseCard({ label, value, note }: { label: string; value: string; note:
   );
 }
 
-function shopDateOffset(today: string, days: number): string {
-  const date = new Date(`${today}T12:00:00Z`);
-  date.setUTCDate(date.getUTCDate() + days);
-  return date.toISOString().slice(0, 10);
-}
-
-function previousMonthRange(today: string): { from: string; to: string } {
-  const [year = 0, month = 1] = today.split("-").map(Number);
-  const previous = new Date(Date.UTC(year!, month! - 2, 1, 12));
-  const end = new Date(Date.UTC(year!, month! - 1, 0, 12));
-  return { from: previous.toISOString().slice(0, 10), to: end.toISOString().slice(0, 10) };
-}
-
 function query(input: {
   q: string;
   from: string;
@@ -2302,7 +2611,7 @@ function SortHead({
 }) {
   const active = sort === column;
   return (
-    <TableHead>
+    <TableHead aria-sort={active ? (direction === "asc" ? "ascending" : "descending") : "none"}>
       <button
         type="button"
         className="inline-flex items-center gap-1 font-medium"

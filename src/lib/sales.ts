@@ -78,6 +78,12 @@ export type InvoiceSummary = {
   balance: number;
 };
 
+export type InvoiceListRow = InvoiceSummary & {
+  itemCount: number | null;
+  paymentModes: string[];
+  customerPhone: string | null;
+};
+
 export const BILL_SORTS = [
   "date",
   "bill",
