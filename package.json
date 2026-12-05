@@ -16,7 +16,8 @@
     "test:watch": "vitest"
   },
   "overrides": {
-    "rolldown": "1.2.18"
+    "rolldown": "1.2.18",
+    "dompurify": "3.5.1"
   },
   "dependencies": {
     "@hookform/resolvers": "^5.2.2",

@@ -5,9 +5,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
 const url = process.env["LC_TEST_DATABASE_URL"] ?? "";
 const allowed =
-  Boolean(url) &&
-  !/supabase\.co|anugsuqvsnwdlsocpkil/i.test(url) &&
-  /\/lc_test(\?|$)/.test(url);
+  Boolean(url) && !/supabase\.co|anugsuqvsnwdlsocpkil/i.test(url) && /\/lc_test(\?|$)/.test(url);
 
 describe.skipIf(!allowed)("invoice database integrity", () => {
   const sql = postgres(url, { max: 1 });
@@ -188,7 +186,9 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       insert into products (code, name, group_id, unit, price)
       values ('FBX', 'FBX', ${group!.id}, 'MT', 10) returning id
     `;
-    const [customer] = await sql<{ id: string }[]>`insert into customers (name) values ('FBX') returning id`;
+    const [customer] = await sql<
+      { id: string }[]
+    >`insert into customers (name) values ('FBX') returning id`;
     const [stock] = await sql<{ id: string }[]>`
       insert into inventory_items (product_id, inventory_no, quantity, status)
       values (${product!.id}, 'IN9000102', 5, 'available') returning id
@@ -311,7 +311,9 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     `;
     expect(line?.product_name).toBe("NM1");
     expect(line?.product_code).toBe("NM1");
-    await expect(sql`delete from products where id = ${row.product}`).rejects.toThrow(/restrict|foreign key/i);
+    await expect(sql`delete from products where id = ${row.product}`).rejects.toThrow(
+      /restrict|foreign key/i,
+    );
   });
 
   it("does not let a stock count erase a sale that is already changing quantity", async () => {
@@ -346,7 +348,9 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     ).rejects.toThrow(/permission denied/i);
     await limited.end();
     await sql`insert into shop_audit (action, record_table, detail) values ('sale_line', 'invoices', '{}'::jsonb)`;
-    await expect(sql`update shop_audit set action = 'changed'`).rejects.toThrow(/cannot be changed/i);
+    await expect(sql`update shop_audit set action = 'changed'`).rejects.toThrow(
+      /cannot be changed/i,
+    );
     await expect(sql`delete from shop_audit`).rejects.toThrow(/cannot be changed/i);
   });
 });

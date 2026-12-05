@@ -47,10 +47,16 @@ function isH3SwallowedErrorBody(body: string): boolean {
   }
 }
 
-function protectResponse(response: Response, noStore: boolean, denyFraming: boolean): Response {
-  if (!noStore && !denyFraming) return response;
-
+function protectResponse(
+  response: Response,
+  noStore: boolean,
+  denyFraming: boolean,
+  isProduction: boolean,
+): Response {
   const headers = new Headers(response.headers);
+  headers.set("X-Content-Type-Options", "nosniff");
+  headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
+  if (isProduction) headers.set("Strict-Transport-Security", "max-age=31536000");
   if (noStore) headers.set("Cache-Control", "private, no-store");
   if (denyFraming) {
     headers.append("Content-Security-Policy", "frame-ancestors 'none'");
@@ -78,13 +84,21 @@ export default {
     const isApi = path === "/api" || path.startsWith("/api/");
     const isStaffPage = path === "/admin" || path.startsWith("/admin/") || path === "/admin-login";
     // The Lovable editor embeds its own preview. Railway serves the live staff app.
-    const denyFraming = isStaffPage && hostname.endsWith(".up.railway.app");
+    const isProduction = hostname.endsWith(".up.railway.app");
+    const denyFraming = isStaffPage && isProduction;
     const noStore = isApi || isStaffPage;
 
     try {
-      if (pathname === trialRoomApiPath) return trialRoomApi.fetch(request);
+      if (pathname === trialRoomApiPath) {
+        return protectResponse(
+          await trialRoomApi.fetch(request),
+          noStore,
+          denyFraming,
+          isProduction,
+        );
+      }
       if (pathname === "/api" || pathname.startsWith("/api/")) {
-        return protectResponse(await api.fetch(request), noStore, denyFraming);
+        return protectResponse(await api.fetch(request), noStore, denyFraming, isProduction);
       }
       const handler = await getServerEntry();
       const response = await handler.fetch(request, env, ctx);
@@ -92,6 +106,7 @@ export default {
         await normalizeCatastrophicSsrResponse(response),
         noStore,
         denyFraming,
+        isProduction,
       );
     } catch (error) {
       console.error(error);
@@ -99,7 +114,7 @@ export default {
         status: 500,
         headers: { "content-type": "text/html; charset=utf-8" },
       });
-      return protectResponse(response, noStore, denyFraming);
+      return protectResponse(response, noStore, denyFraming, isProduction);
     }
   },
 };
