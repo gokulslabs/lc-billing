@@ -72,7 +72,7 @@ function SalesPage() {
   const books = search?.get("books") === "old" ? "old" : "new";
   const [billId, setBillId] = useState<string | null>(search?.get("bill") ?? null);
   const [newEntry, setNewEntry] = useState(false);
-  const [list, setList] = useState(true);
+  const [list, setList] = useState(opening !== "new");
   function openBill(id: string, entry = false) {
     setNewEntry(entry);
     setBillId(id);
@@ -85,7 +85,7 @@ function SalesPage() {
         onBack={() => {
           setBillId(null);
           setList(true);
-          if (window.location.search.includes("bill="))
+          if (window.location.search.includes("bill=") || opening === "new")
             window.history.replaceState(null, "", "/admin/sales");
         }}
       />
@@ -101,7 +101,14 @@ function SalesPage() {
               Find the customer, then choose Open bill.
             </p>
           </div>
-          <Button variant="outline" className="rounded-full" onClick={() => setList(true)}>
+          <Button
+            variant="outline"
+            className="rounded-full"
+            onClick={() => {
+              if (opening === "new") window.history.replaceState(null, "", "/admin/sales");
+              setList(true);
+            }}
+          >
             Bill list
           </Button>
         </div>
@@ -140,6 +147,7 @@ function SalesHome({
 }) {
   const today = shopToday();
   const [q, setQ] = useState("");
+  const [billNumber, setBillNumber] = useState("");
   const deferred = useDeferredValue(q);
   const [from, setFrom] = useState(today);
   const [to, setTo] = useState(today);
@@ -166,23 +174,6 @@ function SalesHome({
         `/api/invoices${query({ q: deferred, from: listFrom, to: listTo, page, pay, sort, dir: direction })}`,
       ),
   });
-  const people = useQuery({
-    queryKey: ["customers", "sales-search", deferred],
-    enabled: looking,
-    queryFn: () =>
-      apiFetch<{ customers: Customer[]; total: number }>(
-        `/api/customers?q=${encodeURIComponent(deferred.trim())}&picker=1`,
-      ),
-  });
-  const openFor = useMutation({
-    mutationFn: (customerId: string) =>
-      apiFetch<{ invoice: InvoiceDetail }>("/api/invoices", {
-        method: "POST",
-        body: JSON.stringify({ customerId }),
-      }),
-    onSuccess: (result) => onOpen(result.invoice.id, true),
-    onError: (error: Error) => toast.error(error.message),
-  });
   const openExact = useMutation({
     mutationFn: (billNo: string) =>
       apiFetch<{ id: string }>(`/api/invoices/lookup?billNo=${encodeURIComponent(billNo)}`),
@@ -197,9 +188,6 @@ function SalesHome({
       ),
   });
   const rows = bills.data?.invoices ?? [];
-  const matches = (people.data?.customers ?? []).filter(
-    (customer) => !isUnrecordedName(customer.name),
-  );
   async function loadBillsPrint() {
     const data = await apiFetch<{ invoices: InvoiceSummary[] }>(
       `/api/invoices${query({ q: deferred, from: listFrom, to: listTo, pay, sort, dir: direction, export: true })}`,
@@ -289,75 +277,52 @@ function SalesHome({
           <h1 className="mt-4 text-4xl font-semibold">Sales & billing</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             {looking
-              ? "Search checks every date. Tap New bill for someone who has already been in."
+              ? "Search checks every date. Use New bill to choose a customer and start a sale."
               : showingToday
                 ? "Today's bills. Search a name, phone, book, or bill number."
                 : "Bills in these dates. Today returns to this morning."}
           </p>
         </div>
       </div>
-      <form
-        className="flex min-w-0 max-w-xl flex-col items-stretch gap-2 sm:flex-row sm:items-center"
-        onSubmit={(event) => {
-          event.preventDefault();
-          if (q.trim() && !openExact.isPending) openExact.mutate(q.trim());
-        }}
-      >
-        <Label htmlFor="sales-search" className="sr-only">
-          Search
-        </Label>
-        <Input
-          id="sales-search"
-          value={q}
-          onChange={(event) => {
-            setQ(event.target.value);
-            setPage(1);
-          }}
-          placeholder="Name, phone, book no., or bill no."
-          className="h-12 min-w-0 flex-1 text-base"
-          autoFocus
-        />
-        <Button
-          type="submit"
-          variant="outline"
-          className="rounded-full"
-          disabled={!q.trim() || openExact.isPending}
-        >
-          {openExact.isPending ? "Looking up…" : "Open by bill no."}
-        </Button>
-      </form>
-      {looking ? (
-        <div className="max-w-xl space-y-2">
-          {people.isLoading ? (
-            <p className="text-sm text-muted-foreground">Searching customers…</p>
-          ) : null}
-          {matches.map((customer) => (
-            <div
-              key={customer.id}
-              className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-border bg-card px-4 py-3"
-            >
-              <p className="text-sm">{customerMatchLabel(customer)}</p>
-              <Button
-                className="rounded-full"
-                disabled={openFor.isPending}
-                onClick={() => openFor.mutate(customer.id)}
-              >
-                New bill
-              </Button>
-            </div>
-          ))}
-          {people.data && matches.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              No customer with that name, phone, or book. New bill is for a first visit.
-            </p>
-          ) : null}
-          {people.data && people.data.total > people.data.customers.length ? (
-            <p className="text-sm text-muted-foreground">
-              Type more of the name, phone, or book number.
-            </p>
-          ) : null}
+      <div className="flex flex-wrap items-end gap-4">
+        <div className="w-full max-w-sm space-y-1">
+          <Label htmlFor="sales-search">Search bills</Label>
+          <Input
+            id="sales-search"
+            value={q}
+            onChange={(event) => {
+              setQ(event.target.value);
+              setPage(1);
+            }}
+            placeholder="Customer name, phone, book or bill number"
+            className="h-12 text-base"
+            autoFocus
+          />
         </div>
-      ) : null}
+        <form
+          className="flex flex-wrap items-end gap-2"
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (billNumber.trim() && !openExact.isPending) openExact.mutate(billNumber.trim());
+          }}
+        >
+          <div className="space-y-1">
+            <Label htmlFor="exact-bill-number">Find by bill number</Label>
+            <Input
+              id="exact-bill-number"
+              value={billNumber}
+              onChange={(event) => setBillNumber(event.target.value)}
+            />
+          </div>
+          <Button
+            type="submit"
+            variant="outline"
+            disabled={!billNumber.trim() || openExact.isPending}
+          >
+            {openExact.isPending ? "Looking up…" : "Open bill"}
+          </Button>
+        </form>
+      </div>
       <div className="flex flex-wrap items-center gap-3">
         <Button
           type="button"

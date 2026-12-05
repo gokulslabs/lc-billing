@@ -6,6 +6,7 @@ import { apiFetch } from "@/lib/api";
 import type { DashboardStats } from "@/lib/dashboard";
 import { formatRupees } from "@/lib/products";
 import { shopDateLabel, shopGreeting } from "@/lib/sales";
+import { Button } from "@/components/ui/button";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 
 export const Route = createFileRoute("/_authenticated/admin/dashboard")({
@@ -104,6 +105,18 @@ function Dashboard() {
           What needs a person today, then the money that came in.
         </p>
       </section>
+
+      <nav aria-label="Counter shortcuts" className="flex flex-wrap gap-2">
+        <Button asChild>
+          <a href="/admin/sales?view=new">New bill</a>
+        </Button>
+        <Button asChild variant="outline">
+          <a href="/admin/stitching?order=new">New stitching order</a>
+        </Button>
+        <Button asChild variant="outline">
+          <a href="/admin/inventory">Stock lookup</a>
+        </Button>
+      </nav>
 
       <section>
         <div className="mb-4 flex flex-wrap items-center justify-between gap-3">

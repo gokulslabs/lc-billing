@@ -1,5 +1,5 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link, Outlet, useMatch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
@@ -41,7 +41,7 @@ export const Route = createFileRoute("/_authenticated/admin/reports")({
       },
     ],
   }),
-  component: ReportsPage,
+  component: ReportsRoute,
 });
 
 const REPORTS = [
@@ -77,6 +77,14 @@ const REPORT_NOTES: Record<ReportId, string> = {
     "Inventory numbers whose shelf quantity does not equal what was received minus what was billed. Matching numbers stay on the stock list.",
   returns: "Cancelled bills in the dates, one row per bill.",
 };
+
+function ReportsRoute() {
+  const analytics = useMatch({
+    from: "/_authenticated/admin/reports/advanced-analytics",
+    shouldThrow: false,
+  });
+  return analytics ? <Outlet /> : <ReportsPage />;
+}
 
 function ReportsPage() {
   const today = shopToday();
@@ -124,6 +132,32 @@ function ReportsPage() {
           Bills, collections, pending payments, and stock.
         </p>
       </div>
+      <nav aria-label="Common reports" className="flex flex-wrap gap-2">
+        {(
+          [
+            ["invoices", "Daily sales"],
+            ["collections", "Collections"],
+            ["pending", "Unpaid bills"],
+            ["mismatch", "Stock mismatch"],
+          ] as const
+        ).map(([id, label]) => (
+          <Button
+            key={id}
+            variant={report === id ? "default" : "outline"}
+            onClick={() => {
+              setReport(id);
+              setPage(1);
+              if (id === "invoices") applyRange(today, today);
+              document.getElementById("report-filters")?.scrollIntoView({ block: "start" });
+            }}
+          >
+            {label}
+          </Button>
+        ))}
+        <Button asChild variant="outline">
+          <Link to="/admin/reports/advanced-analytics">Advanced Analytics</Link>
+        </Button>
+      </nav>
       <section className="space-y-4 rounded-2xl border border-border bg-card p-4 md:p-6">
         <div>
           <h2 className="text-xl font-semibold">Store overview</h2>
@@ -196,6 +230,7 @@ function ReportsPage() {
           </Tabs>
         ) : null}
       </section>
+      <div id="report-filters" />
       <Select
         value={report}
         onValueChange={(value) => {
