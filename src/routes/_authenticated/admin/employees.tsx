@@ -1,6 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Archive, KeyRound, Pencil, Plus, Search } from "lucide-react";
+import { useAuth } from "@/hooks/use-auth";
+import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import {
@@ -80,10 +83,14 @@ const emptyDraft: Draft = {
 
 function EmployeesPage() {
   const queryClient = useQueryClient();
+  const { user } = useAuth();
+  const [search, setSearch] = useState("");
+  const [showArchived, setShowArchived] = useState(false);
+  const [archive, setArchive] = useState<Employee | null>(null);
   const [editor, setEditor] = useState<Employee | "new" | null>(null);
   const [passwordFor, setPasswordFor] = useState<Employee | null>(null);
   const [sort, setSort] = useState<{
-    key: "fullName" | "department" | "mobile";
+    key: "fullName" | "email" | "mobile";
     ascending: boolean;
   }>({
     key: "fullName",
@@ -94,26 +101,56 @@ function EmployeesPage() {
   const employees = useQuery({
     queryKey: ["employees"],
     retry: false,
-    queryFn: () => apiFetch<{ employees: Employee[] }>("/api/employees"),
+    queryFn: () => apiFetch<{ employees: Employee[]; accessAvailable: boolean }>("/api/employees"),
   });
 
   const denied = employees.error instanceof Error && employees.error.message.includes("admin");
-  const rows = [...(employees.data?.employees ?? [])].sort(
-    (a, b) =>
-      (sort.ascending ? 1 : -1) *
-      (a[sort.key] ?? "").localeCompare(b[sort.key] ?? "", "en-IN", { numeric: true }),
-  );
+  const access = useMutation({
+    mutationFn: ({ id, action }: { id: string; action: "allow" | "block" | "archive" }) =>
+      apiFetch(`/api/employees/${id}/access`, {
+        method: "PATCH",
+        body: JSON.stringify({ action }),
+      }),
+    onSuccess: async (_, { action }) => {
+      setArchive(null);
+      toast.success(action === "archive" ? "Team member archived." : "Login access updated.");
+      await Promise.all(
+        ["employees", "attendance", "tailor-options"].map((key) =>
+          queryClient.invalidateQueries({ queryKey: [key] }),
+        ),
+      );
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  const phrase = search.trim().toLowerCase();
+  const rows = (employees.data?.employees ?? [])
+    .filter(
+      (member) =>
+        (showArchived || !member.archivedAt) &&
+        [
+          member.fullName,
+          member.email,
+          member.mobile ?? "",
+          departmentLabel(member.department),
+          member.role ?? "",
+        ].some((value) => value.toLowerCase().includes(phrase)),
+    )
+    .sort(
+      (a, b) =>
+        (sort.ascending ? 1 : -1) *
+        (a[sort.key] ?? "").localeCompare(b[sort.key] ?? "", "en-IN", { numeric: true }),
+    );
   const currentPage = Math.min(page, Math.max(1, Math.ceil(rows.length / PAGE_SIZE)));
   const offset = (currentPage - 1) * PAGE_SIZE;
   const visible = rows.slice(offset, offset + PAGE_SIZE);
 
   return (
-    <div className="mx-auto max-w-[100rem] space-y-8 p-6 md:p-10">
+    <div className="mx-auto w-full min-w-0 max-w-[100rem] space-y-5 p-4 md:p-8">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-4xl font-semibold">Team</h1>
+          <h1 className="font-semibold">Team</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Add staff and choose who can manage the shop.
+            Manage team members, departments, and login access.
           </p>
         </div>
         {!denied && (
@@ -139,8 +176,8 @@ function EmployeesPage() {
                 },
               ]}
             />
-            <Button className="rounded-full" onClick={() => setEditor("new")}>
-              Add team member
+            <Button onClick={() => setEditor("new")}>
+              <Plus aria-hidden /> Add team member
             </Button>
           </div>
         )}
@@ -165,16 +202,58 @@ function EmployeesPage() {
           </p>
         </div>
       ) : (
-        <div className="rounded-2xl border border-border bg-card">
+        <section aria-label="Team members" className="min-w-0 rounded-xl border bg-card">
+          <div className="space-y-3 p-4">
+            <h2 className="font-semibold">Team members</h2>
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="relative w-full sm:max-w-sm">
+                <Search
+                  className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground"
+                  aria-hidden
+                />
+                <Input
+                  aria-label="Search team"
+                  placeholder="Search name, email, phone or department"
+                  value={search}
+                  onChange={(event) => {
+                    setSearch(event.target.value);
+                    setPage(1);
+                  }}
+                  className="pl-9"
+                />
+              </div>
+              <label className="flex items-center gap-2 text-sm">
+                <input
+                  type="checkbox"
+                  checked={showArchived}
+                  onChange={(event) => {
+                    setShowArchived(event.target.checked);
+                    setPage(1);
+                  }}
+                />{" "}
+                Show archived
+              </label>
+              <span className="text-sm text-muted-foreground">
+                {rows.length} {rows.length === 1 ? "record" : "records"}
+              </span>
+            </div>
+            {employees.data?.accessAvailable === false ? (
+              <p className="text-sm text-muted-foreground">
+                Login controls need the team access database update.
+              </p>
+            ) : null}
+            {!rows.length ? (
+              <p className="text-sm text-muted-foreground">No team members match these filters.</p>
+            ) : null}
+          </div>
           <Table>
-            <TableHeader>
+            <TableHeader className="bg-muted/40">
               <TableRow>
-                <TableHead>Sl. no.</TableHead>
                 {(
                   [
                     ["fullName", "Name"],
-                    ["department", "Department"],
-                    ["mobile", "Mobile"],
+                    ["email", "Email"],
+                    ["mobile", "Phone"],
                   ] as const
                 ).map(([key, label]) => (
                   <TableHead
@@ -198,54 +277,155 @@ function EmployeesPage() {
                     </button>
                   </TableHead>
                 ))}
-                <TableHead>Access</TableHead>
+                <TableHead>Role</TableHead>
+                <TableHead>Login access</TableHead>
                 <TableHead className="text-right">Actions</TableHead>
               </TableRow>
             </TableHeader>
             <TableBody>
-              {visible.map((employee, index) => (
-                <TableRow key={employee.id}>
-                  <TableCell>{offset + index + 1}</TableCell>
-                  <TableCell>
-                    <div className="font-medium">{employee.fullName}</div>
-                    <div className="text-xs text-muted-foreground">{employee.email}</div>
-                  </TableCell>
-                  <TableCell>{departmentLabel(employee.department)}</TableCell>
-                  <TableCell>{employee.mobile || "—"}</TableCell>
-                  <TableCell>
-                    <Badge variant={employee.role === "admin" ? "default" : "secondary"}>
-                      {roleLabel(employee.role)}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="space-x-2 text-right">
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="rounded-full"
-                      onClick={() => setEditor(employee)}
-                    >
-                      Edit
-                    </Button>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      className="rounded-full"
-                      onClick={() => setPasswordFor(employee)}
-                    >
-                      Password
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
+              {visible.map((employee) => {
+                const isYou = employee.id === user?.id;
+                const archived = Boolean(employee.archivedAt);
+                return (
+                  <TableRow key={employee.id}>
+                    <TableCell>
+                      <p className="font-medium">{employee.fullName}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {[isYou ? "You" : "", departmentLabel(employee.department)]
+                          .filter(Boolean)
+                          .join(" · ")}
+                      </p>
+                    </TableCell>
+                    <TableCell>{employee.email || "—"}</TableCell>
+                    <TableCell className="whitespace-nowrap">{employee.mobile || "—"}</TableCell>
+                    <TableCell>
+                      <Badge variant={employee.role === "admin" ? "default" : "secondary"}>
+                        {employee.role ? roleLabel(employee.role) : "Unassigned"}
+                      </Badge>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex items-center gap-2 whitespace-nowrap">
+                        <Switch
+                          aria-label={`Login access for ${employee.fullName}`}
+                          checked={employee.loginEnabled && !archived}
+                          className="data-[state=checked]:bg-emerald-600"
+                          disabled={
+                            isYou ||
+                            archived ||
+                            !employee.role ||
+                            !employees.data?.accessAvailable ||
+                            access.isPending
+                          }
+                          onCheckedChange={(checked) => {
+                            if (
+                              !checked &&
+                              !window.confirm(`Block shop access for ${employee.fullName}?`)
+                            )
+                              return;
+                            access.mutate({ id: employee.id, action: checked ? "allow" : "block" });
+                          }}
+                        />
+                        <span className="text-xs">
+                          {archived ? "Archived" : employee.loginEnabled ? "Allowed" : "Blocked"}
+                        </span>
+                      </div>
+                    </TableCell>
+                    <TableCell>
+                      <div className="flex justify-end">
+                        {!archived ? (
+                          <>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              title="Edit member"
+                              aria-label={`Edit ${employee.fullName}`}
+                              onClick={() => setEditor(employee)}
+                            >
+                              <Pencil aria-hidden />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              title="Set password"
+                              aria-label={`Set password for ${employee.fullName}`}
+                              onClick={() => setPasswordFor(employee)}
+                            >
+                              <KeyRound aria-hidden />
+                            </Button>
+                            {!isYou && employees.data?.accessAvailable ? (
+                              <Button
+                                type="button"
+                                variant="ghost"
+                                size="icon"
+                                title="Archive member"
+                                aria-label={`Archive ${employee.fullName}`}
+                                onClick={() => setArchive(employee)}
+                              >
+                                <Archive aria-hidden />
+                              </Button>
+                            ) : null}
+                          </>
+                        ) : null}
+                      </div>
+                    </TableCell>
+                  </TableRow>
+                );
+              })}
             </TableBody>
           </Table>
-        </div>
+          <div className="p-4">
+            <ListFooter
+              page={currentPage}
+              total={rows.length}
+              shown={visible.length}
+              onPage={setPage}
+            />
+          </div>
+        </section>
       )}
-      <ListFooter page={currentPage} total={rows.length} shown={visible.length} onPage={setPage} />
+      <Dialog
+        open={archive !== null}
+        onOpenChange={(open) => {
+          if (!open && !access.isPending) setArchive(null);
+        }}
+      >
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Archive team member?</DialogTitle>
+            <DialogDescription>
+              {archive?.fullName} will lose shop access. Their attendance and order history will be
+              kept.
+            </DialogDescription>
+          </DialogHeader>
+          <DialogFooter>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={access.isPending}
+              onClick={() => setArchive(null)}
+            >
+              Cancel
+            </Button>
+            <Button
+              type="button"
+              variant="destructive"
+              disabled={access.isPending}
+              onClick={() => {
+                if (archive) access.mutate({ id: archive.id, action: "archive" });
+              }}
+            >
+              Archive member
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <EmployeeDialog
         open={editor !== null}
         employee={editor === "new" ? null : editor}
+        isYou={typeof editor === "object" && editor?.id === user?.id}
         onOpenChange={(open) => {
           if (!open) setEditor(null);
         }}
@@ -267,11 +447,13 @@ function EmployeesPage() {
 function EmployeeDialog({
   open,
   employee,
+  isYou,
   onOpenChange,
   onSaved,
 }: {
   open: boolean;
   employee: Employee | null;
+  isYou: boolean;
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
 }) {
@@ -290,7 +472,7 @@ function EmployeeDialog({
             gender:
               employee.gender === "MALE" || employee.gender === "FEMALE" ? employee.gender : "",
             address: employee.address ?? "",
-            role: employee.role,
+            role: employee.role ?? "staff",
           }
         : emptyDraft,
     );
@@ -439,6 +621,7 @@ function EmployeeDialog({
           <Field label="Access" id="role">
             <Select
               value={draft.role}
+              disabled={isYou}
               onValueChange={(value) => setDraft({ ...draft, role: value as AppRole })}
             >
               <SelectTrigger id="role">

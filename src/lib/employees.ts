@@ -16,7 +16,9 @@ export type Employee = {
   department: string;
   gender: string | null;
   address: string | null;
-  role: AppRole;
+  role: AppRole | null;
+  loginEnabled: boolean;
+  archivedAt: string | null;
 };
 
 const DEPARTMENT_LABELS: Record<Department, string> = {

@@ -480,6 +480,7 @@ export type Database = {
       employees: {
         Row: {
           address: string | null;
+          archived_at: string | null;
           created_at: string;
           department: string;
           email: string;
@@ -513,6 +514,7 @@ export type Database = {
       user_roles: {
         Row: {
           id: string;
+          login_enabled: boolean;
           role: Database["public"]["Enums"]["app_role"];
           user_id: string;
         };
@@ -789,6 +791,15 @@ export type Database = {
         Returns: string;
       };
       save_group_discounts: { Args: { changes: Json }; Returns: undefined };
+      shop_update_team_access: {
+        Args: {
+          actor: string;
+          member: string;
+          next_role: "admin" | "staff" | null;
+          access_action: string | null;
+        };
+        Returns: undefined;
+      };
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"];

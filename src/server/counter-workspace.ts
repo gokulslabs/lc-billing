@@ -31,6 +31,41 @@ const campaignSchema = z.object({
   message: z.string().trim().min(1).max(2000),
 });
 
+async function attendanceStaff() {
+  function list() {
+    return supabaseAdmin
+      .from("employees")
+      .select("id,full_name,department,archived_at")
+      .order("full_name")
+      .order("id");
+  }
+  const hasArchive = await list().limit(1);
+  if (!hasArchive.error) {
+    const result = await readAll((from, to) => list().range(from, to));
+    return result && !result.truncated ? result.rows : null;
+  }
+  if (hasArchive.error.code !== "42703") return null;
+  const result = await readAll((from, to) =>
+    supabaseAdmin
+      .from("employees")
+      .select("id,full_name,department")
+      .order("full_name")
+      .order("id")
+      .range(from, to),
+  );
+  return result && !result.truncated
+    ? result.rows.map((row) => ({ ...row, archived_at: null }))
+    : null;
+}
+
+function activeOn(archivedAt: string | null, day: string) {
+  return (
+    !archivedAt ||
+    day <
+      new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Kolkata" }).format(new Date(archivedAt))
+  );
+}
+
 management.get("/attendance", async (c) => {
   const month = monthSchema.safeParse(c.req.query("month"));
   if (!month.success) return c.json({ error: "Choose an attendance month." }, 400);
@@ -38,14 +73,7 @@ management.get("/attendance", async (c) => {
   const from = month.data + "-01";
   const to = new Date(Date.UTC(year!, number!, 1)).toISOString().slice(0, 10);
   const [staff, records] = await Promise.all([
-    readAll((start, end) =>
-      supabaseAdmin
-        .from("employees")
-        .select("id,full_name,department")
-        .order("full_name")
-        .order("id")
-        .range(start, end),
-    ),
+    attendanceStaff(),
     readAll((start, end) =>
       supabaseAdmin
         .from("staff_attendance")
@@ -58,7 +86,13 @@ management.get("/attendance", async (c) => {
     ),
   ]);
   if (!staff || !records) return c.json({ error: "Could not load the attendance register." }, 500);
-  return c.json({ staff: staff.rows, records: records.rows });
+  const recordedIds = new Set(records.rows.map((row) => row.employee_id));
+  return c.json({
+    staff: staff.filter(
+      (member) => activeOn(member.archived_at, from) || recordedIds.has(member.id),
+    ),
+    records: records.rows,
+  });
 });
 
 management.put("/attendance", async (c) => {
@@ -85,13 +119,12 @@ management.put("/attendance", async (c) => {
 management.post("/attendance/mark-present", async (c) => {
   const result = z.object({ date: dateSchema }).safeParse(await c.req.json().catch(() => null));
   if (!result.success) return c.json({ error: "Choose an attendance date." }, 400);
-  const staff = await readAll((from, to) =>
-    supabaseAdmin.from("employees").select("id").order("id").range(from, to),
-  );
+  const staff = await attendanceStaff();
   if (!staff) return c.json({ error: "Could not load the team." }, 500);
-  if (staff.rows.length) {
+  const active = staff.filter((member) => activeOn(member.archived_at, result.data.date));
+  if (active.length) {
     const { error } = await supabaseAdmin.from("staff_attendance").upsert(
-      staff.rows.map(({ id }) => ({
+      active.map(({ id }) => ({
         employee_id: id,
         work_date: result.data.date,
         status: "present",

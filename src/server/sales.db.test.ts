@@ -595,4 +595,43 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     );
     await expect(sql`delete from shop_audit`).rejects.toThrow(/cannot be changed/i);
   });
+
+  it("blocks and restores team access while preserving role and attendance history", async () => {
+    const admin = "d75b62a6-6f20-4414-9e25-ea6d27142355";
+    const staff = "f0b74eb5-cb17-43b0-9c13-7d1b938d8f53";
+    await sql`insert into auth.users (id, email, raw_user_meta_data)
+      values (${admin}, 'admin-team@example.test', '{}'), (${staff}, 'staff-team@example.test', '{}')`;
+    await sql`insert into employees (id, full_name, email, department)
+      values (${admin}, 'Team Admin', 'admin-team@example.test', 'SALES'),
+        (${staff}, 'Team Staff', 'staff-team@example.test', 'TAILORING')`;
+    await sql`insert into user_roles (user_id, role) values (${admin}, 'admin'), (${staff}, 'staff')
+      on conflict do nothing`;
+    await sql`insert into staff_attendance (employee_id, work_date, status, updated_by)
+      values (${staff}, current_date, 'present', ${admin})`;
+    const update = (
+      actor: string,
+      member: string,
+      nextRole: string | null,
+      action: string | null,
+    ) => sql`select shop_update_team_access(${actor}, ${member}, ${nextRole}, ${action})`;
+    const access = () => sql`select has_role(${staff}, 'staff') as active`;
+    await expect(update(staff, admin, null, "block")).rejects.toMatchObject({ code: "PT409" });
+    await expect(update(admin, admin, null, "block")).rejects.toMatchObject({ code: "PT409" });
+    await update(admin, staff, null, "block");
+    await update(admin, staff, "staff", null);
+    expect(await access()).toEqual([{ active: false }]);
+    await update(admin, staff, null, "allow");
+    expect(await access()).toEqual([{ active: true }]);
+    await update(admin, staff, null, "archive");
+    expect(await access()).toEqual([{ active: false }]);
+    expect(
+      await sql`select e.archived_at is not null as archived, a.status
+      from employees e join staff_attendance a on a.employee_id = e.id where e.id = ${staff}`,
+    ).toEqual([{ archived: true, status: "present" }]);
+    await expect(update(admin, staff, null, "allow")).rejects.toMatchObject({ code: "PT409" });
+    expect(
+      await sql`select has_function_privilege('authenticated',
+      'shop_update_team_access(uuid,uuid,app_role,text)', 'execute') as allowed`,
+    ).toEqual([{ allowed: false }]);
+  });
 });

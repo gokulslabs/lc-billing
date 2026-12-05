@@ -58,11 +58,14 @@ stitching.get("/products", async (c) => {
 });
 
 stitching.get("/tailors", async (c) => {
-  const { data, error } = await supabaseAdmin
-    .from("employees")
-    .select("id, full_name")
-    .eq("department", "TAILORING")
-    .order("full_name");
+  const list = () =>
+    supabaseAdmin
+      .from("employees")
+      .select("id, full_name")
+      .eq("department", "TAILORING")
+      .order("full_name");
+  const active = await list().is("archived_at", null);
+  const { data, error } = active.error?.code === "42703" ? await list() : active;
   if (error) return c.json({ error: "Could not load tailors." }, 500);
   return c.json({ tailors: data.map(({ id, full_name }) => ({ id, name: full_name })) });
 });
