@@ -5,6 +5,7 @@ import { apiFetch } from "@/lib/api";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { PrintTableButton } from "@/components/app/PrintTableButton";
 import { ListFooter } from "@/components/app/ListFooter";
+import { PAGE_SIZE } from "@/lib/paging";
 import { expenseListEntry, type ExpenseRecord } from "@/lib/expenses";
 import type { StitchingOrder } from "@/lib/stitching";
 import { monthStart, rangeProblem } from "@/lib/reports";
@@ -52,7 +53,11 @@ const REPORTS = [
     label: "Sales (bills)",
     description: "Customer, discounts, and invoice totals",
   },
-  { id: "items", label: "Bill items", description: "Stock and service lines on invoices" },
+  {
+    id: "itemSales",
+    label: "Item-wise sales",
+    description: "Net billed quantities and sales by product and unit",
+  },
   {
     id: "stitching",
     label: "Tailoring orders",
@@ -60,10 +65,17 @@ const REPORTS = [
   },
   { id: "expenses", label: "Expenses", description: "Recorded cash and GPay / cheque expenses" },
   {
-    id: "returns",
-    label: "Cancelled invoices",
-    description: "Cancelled bills and their recorded amounts",
+    id: "returnEntries",
+    label: "Recorded sales returns",
+    description: "Entries marked Sales return on bills",
   },
+  {
+    id: "salesExpenses",
+    label: "Sales less expenses",
+    description: "Daily net sales, recorded expenses and the difference",
+  },
+  { id: "returns", label: "Cancelled invoices" },
+  { id: "items", label: "Bill items" },
   { id: "extract", label: "Invoice list (extract)" },
   { id: "collections", label: "Collection list (date)" },
   { id: "showrooms", label: "Collection list (showroom)" },
@@ -83,9 +95,13 @@ const REPORT_NOTES: Record<ReportId, string> = {
   expenses:
     "Expense amounts from the cash and GPay / cheque ledger columns. Opening balances and imported totals are excluded.",
   stitching:
-    "Orders placed in the selected period. Due dates and current statuses are shown for each order.",
+    "Orders placed in the selected period. Find imported measurements under Customer tailoring records.",
   invoices:
     "One row per bill in the dates, excluding drafts and cancelled bills. Gross, discount and net are on the bill. For legacy comparisons, use these bill-level discounts: the old site's date report was observed to show ₹0 discounts and gross as net; verify older totals against the bill details or this report.",
+  itemSales:
+    "Quantities and value from eligible invoice lines. Pieces and metres are shown on separate rows.",
+  salesExpenses:
+    "Net billed sales minus recorded ledger expenses. Purchase costs are excluded from this calculation.",
   items: "One row per line on those bills. This is the same list as Extract, without the customer.",
   extract: "The same lines as Items, with the customer name added.",
   collections: "Payments taken on the chosen date, one row per payment.",
@@ -96,6 +112,8 @@ const REPORT_NOTES: Record<ReportId, string> = {
   mismatch:
     "Inventory numbers whose shelf quantity does not equal what was received minus what was billed. Matching numbers stay on the stock list.",
   returns: "Cancelled bills in the dates, one row per bill.",
+  returnEntries:
+    "Shows recorded Sales return payment entries. Item-only returns and store credit balances are outside this report.",
 };
 
 function ReportsRoute() {
@@ -407,12 +425,13 @@ function ReportsPage() {
                   ? `From date : ${legacyReportDate(applied.from)}\nTo date : ${legacyReportDate(applied.to)}`
                   : undefined
             }
-            {...(report === "pending" || report === "stitching"
+            {...(report === "pending" || report === "stitching" || report === "itemSales"
               ? { onExport: () => loadReport(report, applied, 1, true) }
               : {})}
           />
         ) : null}
-        {(report === "pending" || report === "stitching") && result.data ? (
+        {(report === "pending" || report === "stitching" || report === "itemSales") &&
+        result.data ? (
           <ListFooter
             page={page}
             total={result.data.total ?? 0}
@@ -572,6 +591,9 @@ function DeferredAnalyticsVisualizations({
 }
 
 const MONEY = new Set([
+  "Net sales",
+  "Recorded expenses",
+  "Difference",
   "Cash",
   "GPay / cheque",
   "Gross",
@@ -710,6 +732,88 @@ async function loadReport(
   full = false,
 ): Promise<Sheet> {
   const dates = `from=${range.from}&to=${range.to}`;
+  if (report === "returnEntries") {
+    const { payments } = await apiFetch<{
+      payments: { paidOn: string; billNo: string; customerName: string; amount: number }[];
+    }>(`/api/reports/showrooms?${dates}&salesReturns=1`);
+    return {
+      columns: ["Date", "Bill no.", "Customer", "Amount"],
+      rows: payments.map(({ paidOn, billNo, customerName, amount }) => [
+        legacyReportDate(paidOn),
+        billNo,
+        customerName,
+        amount,
+      ]),
+      totalRow: ["Total", "", "", sumRupees(payments.map(({ amount }) => amount))],
+    };
+  }
+  if (report === "itemSales") {
+    type Items = {
+      products: {
+        code: string;
+        name: string;
+        unit: string;
+        quantity_sold: number;
+        net_sales: number;
+      }[];
+      productTotal: number;
+    };
+    const load = (index: number) =>
+      apiFetch<Items>(`/api/reports/item-sales?${dates}&page=${index}${full ? "&export=1" : ""}`);
+    const size = full ? 100 : PAGE_SIZE;
+    const first = await load(full ? 1 : page);
+    const products = [...first.products];
+    if (full) {
+      for (let next = 2; next <= Math.ceil(first.productTotal / size); next += 1) {
+        products.push(...(await load(next)).products);
+      }
+    }
+    return {
+      columns: ["Product code", "Product", "Unit", "Quantity", "Net sales"],
+      rows: products.map((row) => [
+        row.code,
+        row.name,
+        row.unit === "NO" ? "Pieces" : row.unit === "MT" ? "Metres" : row.unit,
+        row.quantity_sold,
+        row.net_sales,
+      ]),
+      total: first.productTotal,
+    };
+  }
+  if (report === "salesExpenses") {
+    const [sales, expenses] = await Promise.all([
+      apiFetch<ReportAnalytics>(`/api/reports/analytics?${dates}`),
+      apiFetch<{ records: ExpenseRecord[] }>(`/api/expenses?${dates}`),
+    ]);
+    const byDay = new Map<string, { sales: number; expenses: number }>();
+    const day = (date: string) => {
+      const row = byDay.get(date) ?? { sales: 0, expenses: 0 };
+      byDay.set(date, row);
+      return row;
+    };
+    for (const row of sales.trend) day(row.date).sales = row.sales;
+    for (const record of expenses.records) {
+      const row = expenseListEntry(record);
+      if (row) day(record.entryDate).expenses += row.total;
+    }
+    const entries = [...byDay.entries()].sort(([left], [right]) => left.localeCompare(right));
+    const totalExpenses = sumRupees(entries.map(([, row]) => row.expenses));
+    return {
+      columns: ["Date", "Net sales", "Recorded expenses", "Difference"],
+      rows: entries.map(([date, row]) => [
+        legacyReportDate(date),
+        row.sales,
+        sumRupees([row.expenses]),
+        sumRupees([row.sales, -row.expenses]),
+      ]),
+      totalRow: [
+        "Total",
+        sales.summary.net_sales,
+        totalExpenses,
+        sumRupees([sales.summary.net_sales, -totalExpenses]),
+      ],
+    };
+  }
   if (report === "expenses") {
     const { records } = await apiFetch<{ records: ExpenseRecord[] }>(`/api/expenses?${dates}`);
     const rows = records
@@ -719,16 +823,20 @@ async function loadReport(
       })
       .sort((a, b) => b.record.entryDate.localeCompare(a.record.entryDate));
     return {
-      columns: ["Date", "Description", "Cash", "GPay / cheque", "Amount"],
+      columns: ["Date", "Category", "Description", "Paid to", "Cash", "GPay / cheque", "Amount"],
       rows: rows.map((row) => [
         legacyReportDate(row.record.entryDate),
+        row.record.category ?? "",
         row.description,
+        row.record.payee ?? "",
         row.cash,
         row.gpayCheque,
         row.total,
       ]),
       totalRow: [
         "Total",
+        "",
+        "",
         "",
         sumRupees(rows.map(({ cash }) => cash)),
         sumRupees(rows.map(({ gpayCheque }) => gpayCheque)),
@@ -738,14 +846,17 @@ async function loadReport(
   }
   if (report === "stitching") {
     const { orders, total } = await apiFetch<{ orders: StitchingOrder[]; total: number }>(
-      `/api/stitching-orders?${dates}&dateBy=ordered&page=${page}${full ? "&export=1" : ""}`,
+      `/api/stitching-orders?view=orders&${dates}&dateBy=ordered&page=${page}${full ? "&export=1" : ""}`,
     );
     return {
       columns: [
         "Order no.",
         "Order date",
         "Customer",
+        "Stitching for",
         "Garment",
+        "Design",
+        "Size",
         "Bag no.",
         "Due date",
         "Status",
@@ -755,7 +866,10 @@ async function loadReport(
         order.orderNo,
         legacyReportDate(order.orderedOn),
         order.customerName,
+        order.wearer || order.customerName,
         order.productName,
+        order.design ?? "",
+        order.size ?? "",
         order.bagNo ?? "—",
         order.deliveryOn ? legacyReportDate(order.deliveryOn) : "—",
         order.status,

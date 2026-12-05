@@ -159,62 +159,69 @@ function CustomersPage() {
             placeholder="Search name, phone, book number or address"
             className="w-full max-w-sm"
           />
-          <Select
-            value={filter}
-            onValueChange={(value) => {
-              setFilter(value);
-              setPage(1);
-            }}
-          >
-            <SelectTrigger aria-label="Filter customers" className="w-44">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="all">All customers</SelectItem>
-              <SelectItem value="not-recorded">Not recorded</SelectItem>
-            </SelectContent>
-          </Select>
-          <Select
-            value={sort.column}
-            onValueChange={(column) => {
-              setSort({ column, direction: "asc" });
-              setPage(1);
-            }}
-          >
-            <SelectTrigger aria-label="Sort customers" className="w-36">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              {[
-                ["name", "Name"],
-                ["phone", "Phone"],
-                ["book_no", "Book no."],
-                ["address", "Address"],
-              ].map(([id, label]) => (
-                <SelectItem key={id} value={id!}>
-                  {label}
-                </SelectItem>
-              ))}
-            </SelectContent>
-          </Select>
-          <Button
-            type="button"
-            size="sm"
-            variant="ghost"
-            aria-label="Toggle customer sort direction"
-            onClick={() => {
-              setSort({ ...sort, direction: sort.direction === "asc" ? "desc" : "asc" });
-              setPage(1);
-            }}
-          >
-            {sort.direction === "asc" ? "Ascending" : "Descending"}
-          </Button>
           {customers.data ? (
             <p className="ml-auto text-sm text-muted-foreground">
               {customers.data.total.toLocaleString("en-IN")} records
             </p>
           ) : null}
         </div>
+        <details className="border-b px-4 pb-3 text-sm">
+          <summary className="w-fit cursor-pointer text-muted-foreground hover:text-foreground">
+            More filters{filter !== "all" ? " · filter active" : ""}
+          </summary>
+          <div className="mt-3 flex flex-wrap items-center gap-3">
+            <Select
+              value={filter}
+              onValueChange={(value) => {
+                setFilter(value);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger aria-label="Filter customers" className="w-44">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All customers</SelectItem>
+                <SelectItem value="not-recorded">Not recorded</SelectItem>
+              </SelectContent>
+            </Select>
+            <Select
+              value={sort.column}
+              onValueChange={(column) => {
+                setSort({ column, direction: "asc" });
+                setPage(1);
+              }}
+            >
+              <SelectTrigger aria-label="Sort customers" className="w-36">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                {[
+                  ["name", "Name"],
+                  ["phone", "Phone"],
+                  ["book_no", "Book no."],
+                  ["address", "Address"],
+                ].map(([id, label]) => (
+                  <SelectItem key={id} value={id!}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Button
+              type="button"
+              size="sm"
+              variant="ghost"
+              aria-label="Toggle customer sort direction"
+              onClick={() => {
+                setSort({ ...sort, direction: sort.direction === "asc" ? "desc" : "asc" });
+                setPage(1);
+              }}
+            >
+              {sort.direction === "asc" ? "Ascending" : "Descending"}
+            </Button>
+          </div>
+        </details>
         {customers.isLoading ? (
           <p role="status" className="p-4 text-sm text-muted-foreground">
             Loading…

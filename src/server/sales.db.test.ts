@@ -135,6 +135,13 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
         product_name: "Test piece",
         on_hand: "0.000",
       });
+      const [listed] = await sql<{ result: { products: object[]; productTotal: number } }[]>`
+        select shop_item_sales_report(current_date, current_date, 1, 1) as result
+      `;
+      expect(listed?.result.productTotal).toBe(1);
+      expect(listed?.result.products).toMatchObject([
+        { code: "CO-1", unit: "NO", quantity_sold: 1, net_sales: 90 },
+      ]);
       await expect(
         post(
           "checkout-test-failed",
@@ -699,6 +706,21 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     `;
     expect(board?.order_ids).toContain(fresh!.id);
     expect(board?.order_ids).not.toContain(record!.id);
+    const [report] = await sql<
+      {
+        result: {
+          rows: { id: string }[];
+          summary: { received: number; overdue: number; customerRecords: number };
+        };
+      }[]
+    >`
+      select shop_tailoring_analytics('2026-10-01', '2026-11-01', '2026-11-01', 1, 25, '') as result
+    `;
+    expect(report?.result.summary.received).toBe(1);
+    expect(report?.result.summary.overdue).toBe(1);
+    expect(report?.result.summary.customerRecords).toBe(1);
+    expect(report?.result.rows.map(({ id }) => id)).toEqual([fresh!.id]);
+
     await expect(sql`
       select shop_save_tailoring_order(${fresh!.id}, ${sql.json({ ...order, garment_category: "invalid" })},
         '[{"label":"WAIST","value":"99"}]')
@@ -706,5 +728,24 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     expect(
       await sql`select value from stitching_order_measurements where order_id = ${fresh!.id}`,
     ).toEqual([{ value: "30" }]);
+  });
+
+  it("removes a standalone expense and preserves a row that also records a sale", async () => {
+    const [simple, mixed] = await sql<{ id: string; category: string | null }[]>`
+      insert into expense_records (sheet, entry_date, details, category, payee)
+      values ('ledger', '2026-11-01', '{"cells":["Tea","","120"]}', 'Refreshments', 'Test supplier'),
+        ('ledger', '2026-11-01', '{"cells":["Materials","","500","","TEST-SALE-1"]}', null, null)
+      returning id, category
+    `;
+    expect(simple?.category).toBe("Refreshments");
+    expect(await sql`select shop_delete_expense_only(${mixed!.id}) as removed`).toEqual([
+      { removed: false },
+    ]);
+    expect(
+      await sql`select details -> 'cells' ->> 4 as bill from expense_records where id = ${mixed!.id}`,
+    ).toEqual([{ bill: "TEST-SALE-1" }]);
+    expect(await sql`select shop_delete_expense_only(${simple!.id}) as removed`).toEqual([
+      { removed: true },
+    ]);
   });
 });

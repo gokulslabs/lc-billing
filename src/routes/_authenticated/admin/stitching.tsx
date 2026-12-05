@@ -157,12 +157,14 @@ function StitchingPage() {
 }
 
 function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => void }) {
-  const [records, setRecords] = useState(false);
+  const [records, setRecords] = useState(
+    () => new URLSearchParams(window.location.search).get("view") === "records",
+  );
   const view = records ? "records" : "orders";
   const isAdmin = useIsAdmin();
   const cache = useQueryClient();
   const [q, setQ] = useState("");
-  const [dateMode, setDateMode] = useState<"ordered" | "due">("due");
+  const [dateMode, setDateMode] = useState<"ordered" | "due">(records ? "ordered" : "due");
   const [month, setMonth] = useState("");
   const [year, setYear] = useState("");
   const currentYear = Number(localToday().slice(0, 4));
@@ -254,6 +256,9 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
       await Promise.all([
         cache.invalidateQueries({ queryKey: ["stitching-orders"] }),
         cache.invalidateQueries({ queryKey: ["stitching-board"] }),
+        cache.invalidateQueries({ queryKey: ["advanced-analytics"] }),
+        cache.invalidateQueries({ queryKey: ["store-overview", "tailoring"] }),
+        cache.invalidateQueries({ queryKey: ["reports", "stitching"] }),
         cache.invalidateQueries({ queryKey: ["stitching-order", id] }),
         cache.invalidateQueries({ queryKey: ["customers"] }),
       ]);
@@ -267,6 +272,9 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
       toast.success("Order removed.");
       void cache.invalidateQueries({ queryKey: ["stitching-orders"] });
       void cache.invalidateQueries({ queryKey: ["stitching-board"] });
+      void cache.invalidateQueries({ queryKey: ["reports", "stitching"] });
+      void cache.invalidateQueries({ queryKey: ["advanced-analytics"] });
+      void cache.invalidateQueries({ queryKey: ["store-overview", "tailoring"] });
       void cache.invalidateQueries({ queryKey: ["customers"] });
     },
     onError: (error) => toast.error(error.message),
@@ -907,6 +915,15 @@ function StitchingBoard({ onOpen }: { onOpen: (id: string) => void }) {
                               `${order.customerName || "Order"} is ${item.toLowerCase()}.`,
                             );
                             void queryClient.invalidateQueries({ queryKey: ["stitching-board"] });
+                            void queryClient.invalidateQueries({
+                              queryKey: ["reports", "stitching"],
+                            });
+                            void queryClient.invalidateQueries({
+                              queryKey: ["advanced-analytics"],
+                            });
+                            void queryClient.invalidateQueries({
+                              queryKey: ["store-overview", "tailoring"],
+                            });
                             void queryClient.invalidateQueries({ queryKey: ["stitching-orders"] });
                           })
                           .catch((reason: Error) => toast.error(reason.message));
@@ -1195,6 +1212,9 @@ function OrderScreen({
       setAssignmentOverride(undefined);
       void queryClient.invalidateQueries({ queryKey: ["stitching-orders"] });
       void queryClient.invalidateQueries({ queryKey: ["stitching-board"] });
+      void queryClient.invalidateQueries({ queryKey: ["reports", "stitching"] });
+      void queryClient.invalidateQueries({ queryKey: ["advanced-analytics"] });
+      void queryClient.invalidateQueries({ queryKey: ["store-overview", "tailoring"] });
       void queryClient.invalidateQueries({ queryKey: ["customers"] });
       void queryClient.invalidateQueries({ queryKey: ["customer-measurement-cards", customerId] });
       void queryClient.invalidateQueries({ queryKey: ["stitching-order", result.order.id] });
@@ -1211,6 +1231,9 @@ function OrderScreen({
       toast.success("Order removed.");
       void queryClient.invalidateQueries({ queryKey: ["stitching-orders"] });
       void queryClient.invalidateQueries({ queryKey: ["stitching-board"] });
+      void queryClient.invalidateQueries({ queryKey: ["reports", "stitching"] });
+      void queryClient.invalidateQueries({ queryKey: ["advanced-analytics"] });
+      void queryClient.invalidateQueries({ queryKey: ["store-overview", "tailoring"] });
       onBack();
     },
     onError: (error: Error) => toast.error(error.message),

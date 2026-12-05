@@ -42,6 +42,8 @@ export type Database = {
       };
       expense_records: {
         Row: {
+          category: string | null;
+          payee: string | null;
           id: string;
           sheet: string;
           entry_date: string;
@@ -50,6 +52,8 @@ export type Database = {
           created_at: string;
         };
         Insert: {
+          category?: string | null;
+          payee?: string | null;
           id?: string;
           sheet: string;
           entry_date: string;
@@ -58,6 +62,8 @@ export type Database = {
           created_at?: string;
         };
         Update: {
+          category?: string | null;
+          payee?: string | null;
           id?: string;
           sheet?: string;
           entry_date?: string;
@@ -812,6 +818,22 @@ export type Database = {
         Returns: string;
       };
       save_group_discounts: { Args: { changes: Json }; Returns: undefined };
+      shop_item_sales_report: {
+        Args: { p_from: string; p_to: string; p_page: number; p_page_size: number };
+        Returns: Json;
+      };
+      shop_delete_expense_only: { Args: { p_id: string }; Returns: boolean };
+      shop_tailoring_analytics: {
+        Args: {
+          p_from: string;
+          p_to: string;
+          p_today: string;
+          p_page: number;
+          p_page_size: number;
+          p_search: string;
+        };
+        Returns: Json;
+      };
       shop_save_tailoring_order: {
         Args: { p_id: string | null; p_order: Json; p_measurements: Json };
         Returns: string;

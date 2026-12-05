@@ -88,7 +88,6 @@ type AnalyticsRow = {
   ready?: number;
   delivered?: number;
   overdue?: boolean | number;
-  legacy_pending?: boolean;
   pieces_sold?: number | string;
   metres_sold?: number | string;
 };
@@ -118,7 +117,7 @@ type Metrics = {
   overdue?: number;
   ready?: number;
   delivered?: number;
-  legacyPending?: number;
+  customerRecords?: number;
 };
 type TrendPoint = { [key: string]: unknown; date: string; sales: number; collected: number };
 type Payload = {
@@ -339,7 +338,14 @@ function AdvancedAnalyticsPage() {
         sheets.push(makeSheet("Top visit days", data.topVisitDays ?? []));
         sheets.push(makeSheet("Top bills", data.topBills ?? []));
       }
-      if (section === "stitching" && data) sheets.push(makeSheet("Garments", data.garments ?? []));
+      if (section === "stitching" && data) {
+        sheets.push({
+          name: "Tailoring summary",
+          columns: ["Metric", "Count"],
+          rows: tailoringMetrics(data),
+        });
+        sheets.push(makeSheet("Garments", data.garments ?? []));
+      }
     }
     downloadExcel(`advanced-analytics-${section}-${applied.from}-to-${applied.to}`, sheets);
   }
@@ -994,19 +1000,31 @@ function InventorySummary({ data }: { data: Payload }) {
     </>
   );
 }
+function tailoringMetrics(data: Payload): [string, number][] {
+  const summary = data.summary;
+  return [
+    ["Orders received", summary?.received ?? 0],
+    ["Pending now", summary?.pending ?? 0],
+    ["Overdue now", summary?.overdue ?? 0],
+    ["Ready now", summary?.ready ?? 0],
+    ["Delivered in range", summary?.delivered ?? 0],
+    ["Imported customer records", summary?.customerRecords ?? 0],
+  ];
+}
+
 function StitchingSummary({ data }: { data: Payload }) {
-  const s = data.summary ?? {};
   return (
     <>
+      <p className="text-sm text-muted-foreground">
+        Pending, overdue and ready reflect the current queue. Imported measurements are available
+        under{" "}
+        <a href="/admin/stitching?view=records" className="text-primary underline">
+          Customer tailoring records
+        </a>
+        .
+      </p>
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {[
-          ["Orders received", s.received],
-          ["Pending now", s.pending],
-          ["Overdue now", s.overdue],
-          ["Ready now", s.ready],
-          ["Delivered in range", s.delivered],
-          ["Legacy dated pending", s.legacyPending],
-        ].map(([n, v]) => (
+        {tailoringMetrics(data).map(([n, v]) => (
           <article key={String(n)} className="rounded-2xl border bg-card p-4">
             <p className="text-sm text-muted-foreground">{n}</p>
             <p className="mt-2 text-xl font-semibold">{Number(v ?? 0).toLocaleString()}</p>
@@ -1023,10 +1041,6 @@ function StitchingSummary({ data }: { data: Payload }) {
           received: Number(row.received ?? 0),
         }))}
       />
-      <p className="text-xs text-muted-foreground">
-        “Legacy dated pending” is a candidate flag where order date predates its record creation
-        date; legacy origin is not explicitly stored, so treat it as an indicator for review.
-      </p>
     </>
   );
 }
@@ -1133,7 +1147,6 @@ function StitchingTable({ rows }: { rows: AnalyticsRow[] }) {
         "Status",
         "Amount",
         "Overdue",
-        "Legacy candidate",
       ]}
       rows={rows.map((r) => [
         <a
@@ -1155,7 +1168,6 @@ function StitchingTable({ rows }: { rows: AnalyticsRow[] }) {
         r.status ?? "—",
         formatRupees(Number(r.amount ?? 0)),
         r.overdue ? "Yes" : "—",
-        r.legacy_pending ? "Review" : "—",
       ])}
     />
   );

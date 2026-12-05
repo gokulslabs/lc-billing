@@ -18,7 +18,7 @@ import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { Button } from "@/components/ui/button";
 import { apiFetch } from "@/lib/api";
 import type { DashboardStats } from "@/lib/dashboard";
-import { expensesByDescription, type ExpenseRecord } from "@/lib/expenses";
+import { expensesByCategory, type ExpenseRecord } from "@/lib/expenses";
 import { formatRupees } from "@/lib/products";
 import type { ReportAnalytics } from "@/lib/report-analytics";
 import { paymentModeLabel, shopToday } from "@/lib/sales";
@@ -226,7 +226,7 @@ function Dashboard() {
     setSelection(next > currentMonth ? currentMonth : next);
   };
   const period = `${monthNames[month - 1]} ${year}`;
-  const expenseGroups = expensesByDescription(expenses.data?.records ?? []);
+  const expenseGroups = expensesByCategory(expenses.data?.records ?? []);
   const expenseTotal = expenseGroups.reduce((sum, row) => sum + row.value, 0);
   const netSales = analytics.data?.summary.net_sales;
   const salesByDay = new Map(analytics.data?.trend.map(({ date, sales }) => [date, sales]));
@@ -550,7 +550,7 @@ function Dashboard() {
           data={sales.data?.groups.map((row) => ({ name: row.name, value: row.net_sales })) ?? []}
           currency
         />
-        <Breakdown title="Expenses by description" query={expenses} data={expenseGroups} currency />
+        <Breakdown title="Expenses by category" query={expenses} data={expenseGroups} currency />
         <Breakdown
           title="Collections by payment method"
           query={sales}

@@ -28,6 +28,8 @@ export type ExpenseRecord = {
   sheet: "ledger" | "target";
   entryDate: string;
   details: string[];
+  category?: string | null;
+  payee?: string | null;
 };
 export const expenseColumns = (sheet: "ledger" | "target") =>
   sheet === "ledger" ? LEDGER_COLUMNS : TARGET_COLUMNS;
@@ -211,16 +213,15 @@ export function expenseListEntry(record: ExpenseRecord) {
   };
 }
 
-export function expensesByDescription(records: readonly ExpenseRecord[]) {
+export function expensesByCategory(records: readonly ExpenseRecord[]) {
   const groups = new Map<string, { name: string; value: number }>();
   for (const record of records) {
-    if (record.sheet !== "ledger" || isImportedFooter(record)) continue;
-    const name = record.details[0]?.trim() || "Unspecified";
-    const value = amount(record.details[1] ?? "") + amount(record.details[2] ?? "");
-    if (!value) continue;
+    const entry = expenseListEntry(record);
+    if (!entry) continue;
+    const name = record.category?.trim() || "Uncategorised";
     const key = name.toLowerCase().replace(/\s+/g, " ");
     const existing = groups.get(key);
-    groups.set(key, { name: existing?.name ?? name, value: (existing?.value ?? 0) + value });
+    groups.set(key, { name: existing?.name ?? name, value: (existing?.value ?? 0) + entry.total });
   }
   return [...groups.values()].sort((a, b) => b.value - a.value);
 }

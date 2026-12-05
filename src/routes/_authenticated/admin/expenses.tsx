@@ -1,7 +1,7 @@
-import { Fragment, useRef, useState, type FormEvent } from "react";
+import { Fragment, useRef, useState, type FormEvent, type ReactNode } from "react";
 import { createFileRoute } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus } from "lucide-react";
+import { Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import {
@@ -44,6 +44,7 @@ export const Route = createFileRoute("/_authenticated/admin/expenses")({
 
 function ExpensesPage() {
   const [viewDate, setViewDate] = useState(shopToday());
+  const [tab, setTab] = useState("expenses");
   const [viewMode, setViewMode] = useState<"day" | "month">("month");
   const [exportFrom, setExportFrom] = useState(() => `${shopToday().slice(0, 7)}-01`);
   const [exportTo, setExportTo] = useState(() => lastDay(shopToday().slice(0, 7)));
@@ -86,44 +87,49 @@ function ExpensesPage() {
           <Plus aria-hidden /> Add expense
         </Button>
       </header>
-      <div
-        aria-label="Expense dates"
-        className="flex min-w-0 flex-wrap items-end gap-2 rounded-xl border bg-card p-3 sm:p-4"
-      >
-        <Button variant="outline" onClick={() => showDay(shiftDay(viewDate, -1))}>
-          Previous day
-        </Button>
-        <label className="w-40 text-sm">
-          View date
-          <Input
-            type="date"
-            value={viewDate}
-            onChange={(e) => showDay(e.target.value)}
-            className="mt-1 w-full"
-          />
-        </label>
-        <label className="w-40 text-sm">
-          Month
-          <Input
-            type="month"
-            className="mt-1"
-            value={month}
-            onChange={(event) => showMonth(event.target.value)}
-          />
-        </label>
-        <Button variant="outline" onClick={() => showDay(shiftDay(viewDate, 1))}>
-          Next day
-        </Button>
-        <Button
-          variant={viewMode === "day" && viewDate === shopToday() ? "default" : "outline"}
-          onClick={() => showDay(shopToday())}
+      {tab !== "expenses" ? (
+        <div
+          aria-label="Expense dates"
+          className="flex min-w-0 flex-wrap items-end gap-2 rounded-xl border bg-card p-3 sm:p-4"
         >
-          Today
-        </Button>
-        <Button variant={viewMode === "month" ? "default" : "outline"} onClick={() => showMonth()}>
-          All month
-        </Button>
-      </div>
+          <Button variant="outline" onClick={() => showDay(shiftDay(viewDate, -1))}>
+            Previous day
+          </Button>
+          <label className="w-40 text-sm">
+            View date
+            <Input
+              type="date"
+              value={viewDate}
+              onChange={(e) => showDay(e.target.value)}
+              className="mt-1 w-full"
+            />
+          </label>
+          <label className="w-40 text-sm">
+            Month
+            <Input
+              type="month"
+              className="mt-1"
+              value={month}
+              onChange={(event) => showMonth(event.target.value)}
+            />
+          </label>
+          <Button variant="outline" onClick={() => showDay(shiftDay(viewDate, 1))}>
+            Next day
+          </Button>
+          <Button
+            variant={viewMode === "day" && viewDate === shopToday() ? "default" : "outline"}
+            onClick={() => showDay(shopToday())}
+          >
+            Today
+          </Button>
+          <Button
+            variant={viewMode === "month" ? "default" : "outline"}
+            onClick={() => showMonth()}
+          >
+            All month
+          </Button>
+        </div>
+      ) : null}
       <div
         aria-label="Export and share expenses"
         className="flex min-w-0 flex-wrap items-end gap-2"
@@ -204,14 +210,43 @@ function ExpensesPage() {
       {query.error instanceof Error ? (
         <p className="text-destructive">{query.error.message}</p>
       ) : null}
-      <Tabs defaultValue="expenses">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="h-auto max-w-full justify-start overflow-x-auto">
           <TabsTrigger value="expenses">Expense list</TabsTrigger>
           <TabsTrigger value="ledger">Expenses and income</TabsTrigger>
           <TabsTrigger value="target">Target wise payment</TabsTrigger>
         </TabsList>
         <TabsContent value="expenses" className="mt-4">
-          <ExpenseList records={rows("ledger")} ready={query.isSuccess} onEdit={setEditor} />
+          <ExpenseList
+            records={rows("ledger")}
+            ready={query.isSuccess}
+            onEdit={setEditor}
+            periodControls={
+              <>
+                <Input
+                  type="date"
+                  aria-label="Expense day"
+                  className="w-36"
+                  value={viewMode === "day" ? viewDate : ""}
+                  onChange={(event) =>
+                    event.target.value ? showDay(event.target.value) : showMonth()
+                  }
+                />
+                <Input
+                  type="month"
+                  aria-label="Expense month and year"
+                  className="w-44"
+                  value={month}
+                  onChange={(event) => showMonth(event.target.value)}
+                />
+                {viewMode === "day" ? (
+                  <Button variant="ghost" size="sm" onClick={() => showMonth()}>
+                    All month
+                  </Button>
+                ) : null}
+              </>
+            }
+          />
         </TabsContent>
         <TabsContent value="ledger" className="mt-5">
           <ExpenseTable
@@ -261,13 +296,32 @@ function ExpenseList({
   records,
   ready,
   onEdit,
+  periodControls,
 }: {
   records: ExpenseRecord[];
   ready: boolean;
   onEdit: (record: ExpenseRecord) => void;
+  periodControls: ReactNode;
 }) {
+  const queryClient = useQueryClient();
+  const remove = useMutation({
+    mutationFn: (id: string) =>
+      apiFetch(`/api/expenses/${encodeURIComponent(id)}/expense-only`, { method: "DELETE" }),
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ["expenses"] });
+      void queryClient.invalidateQueries({ queryKey: ["reports"] });
+      void queryClient.invalidateQueries({ queryKey: ["store-overview", "expenses"] });
+      toast.success("Expense removed.");
+    },
+    onError: (error) => toast.error(error.message),
+  });
   const [search, setSearch] = useState("");
   const [method, setMethod] = useState("all");
+  const [category, setCategory] = useState("");
+  const categories = [
+    ...new Set(records.map((row) => row.category).filter((name): name is string => Boolean(name))),
+  ].sort();
+  const filterCategory = categories.includes(category) ? category : "";
   const entries = records
     .flatMap((record) => {
       const entry = expenseListEntry(record);
@@ -275,7 +329,10 @@ function ExpenseList({
     })
     .filter(
       (entry) =>
-        entry.description.toLowerCase().includes(search.trim().toLowerCase()) &&
+        `${entry.description} ${entry.record.payee ?? ""}`
+          .toLowerCase()
+          .includes(search.trim().toLowerCase()) &&
+        (!filterCategory || entry.record.category === filterCategory) &&
         (method === "all" || (method === "cash" ? entry.cash !== 0 : entry.gpayCheque !== 0)),
     )
     .sort((a, b) => b.record.entryDate.localeCompare(a.record.entryDate));
@@ -287,14 +344,33 @@ function ExpenseList({
   return (
     <section className="min-w-0 rounded-xl border bg-card" aria-label="Expense list">
       <div className="flex flex-wrap items-end gap-3 p-4">
-        <label className="min-w-40 flex-1 space-y-1 text-sm">
-          Search expenses
+        <div className="relative min-w-40 flex-1">
+          <Search
+            aria-hidden
+            className="pointer-events-none absolute left-3 top-2.5 size-4 text-muted-foreground"
+          />
           <Input
+            aria-label="Search expenses"
             value={search}
             onChange={(event) => setSearch(event.target.value)}
-            placeholder="Description"
+            placeholder="Search description or paid to"
+            className="pl-9"
           />
-        </label>
+        </div>
+        {periodControls}
+        <select
+          aria-label="Filter expense categories"
+          value={filterCategory}
+          onChange={(event) => setCategory(event.target.value)}
+          className="h-9 rounded-md border bg-background px-3 text-sm"
+        >
+          <option value="">All categories</option>
+          {categories.map((name) => (
+            <option key={name} value={name}>
+              {name}
+            </option>
+          ))}
+        </select>
         <label className="space-y-1 text-sm">
           Payment column
           <select
@@ -329,6 +405,7 @@ function ExpenseList({
           <TableHeader className="bg-muted/40">
             <TableRow>
               <TableHead>Date</TableHead>
+              <TableHead>Category</TableHead>
               <TableHead>Description</TableHead>
               <TableHead>Payment column</TableHead>
               <TableHead>Amount</TableHead>
@@ -341,7 +418,21 @@ function ExpenseList({
                 <TableCell className="whitespace-nowrap">
                   {record.entryDate.split("-").reverse().join("-")}
                 </TableCell>
-                <TableCell className="min-w-32 font-medium">{description}</TableCell>
+                <TableCell>
+                  {record.category ? (
+                    <span className="rounded-full bg-primary/10 px-2 py-1 text-xs">
+                      {record.category}
+                    </span>
+                  ) : (
+                    "—"
+                  )}
+                </TableCell>
+                <TableCell className="min-w-32">
+                  <p className="font-medium">{description}</p>
+                  {record.payee ? (
+                    <p className="text-xs text-muted-foreground">Paid to {record.payee}</p>
+                  ) : null}
+                </TableCell>
                 <TableCell className="whitespace-nowrap text-sm">
                   <div>
                     {cash && method !== "other" ? (
@@ -367,6 +458,21 @@ function ExpenseList({
                   >
                     <Pencil aria-hidden />
                   </Button>
+                  {!record.details.slice(3).some((value) => value.trim()) ? (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      size="icon"
+                      disabled={remove.isPending}
+                      aria-label={`Remove expense ${description}`}
+                      onClick={() => {
+                        if (window.confirm(`Remove expense ${description}?`))
+                          remove.mutate(record.id);
+                      }}
+                    >
+                      <Trash2 aria-hidden />
+                    </Button>
+                  ) : null}
                 </TableCell>
               </TableRow>
             ))}
@@ -391,6 +497,8 @@ function QuickExpenseDialog({
   const cache = useQueryClient();
   const [date, setDate] = useState(expense?.entryDate ?? defaultDate);
   const [description, setDescription] = useState(expense?.details[0] ?? "");
+  const [category, setCategory] = useState(expense?.category ?? "");
+  const [payee, setPayee] = useState(expense?.payee ?? "");
   const [cash, setCash] = useState(expense?.details[2] ?? "");
   const [gpayCheque, setGpayCheque] = useState(expense?.details[1] ?? "");
   const hasOtherLedgerValues = expense?.details.slice(3).some((value) => value.trim()) ?? false;
@@ -416,12 +524,19 @@ function QuickExpenseDialog({
       details[2] = cash.trim();
       return apiFetch(expense ? `/api/expenses/${expense.id}` : "/api/expenses", {
         method: expense ? "PATCH" : "POST",
-        body: JSON.stringify({ sheet: "ledger", entryDate: date, details }),
+        body: JSON.stringify({
+          sheet: "ledger",
+          entryDate: date,
+          details,
+          ...(category.trim() || expense?.category ? { category: category.trim() || null } : {}),
+          ...(payee.trim() || expense?.payee ? { payee: payee.trim() || null } : {}),
+        }),
       });
     },
     onSuccess: () => {
       void cache.invalidateQueries({ queryKey: ["expenses"] });
       void cache.invalidateQueries({ queryKey: ["store-overview", "expenses"] });
+      void cache.invalidateQueries({ queryKey: ["reports"] });
       onSaved(date);
     },
   });
@@ -471,6 +586,24 @@ function QuickExpenseDialog({
                 onChange={(event) => setDescription(event.target.value)}
               />
             </label>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-sm">
+                Category
+                <Input
+                  value={category}
+                  maxLength={80}
+                  onChange={(event) => setCategory(event.target.value)}
+                />
+              </label>
+              <label className="space-y-1 text-sm">
+                Paid to
+                <Input
+                  value={payee}
+                  maxLength={120}
+                  onChange={(event) => setPayee(event.target.value)}
+                />
+              </label>
+            </div>
             <div className="grid grid-cols-2 gap-3">
               <label className="space-y-1 text-sm">
                 Cash
