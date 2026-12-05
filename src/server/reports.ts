@@ -5,7 +5,7 @@ import { monthStart, rangeProblem } from "@/lib/reports";
 import type { ReportAnalytics } from "@/lib/report-analytics";
 import { isPendingPayment, NEW_COUNTER_FROM, shopToday } from "@/lib/sales";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
-import { readAll, readIn } from "@/server/read-all";
+import { PAGE_SIZE as DATABASE_PAGE_SIZE, readAll, readIn } from "@/server/read-all";
 
 type Env = { Variables: { userId: string } };
 
@@ -118,8 +118,23 @@ reports.get("/advanced-analytics", async (c) => {
 reports.get("/invoices", async (c) => {
   const range = readRange(c.req.query("from"), c.req.query("to"));
   if ("error" in range) return c.json({ error: range.error }, 400);
+  const args = { p_from: range.from, p_to: range.to };
+  const first = await supabaseAdmin
+    .rpc("shop_invoice_report_details", args)
+    .range(0, DATABASE_PAGE_SIZE - 1);
+  if (!first.error) {
+    const loaded = await readAll((start, end) =>
+      start === 0
+        ? Promise.resolve(first)
+        : supabaseAdmin.rpc("shop_invoice_report_details", args).range(start, end),
+    );
+    if (!loaded || loaded.truncated)
+      return c.json({ error: "Could not load all invoices for this period." }, 500);
+    return c.json({ invoices: loaded.rows });
+  }
+  if (first.error.code !== "PGRST202") return c.json({ error: "Could not load invoices." }, 500);
   const loaded = await loadInvoiceSummaries(range.from, range.to, false);
-  if (!loaded) return c.json({ error: "Could not load invoices." }, 500);
+  if (!loaded || loaded.truncated) return c.json({ error: "Could not load invoices." }, 500);
   return c.json({
     invoices: loaded.rows.map(({ billNo, billedOn, customerName, gross, discount, net }) => ({
       billNo,

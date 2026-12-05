@@ -770,6 +770,21 @@ export type Database = {
         };
         Returns: Json;
       };
+      shop_invoice_report_details: {
+        Args: { p_from: string; p_to: string };
+        Returns: {
+          billNo: string;
+          billedOn: string;
+          customerName: string;
+          customerPhone: string | null;
+          lineCount: number;
+          gross: number;
+          discount: number;
+          net: number;
+          paymentModes: string[];
+          recordedReturns: number;
+        }[];
+      };
       shop_invoice_report: {
         Args: { p_from: string; p_to: string; p_cancelled: boolean };
         Returns: (import("@/lib/reports").InvoiceReportRow & { remarks: string | null })[];

@@ -135,6 +135,16 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
         product_name: "Test piece",
         on_hand: "0.000",
       });
+      const [invoiceReport] = await sql`
+        select "lineCount", "paymentModes", "recordedReturns"::text as returns, net::text as net
+        from shop_invoice_report_details(current_date, current_date)
+      `;
+      expect(invoiceReport).toMatchObject({
+        lineCount: 1,
+        paymentModes: ["UPI"],
+        returns: "0",
+        net: "90.00",
+      });
       const [listed] = await sql<{ result: { products: object[]; productTotal: number } }[]>`
         select shop_item_sales_report(current_date, current_date, 1, 1) as result
       `;

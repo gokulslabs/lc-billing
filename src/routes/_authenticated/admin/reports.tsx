@@ -4,6 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { PrintTableButton } from "@/components/app/PrintTableButton";
+import { MonthYearSelect } from "@/components/app/MonthYearSelect";
 import { ListFooter } from "@/components/app/ListFooter";
 import { PAGE_SIZE } from "@/lib/paging";
 import { expenseListEntry, type ExpenseRecord } from "@/lib/expenses";
@@ -181,47 +182,53 @@ function ReportsPage() {
       ),
   });
 
+  function reportButton(item: (typeof REPORTS)[number]) {
+    return (
+      <Button
+        key={item.id}
+        type="button"
+        className={`h-auto min-h-14 flex-col items-start justify-center gap-1 whitespace-normal rounded-xl px-4 py-3 text-left ${report === item.id ? "border border-primary bg-primary/10" : "bg-card"}`}
+        aria-pressed={report === item.id}
+        variant={report === item.id ? "secondary" : "outline"}
+        onClick={() => {
+          setReport(item.id);
+          setPage(1);
+          setPeriodError(null);
+        }}
+      >
+        <span className="font-semibold">{item.label}</span>
+        {"description" in item ? (
+          <span className="text-xs font-normal text-muted-foreground">{item.description}</span>
+        ) : null}
+      </Button>
+    );
+  }
+
   return (
     <div className="mx-auto w-full min-w-0 max-w-[100rem] space-y-6 p-4 md:p-8">
-      <div>
-        <h1 className="font-semibold">Reports</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Choose a report and period, then preview, print, or export.
-        </p>
-      </div>
-      <nav aria-label="Common reports" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-        {REPORTS.map((item) => {
-          const { id, label } = item;
-          return (
-            <Button
-              key={id}
-              type="button"
-              className={`h-auto min-h-14 flex-col items-start justify-center gap-1 whitespace-normal rounded-xl px-4 py-3 text-left ${report === id ? "border border-primary bg-primary/10" : "bg-card"}`}
-              aria-pressed={report === id}
-              variant={report === id ? "secondary" : "outline"}
-              onClick={() => {
-                setReport(id);
-                setPage(1);
-                setPeriodError(null);
-              }}
-            >
-              <span className="font-semibold">{label}</span>
-              {"description" in item ? (
-                <span className="text-xs font-normal text-muted-foreground">
-                  {item.description}
-                </span>
-              ) : null}
-            </Button>
-          );
-        })}
-        <Button
-          asChild
-          variant="outline"
-          className="h-auto min-h-12 justify-start bg-card px-3 py-2"
-        >
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-semibold">Reports</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Choose a report and period, then preview, print, or export.
+          </p>
+        </div>
+        <Button asChild variant="outline">
           <Link to="/admin/reports/advanced-analytics">Advanced Analytics</Link>
         </Button>
+      </header>
+      <nav aria-label="Common reports" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {REPORTS.filter((item) => "description" in item).map(reportButton)}
       </nav>
+      <details
+        className="rounded-xl border bg-card px-4 py-2"
+        open={!REPORTS.some((item) => item.id === report && "description" in item) || undefined}
+      >
+        <summary className="cursor-pointer text-sm font-medium">More reports</summary>
+        <nav aria-label="Operational reports" className="mt-3 flex flex-wrap gap-2">
+          {REPORTS.filter((item) => !("description" in item)).map(reportButton)}
+        </nav>
+      </details>
       <section
         aria-label="Report filters and preview"
         className="min-w-0 space-y-4 rounded-2xl border bg-card p-4 md:p-6"
@@ -282,15 +289,12 @@ function ReportsPage() {
                   </div>
                 </div>
                 {periodMode === "month" ? (
-                  <div className="space-y-1">
-                    <Label htmlFor="report-month">Report month</Label>
-                    <Input
-                      id="report-month"
-                      type="month"
-                      value={month}
-                      onChange={(event) => chooseMonth(event.target.value)}
-                    />
-                  </div>
+                  <MonthYearSelect
+                    label="Report"
+                    value={month}
+                    currentYear={Number(today.slice(0, 4))}
+                    onChange={chooseMonth}
+                  />
                 ) : periodMode === "year" ? (
                   <div className="space-y-1">
                     <Label htmlFor="report-year">Report year</Label>
@@ -593,6 +597,7 @@ function DeferredAnalyticsVisualizations({
 const MONEY = new Set([
   "Net sales",
   "Recorded expenses",
+  "Recorded returns",
   "Difference",
   "Cash",
   "GPay / cheque",
@@ -884,6 +889,10 @@ async function loadReport(
         billNo: string;
         billedOn: string;
         customerName: string;
+        customerPhone?: string | null;
+        lineCount?: number;
+        paymentModes?: string[];
+        recordedReturns?: number;
         gross: number;
         discount: number;
         net: number;
@@ -892,26 +901,46 @@ async function loadReport(
     const gross = sumRupees(data.invoices.map((row) => row.gross));
     const discount = sumRupees(data.invoices.map((row) => row.discount));
     const net = sumRupees(data.invoices.map((row) => row.net));
+    const detailed = data.invoices.some((row) => row.lineCount !== undefined);
     return {
       columns: [
         "Sl.No.",
         "Invoice No.",
         "Date",
         "Customer Name",
+        ...(detailed ? ["Phone", "Items"] : []),
         "Gross Amount",
         "Disc. Amount",
         "Net Amount",
+        ...(detailed ? ["Payment", "Recorded returns"] : []),
       ],
       rows: data.invoices.map((row, index) => [
         index + 1,
         row.billNo,
         legacyReportDate(row.billedOn),
         row.customerName,
+        ...(detailed ? [row.customerPhone ?? "", row.lineCount ?? ""] : []),
         row.gross,
         row.discount,
         row.net,
+        ...(detailed
+          ? [
+              (row.paymentModes ?? []).map(paymentModeLabel).join(", ") || "—",
+              row.recordedReturns ?? "",
+            ]
+          : []),
       ]),
-      totalRow: ["Total", "", "", "", gross, discount, net],
+      totalRow: [
+        "Total",
+        "",
+        "",
+        "",
+        ...(detailed ? ["", ""] : []),
+        gross,
+        discount,
+        net,
+        ...(detailed ? ["", sumRupees(data.invoices.map((row) => row.recordedReturns ?? 0))] : []),
+      ],
     };
   }
   if (report === "items" || report === "extract") {

@@ -32,6 +32,7 @@ import {
   TableCell,
 } from "@/components/ui/table";
 import { shopToday } from "@/lib/sales";
+import { MonthYearSelect } from "@/components/app/MonthYearSelect";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -232,12 +233,11 @@ function ExpensesPage() {
                     event.target.value ? showDay(event.target.value) : showMonth()
                   }
                 />
-                <Input
-                  type="month"
-                  aria-label="Expense month and year"
-                  className="w-44"
+                <MonthYearSelect
+                  label="Expense"
                   value={month}
-                  onChange={(event) => showMonth(event.target.value)}
+                  currentYear={Number(shopToday().slice(0, 4))}
+                  onChange={showMonth}
                 />
                 {viewMode === "day" ? (
                   <Button variant="ghost" size="sm" onClick={() => showMonth()}>
@@ -343,7 +343,7 @@ function ExpenseList({
   );
   return (
     <section className="min-w-0 rounded-xl border bg-card" aria-label="Expense list">
-      <div className="flex flex-wrap items-end gap-3 p-4">
+      <div className="flex flex-wrap items-center gap-3 p-4">
         <div className="relative min-w-40 flex-1">
           <Search
             aria-hidden
