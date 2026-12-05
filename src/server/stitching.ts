@@ -37,6 +37,7 @@ type OrderRow = {
   description: string | null;
   processes: string[];
   customer_record?: boolean;
+  assigned_tailor?: { full_name: string } | null;
   wearer?: string | null;
   garment_category?: string | null;
   design_details?: string | null;
@@ -170,7 +171,9 @@ stitching.get("/", async (c) => {
   if (namedCustomers.error) return c.json({ error: "Could not search customers." }, 500);
   const customerIds = ((namedCustomers.data ?? []) as { id: string }[]).map((row) => row.id);
   const today = shopToday();
-  const fields = hasRecords ? `${orderFields},${detailFields}` : orderFields;
+  const fields = hasRecords
+    ? `${orderFields},${detailFields}${view === "orders" ? ",assigned_tailor:employees!stitching_orders_tailor_id_fkey(full_name)" : ""}`
+    : orderFields;
   const ordersQuery = () => {
     const ranked = supabaseAdmin
       .from("stitching_orders")
@@ -547,6 +550,9 @@ function toOrder(
 ): StitchingOrder {
   return {
     id: row.id,
+    ...(row.assigned_tailor !== undefined
+      ? { tailorName: row.assigned_tailor?.full_name ?? null }
+      : {}),
     orderNo: row.order_no,
     customerId: row.customer_id,
     customerName: customers.get(row.customer_id)?.name ?? "",

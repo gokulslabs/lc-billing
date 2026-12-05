@@ -44,6 +44,7 @@ export type StitchingOrder = {
   description?: string | null;
   processes?: string[];
   customerRecord?: boolean;
+  tailorName?: string | null;
   wearer?: string | null;
   category?: TailoringCategory | null;
   design?: string | null;

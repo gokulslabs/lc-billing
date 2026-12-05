@@ -16,7 +16,17 @@ import { stitchingRoutes } from "./stitching";
 
 function query(result: { data: unknown[]; error: null }) {
   const builder: Record<string, unknown> = {};
-  for (const method of ["select", "order", "range"]) {
+  for (const method of [
+    "select",
+    "order",
+    "range",
+    "limit",
+    "eq",
+    "in",
+    "gte",
+    "lte",
+    "overrideTypes",
+  ]) {
     builder[method] = vi.fn(() => builder);
   }
   builder["then"] = (
@@ -64,5 +74,54 @@ describe("stitching garment options API", () => {
       garments: [{ ...garment, sortOrder: 1 }],
       processes: [],
     });
+  });
+
+  it("returns the assigned tailor for both the order report and its full export", async () => {
+    const order = query({
+      data: [
+        {
+          id: "order-1",
+          order_no: "701",
+          customer_id: "customer-1",
+          stitching_product_id: "garment-1",
+          customer_record: false,
+          ordered_on: "2026-11-10",
+          delivery_on: "2026-11-14",
+          status: "PENDING",
+          wearer: "Family member",
+          amount: 300,
+          assigned_tailor: { full_name: "Sample Tailor" },
+        },
+      ],
+      error: null,
+    });
+    from.mockImplementation((table: string) => {
+      if (table === "stitching_orders") return order;
+      if (table === "customers")
+        return query({
+          data: [{ id: "customer-1", name: "Sample Customer", phone: null }],
+          error: null,
+        });
+      if (table === "stitching_products")
+        return query({ data: [{ id: "garment-1", name: "BLOUSE" }], error: null });
+      throw new Error(`Unexpected table: ${table}`);
+    });
+    for (const exportQuery of ["", "&export=1"]) {
+      const response = await stitchingRoutes.request(
+        `/?view=orders&from=2026-11-01&to=2026-11-30${exportQuery}`,
+      );
+      expect(response.status).toBe(200);
+      await expect(response.json()).resolves.toMatchObject({
+        orders: [{ orderNo: "701", wearer: "Family member", tailorName: "Sample Tailor" }],
+        total: 1,
+      });
+    }
+    expect(order["select"]).toHaveBeenCalledWith(
+      expect.stringContaining(
+        "assigned_tailor:employees!stitching_orders_tailor_id_fkey(full_name)",
+      ),
+      { count: "exact" },
+    );
+    expect(order["eq"]).toHaveBeenCalledWith("customer_record", false);
   });
 });
