@@ -157,6 +157,10 @@ function AuthenticatedLayout() {
 
   const isAdmin = roles.includes("admin");
   const roleLabel = isAdmin ? "Admin" : "Staff";
+  const visibleGroups = MODULE_GROUPS.map(({ title, keys }) => ({
+    title,
+    keys: keys.filter((key) => isAdmin || !["employees", "attendance", "whatsapp"].includes(key)),
+  }));
   const accountName = profile?.full_name?.trim() || roleLabel;
   const initials = accountName
     .split(/\s+/)
@@ -190,31 +194,32 @@ function AuthenticatedLayout() {
             <Logo size="sm" />
           </div>
         </SidebarHeader>
-        <SidebarContent className="gap-0 py-2 group-data-[collapsible=icon]:overflow-y-auto">
-          {MODULE_GROUPS.map(({ title, keys }) => (
-            <SidebarGroup key={title} className="px-2.5 py-1">
-              <SidebarGroupLabel className="h-6 px-2 text-[0.65rem] font-semibold uppercase tracking-wider group-data-[collapsible=icon]:hidden">
+        <SidebarContent className="gap-0 overflow-x-hidden py-1 group-data-[collapsible=icon]:overflow-y-auto">
+          {visibleGroups.map(({ title, keys }) => (
+            <SidebarGroup
+              key={title}
+              className="shrink-0 px-2 py-1"
+              style={{ flexGrow: keys.length }}
+            >
+              <SidebarGroupLabel className="h-6 px-2 text-[0.7rem] font-semibold uppercase tracking-wider group-data-[collapsible=icon]:hidden">
                 {title}
               </SidebarGroupLabel>
-              <SidebarGroupContent>
-                <SidebarMenu className="gap-0.5">
+              <SidebarGroupContent className="flex flex-1 flex-col">
+                <SidebarMenu className="flex-1 gap-0.5">
                   {keys.map((key) => {
                     const item = MODULES.find((module) => module.key === key);
-                    if (
-                      !item?.to ||
-                      (!isAdmin && ["employees", "attendance", "whatsapp"].includes(key))
-                    )
-                      return null;
+                    if (!item?.to) return null;
                     return (
-                      <SidebarMenuItem key={key}>
+                      <SidebarMenuItem key={key} className="flex flex-1 flex-col">
                         <SidebarMenuButton
                           asChild
                           tooltip={item.label}
                           isActive={parent?.to === item.to || currentModule?.to === item.to}
-                          className="h-9 rounded-md [@media(max-height:740px)]:h-8"
+                          className="h-auto min-h-9 flex-1 gap-3 [@media(max-height:740px)]:min-h-8 rounded-md px-2.5 py-1 text-base [&>svg]:size-5 group-data-[collapsible=icon]:!h-auto group-data-[collapsible=icon]:!w-full group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:[&>span]:hidden"
                         >
                           <Link
                             to={item.to}
+                            aria-label={item.label}
                             activeProps={{
                               className:
                                 "bg-sidebar-accent font-semibold text-sidebar-accent-foreground",
