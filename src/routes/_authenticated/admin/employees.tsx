@@ -49,7 +49,7 @@ import { Textarea } from "@/components/ui/textarea";
 export const Route = createFileRoute("/_authenticated/admin/employees")({
   head: () => ({
     meta: [
-      { title: "Employees — Ladies Collections" },
+      { title: "Team — Ladies Collections" },
       { name: "description", content: "Add staff and grant access for Ladies Collections." },
     ],
   }),
@@ -111,7 +111,7 @@ function EmployeesPage() {
     <div className="mx-auto max-w-[100rem] space-y-8 p-6 md:p-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-4xl font-semibold">Employees</h1>
+          <h1 className="text-4xl font-semibold">Team</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             Add staff and choose who can manage the shop.
           </p>
@@ -137,7 +137,7 @@ function EmployeesPage() {
               ]}
             />
             <Button className="rounded-full" onClick={() => setEditor("new")}>
-              Add employee
+              Add team member
             </Button>
           </div>
         )}
@@ -332,7 +332,7 @@ function EmployeeDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="max-h-[90vh] overflow-y-auto sm:max-w-lg">
         <DialogHeader>
-          <DialogTitle>{employee ? "Edit employee" : "Add employee"}</DialogTitle>
+          <DialogTitle>{employee ? "Edit team member" : "Add team member"}</DialogTitle>
           <DialogDescription>
             {employee
               ? "Update the job and access. Email stays the sign-in name."
@@ -452,7 +452,7 @@ function EmployeeDialog({
           </Field>
           <DialogFooter>
             <Button type="submit" className="rounded-full" disabled={save.isPending}>
-              {save.isPending ? "Saving…" : employee ? "Save" : "Add employee"}
+              {save.isPending ? "Saving…" : employee ? "Save" : "Add team member"}
             </Button>
           </DialogFooter>
         </form>

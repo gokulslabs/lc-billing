@@ -92,6 +92,61 @@ customers.get("/", async (c) => {
   });
 });
 
+customers.get("/:id/measurement-cards", async (c) => {
+  const id = c.req.param("id");
+  const orders = await readAll((from, to) =>
+    supabaseAdmin
+      .from("stitching_orders")
+      .select("id, order_no, ordered_on, stitching_product_id")
+      .eq("customer_id", id)
+      .order("ordered_on", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id")
+      .range(from, to),
+  );
+  if (!orders) return c.json({ error: "Could not load measurement cards." }, 500);
+  const [names, rows] = await Promise.all([
+    garmentNames(orders.rows.map((order) => order.stitching_product_id)),
+    readIn(
+      orders.rows.map((order) => order.id),
+      (ids, from, to) =>
+        supabaseAdmin
+          .from("stitching_order_measurements")
+          .select("order_id, label, value")
+          .in("order_id", ids)
+          .order("order_id")
+          .order("sort_order")
+          .order("id")
+          .range(from, to),
+    ),
+  ]);
+  if (!names || !rows) return c.json({ error: "Could not load measurement cards." }, 500);
+  const byOrder = new Map<string, { label: string; value: string }[]>();
+  for (const { order_id, label, value } of rows) {
+    if (!label.trim() || !value.trim()) continue;
+    const values = byOrder.get(order_id) ?? [];
+    values.push({ label, value });
+    byOrder.set(order_id, values);
+  }
+  const seen = new Set<string>();
+  const cards = orders.rows.flatMap((order) => {
+    const garment = order.stitching_product_id ?? "";
+    const measurements = byOrder.get(order.id);
+    if (!measurements || seen.has(garment)) return [];
+    seen.add(garment);
+    return [
+      {
+        id: order.id,
+        orderNo: order.order_no,
+        orderedOn: order.ordered_on,
+        garment: names.get(garment) ?? "Other tailoring",
+        measurements,
+      },
+    ];
+  });
+  return c.json({ cards });
+});
+
 customers.get("/:id/history", async (c) => {
   const exporting = c.req.query("export") === "1";
   if (exporting) {

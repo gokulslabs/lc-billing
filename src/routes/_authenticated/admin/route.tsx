@@ -9,17 +9,16 @@ import {
 } from "@tanstack/react-router";
 import { BackButton } from "@/components/app/BackButton";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
-import { Boxes, LogOut, Tag, Users } from "lucide-react";
+import { Boxes, ChevronRight, LogOut, Scissors, ShoppingBag, Users } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { useIdleLogout } from "@/hooks/use-idle-logout";
 import { clearActivity, idleWarningText } from "@/lib/idle";
-import { MODULES } from "@/lib/modules";
+import { MODULE_GROUPS, MODULES } from "@/lib/modules";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { Logo } from "@/components/app/Logo";
 import { ThemeToggle } from "@/components/app/ThemeToggle";
 import { loadMasterExport } from "@/lib/master-export";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Sidebar,
@@ -27,6 +26,7 @@ import {
   SidebarFooter,
   SidebarGroup,
   SidebarGroupContent,
+  SidebarGroupLabel,
   SidebarHeader,
   SidebarInset,
   SidebarMenu,
@@ -140,78 +140,76 @@ function AuthenticatedLayout() {
   }
 
   const isAdmin = roles.includes("admin");
+  const currentModule = MODULES.find(
+    ({ to }) => to && (pathname === to || pathname.startsWith(to + "/")),
+  );
+  const pageLabel = pathname.startsWith("/admin/reports/advanced-analytics")
+    ? "Advanced Analytics"
+    : (currentModule?.label ?? "Overview");
 
   return (
-    <SidebarProvider defaultOpen style={{ "--sidebar-width-icon": "4.25rem" } as CSSProperties}>
+    <SidebarProvider
+      defaultOpen
+      className="counter-workspace"
+      style={{ "--sidebar-width-icon": "4.25rem" } as CSSProperties}
+    >
       {idleWarning}
       <Sidebar collapsible="icon" className="print:hidden">
-        <SidebarHeader className="flex-row items-center gap-2 px-4 py-5 group-data-[collapsible=icon]:flex-col group-data-[collapsible=icon]:px-2 group-data-[collapsible=icon]:py-3">
+        <SidebarHeader className="flex-row items-center border-b border-sidebar-border px-4 py-4 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:px-2">
           <div className="min-w-0 group-data-[collapsible=icon]:[&_.leading-none]:hidden group-data-[collapsible=icon]:[&_.rounded-full]:h-8 group-data-[collapsible=icon]:[&_.rounded-full]:w-8">
             <Logo />
           </div>
-          <SidebarTrigger className="ml-auto shrink-0 group-data-[collapsible=icon]:ml-0" />
         </SidebarHeader>
-        <SidebarContent>
-          <SidebarGroup className="flex flex-1 flex-col">
-            <SidebarGroupContent className="flex flex-1 flex-col">
-              <SidebarMenu className="flex-1 justify-between py-2">
-                {MODULES.filter((m) => m.key !== "employees").map((m) => (
-                  <SidebarMenuItem
-                    key={m.key}
-                    className="flex flex-1 items-center group-data-[collapsible=icon]:justify-center"
-                  >
-                    {m.to ? (
-                      <SidebarMenuButton
-                        asChild
-                        size="lg"
-                        tooltip={m.label}
-                        className="h-full min-h-11 rounded-xl px-3 text-base [&>svg]:size-5 group-data-[collapsible=icon]:!size-9 group-data-[collapsible=icon]:!p-2 group-data-[collapsible=icon]:[&>span]:hidden"
-                      >
-                        <Link
-                          to={m.to}
-                          activeProps={{
-                            className:
-                              "bg-sidebar-accent text-sidebar-accent-foreground font-medium",
-                          }}
-                        >
-                          <m.icon />
-                          <span>{m.label}</span>
-                        </Link>
-                      </SidebarMenuButton>
-                    ) : (
-                      <SidebarMenuButton
-                        disabled
-                        size="lg"
-                        tooltip={m.label}
-                        className="h-full min-h-11 rounded-xl px-3 text-base opacity-60 [&>svg]:size-5 group-data-[collapsible=icon]:!size-9 group-data-[collapsible=icon]:!p-2 group-data-[collapsible=icon]:[&>span]:hidden"
-                      >
-                        <m.icon />
-                        <span>{m.label}</span>
-                        <Badge
-                          variant="secondary"
-                          className="ml-auto text-[10px] group-data-[collapsible=icon]:hidden"
-                        >
-                          Soon
-                        </Badge>
-                      </SidebarMenuButton>
-                    )}
-                    {m.key === "reports" && pathname.startsWith("/admin/reports") ? (
-                      <SidebarMenuSub className="group-data-[collapsible=icon]:hidden">
-                        <SidebarMenuSubItem>
-                          <SidebarMenuSubButton
-                            asChild
-                            isActive={pathname.startsWith("/admin/reports/advanced-analytics")}
+        <SidebarContent className="gap-1">
+          {MODULE_GROUPS.map(({ title, keys }) => (
+            <SidebarGroup key={title} className="px-3 py-1.5">
+              <SidebarGroupLabel className="h-7 px-2 text-[0.7rem] font-semibold uppercase tracking-wider">
+                {title}
+              </SidebarGroupLabel>
+              <SidebarGroupContent>
+                <SidebarMenu>
+                  {keys.map((key) => {
+                    const item = MODULES.find((module) => module.key === key);
+                    if (
+                      !item?.to ||
+                      (!isAdmin && ["employees", "attendance", "whatsapp"].includes(key))
+                    )
+                      return null;
+                    return (
+                      <SidebarMenuItem key={key}>
+                        <SidebarMenuButton asChild tooltip={item.label} className="h-10 rounded-lg">
+                          <Link
+                            to={item.to}
+                            activeProps={{
+                              className:
+                                "bg-sidebar-accent font-semibold text-sidebar-accent-foreground",
+                            }}
                           >
-                            <Link to="/admin/reports/advanced-analytics">Advanced Analytics</Link>
-                          </SidebarMenuSubButton>
-                        </SidebarMenuSubItem>
-                      </SidebarMenuSub>
-                    ) : null}
-                  </SidebarMenuItem>
-                ))}
-              </SidebarMenu>
-            </SidebarGroupContent>
-          </SidebarGroup>
+                            <item.icon />
+                            <span>{item.label}</span>
+                          </Link>
+                        </SidebarMenuButton>
+                        {key === "reports" && pathname.startsWith("/admin/reports") ? (
+                          <SidebarMenuSub className="group-data-[collapsible=icon]:hidden">
+                            <SidebarMenuSubItem>
+                              <SidebarMenuSubButton
+                                asChild
+                                isActive={pathname.startsWith("/admin/reports/advanced-analytics")}
+                              >
+                                <Link to="/admin/reports/advanced-analytics">
+                                  Advanced Analytics
+                                </Link>
+                              </SidebarMenuSubButton>
+                            </SidebarMenuSubItem>
+                          </SidebarMenuSub>
+                        ) : null}
+                      </SidebarMenuItem>
+                    );
+                  })}
+                </SidebarMenu>
+              </SidebarGroupContent>
+            </SidebarGroup>
+          ))}
         </SidebarContent>
         <SidebarFooter className="border-t border-sidebar-border p-4 group-data-[collapsible=icon]:items-center group-data-[collapsible=icon]:p-2">
           {isAdmin ? (
@@ -226,9 +224,21 @@ function AuthenticatedLayout() {
         </SidebarFooter>
         <SidebarRail />
       </Sidebar>
-      <SidebarInset className="min-w-0 pb-[calc(4.25rem+env(safe-area-inset-bottom))] md:pb-0">
-        <header className="flex h-14 items-center justify-between gap-3 border-b border-border px-4 print:hidden md:px-10">
-          <span className="font-display text-lg font-semibold md:hidden">Ladies Collections</span>
+      <SidebarInset className="counter-surface min-w-0 pb-[calc(4.25rem+env(safe-area-inset-bottom))] md:pb-0">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b border-border bg-card/95 px-4 print:hidden md:px-7">
+          <SidebarTrigger className="shrink-0" />
+          <nav aria-label="Current section" className="flex min-w-0 items-center gap-2 text-sm">
+            <Link
+              to="/admin/dashboard"
+              className="hidden text-muted-foreground hover:text-foreground sm:inline"
+            >
+              Admin
+            </Link>
+            <ChevronRight className="hidden size-3 text-muted-foreground sm:block" aria-hidden />
+            <span className="truncate font-medium" aria-current="page">
+              {pageLabel}
+            </span>
+          </nav>
           <div className="ml-auto flex min-w-0 items-center gap-2 sm:gap-3">
             <div className="min-w-0 text-right">
               <div
@@ -251,7 +261,6 @@ function AuthenticatedLayout() {
               <span className="hidden sm:inline">Sign out</span>
             </Button>
             <ThemeToggle iconOnly className="md:hidden" />
-            <SidebarTrigger className="md:hidden" />
           </div>
         </header>
         {pathname.replace(/\/$/, "") !== "/admin/dashboard" &&
@@ -268,15 +277,16 @@ function AuthenticatedLayout() {
 }
 
 const PHONE_LINKS = [
-  { to: "/admin/products" as const, label: "Products", icon: Tag },
+  { to: "/admin/sales" as const, label: "Invoices", icon: ShoppingBag },
   { to: "/admin/customers" as const, label: "Customers", icon: Users },
-  { to: "/admin/inventory" as const, label: "Inventory", icon: Boxes },
+  { to: "/admin/inventory" as const, label: "Stock", icon: Boxes },
+  { to: "/admin/stitching" as const, label: "Tailoring", icon: Scissors },
 ];
 
 function PhoneBar() {
   return (
     <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-border bg-background/95 pb-[env(safe-area-inset-bottom)] print:hidden md:hidden">
-      <div className="grid grid-cols-3">
+      <div className="grid grid-cols-4">
         {PHONE_LINKS.map((item) => (
           <Link
             key={item.to}

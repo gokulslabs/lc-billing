@@ -59,7 +59,7 @@ import {
 export const Route = createFileRoute("/_authenticated/admin/sales")({
   head: () => ({
     meta: [
-      { title: "Sales & billing — Ladies Collections" },
+      { title: "Invoices — Ladies Collections" },
       { name: "description", content: "Bills, line items and collections for Ladies Collections." },
     ],
   }),
@@ -96,9 +96,9 @@ function SalesPage() {
       <div className="mx-auto w-full min-w-0 max-w-5xl space-y-6 p-6 md:p-10">
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
-            <h1 className="text-4xl font-semibold">New bill entry</h1>
+            <h1 className="text-4xl font-semibold">New invoice</h1>
             <p className="mt-2 text-sm text-muted-foreground">
-              Find the customer, then choose Open bill.
+              Find the customer or add a new card to start the invoice.
             </p>
           </div>
           <Button
@@ -274,7 +274,7 @@ function SalesHome({
               {showingToday ? "All bills" : "Today"}
             </Button>
           </div>
-          <h1 className="mt-4 text-4xl font-semibold">Sales & billing</h1>
+          <h1 className="mt-4 text-4xl font-semibold">Invoices</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             {looking
               ? "Search checks every date. Use New bill to choose a customer and start a sale."
@@ -753,7 +753,69 @@ function BillScreen({
         <p className="text-sm text-muted-foreground">Reason: {invoice.remarks}</p>
       ) : null}
       {invoice && invoice.status !== "cancelled" ? (
-        <LineForm invoiceId={invoice.id} onSaved={refresh} newEntry={newEntry} />
+        <div
+          className={newEntry ? "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]" : ""}
+        >
+          <section className="rounded-xl border bg-card p-4">
+            <h2 className="mb-3 font-semibold">Items</h2>
+            <LineForm invoiceId={invoice.id} onSaved={refresh} newEntry={newEntry} />
+          </section>
+          {newEntry ? (
+            <aside className="space-y-3 rounded-xl border bg-card p-4" aria-label="Invoice summary">
+              <h2 className="font-semibold">Summary</h2>
+              <dl className="space-y-2 text-sm">
+                <div className="flex justify-between gap-3">
+                  <dt>Customer</dt>
+                  <dd className="text-right font-medium">{invoice.customerName}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt>Item lines</dt>
+                  <dd>{invoice.lines.length}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt>Total</dt>
+                  <dd className="font-semibold">{formatRupees(invoice.total)}</dd>
+                </div>
+                <div className="flex justify-between gap-3">
+                  <dt>Paid</dt>
+                  <dd>{formatRupees(invoice.collected)}</dd>
+                </div>
+                <div className="flex justify-between gap-3 border-t pt-2">
+                  <dt>Balance due</dt>
+                  <dd className="font-semibold">{formatRupees(invoice.balance)}</dd>
+                </div>
+              </dl>
+              {invoice.lines.length > 0 ? (
+                <div className="flex flex-wrap gap-2">
+                  {invoice.balance > 0 ? (
+                    <Button type="button" onClick={() => setPaymentOpen(true)}>
+                      Add payment
+                    </Button>
+                  ) : null}
+                  <Button
+                    type="button"
+                    variant="outline"
+                    onClick={() => setDiscountOpen(!discountOpen)}
+                  >
+                    {discountOpen ? "Close discount" : "Edit discount"}
+                  </Button>
+                  <Button type="button" variant="outline" onClick={() => setReceiptOpen(true)}>
+                    Print bill
+                  </Button>
+                </div>
+              ) : null}
+              {discountOpen && invoice.lines.length ? (
+                <InvoiceDiscountForm
+                  invoice={invoice}
+                  onSaved={() => {
+                    setDiscountOpen(false);
+                    refresh();
+                  }}
+                />
+              ) : null}
+            </aside>
+          ) : null}
+        </div>
       ) : null}
       {invoice && invoice.status !== "cancelled" && !newEntry ? (
         <InvoiceDiscountForm invoice={invoice} onSaved={refresh} />
@@ -814,52 +876,6 @@ function BillScreen({
       ) : null}
       {invoice && newEntry ? (
         <>
-          <section
-            className="flex flex-wrap items-center justify-between gap-4"
-            aria-label="Bill total"
-          >
-            <p className="flex flex-wrap gap-x-6 gap-y-2 tabular-nums">
-              <span>
-                Total <strong>{formatRupees(invoice.total)}</strong>
-              </span>
-              <span>
-                Paid <strong>{formatRupees(invoice.collected)}</strong>
-              </span>
-              <span>
-                Balance <strong>{formatRupees(invoice.balance)}</strong>
-              </span>
-            </p>
-            {invoice.lines.length > 0 ? (
-              <div className="flex flex-wrap gap-2">
-                {invoice.status !== "cancelled" ? (
-                  <Button
-                    type="button"
-                    variant="outline"
-                    onClick={() => setDiscountOpen(!discountOpen)}
-                  >
-                    {discountOpen ? "Close discount" : "Edit discount"}
-                  </Button>
-                ) : null}
-                {invoice.status !== "cancelled" && invoice.balance > 0 ? (
-                  <Button type="button" onClick={() => setPaymentOpen(true)}>
-                    Add payment
-                  </Button>
-                ) : null}
-                <Button type="button" variant="outline" onClick={() => setReceiptOpen(true)}>
-                  Print bill
-                </Button>
-              </div>
-            ) : null}
-          </section>
-          {discountOpen && invoice.status !== "cancelled" ? (
-            <InvoiceDiscountForm
-              invoice={invoice}
-              onSaved={() => {
-                setDiscountOpen(false);
-                refresh();
-              }}
-            />
-          ) : null}
           <Dialog open={paymentOpen} onOpenChange={setPaymentOpen}>
             <DialogContent className="max-h-[90vh] overflow-y-auto">
               <DialogHeader>
@@ -1228,7 +1244,7 @@ function LineForm({
 
   return (
     <form
-      className="grid w-full min-w-0 grid-cols-2 items-end gap-3 sm:grid-cols-3 xl:grid-cols-6"
+      className="grid w-full min-w-0 grid-cols-2 items-end gap-3 sm:grid-cols-3 2xl:grid-cols-6"
       onSubmit={(event) => {
         event.preventDefault();
         if (!canAdd || adding.current) return;

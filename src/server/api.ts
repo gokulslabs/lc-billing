@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import type { User } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { passwordProblem } from "@/lib/password";
+import { counterWorkspaceRoutes } from "@/server/counter-workspace";
 import { customerRoutes } from "@/server/customers";
 import { expenseRoutes } from "@/server/expenses";
 import { dashboardRoutes } from "@/server/dashboard";
@@ -202,6 +203,7 @@ employees.post("/:id/password", async (c) => {
   return c.json({ ok: true });
 });
 
+api.route("/api/counter", counterWorkspaceRoutes);
 api.route("/api/dashboard", dashboardRoutes);
 api.route("/api/employees", employees);
 api.route("/api/product-groups", productGroupRoutes);

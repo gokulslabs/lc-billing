@@ -1,5 +1,25 @@
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
+type AttendanceRow = {
+  employee_id: string;
+  work_date: string;
+  status: string;
+  check_in: string | null;
+  check_out: string | null;
+  note: string;
+  updated_by: string;
+  updated_at: string;
+};
+
+type CampaignRow = {
+  id: string;
+  title: string;
+  message: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
@@ -8,6 +28,18 @@ export type Database = {
   };
   public: {
     Tables: {
+      staff_attendance: {
+        Row: AttendanceRow;
+        Insert: Omit<AttendanceRow, "updated_at"> & { updated_at?: string };
+        Update: Partial<AttendanceRow>;
+        Relationships: [];
+      };
+      whatsapp_campaigns: {
+        Row: CampaignRow;
+        Insert: Pick<CampaignRow, "title" | "message" | "created_by">;
+        Update: Partial<CampaignRow>;
+        Relationships: [];
+      };
       expense_records: {
         Row: {
           id: string;

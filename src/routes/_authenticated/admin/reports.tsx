@@ -132,29 +132,31 @@ function ReportsPage() {
           Bills, collections, pending payments, and stock.
         </p>
       </div>
-      <nav aria-label="Common reports" className="flex flex-wrap gap-2">
-        {(
-          [
-            ["invoices", "Daily sales"],
-            ["collections", "Collections"],
-            ["pending", "Unpaid bills"],
-            ["mismatch", "Stock mismatch"],
-          ] as const
-        ).map(([id, label]) => (
+      <nav aria-label="Common reports" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+        {REPORTS.map(({ id, label }) => (
           <Button
             key={id}
-            variant={report === id ? "default" : "outline"}
+            type="button"
+            className="h-auto min-h-12 justify-start whitespace-normal border bg-card px-3 py-2 text-left"
+            aria-pressed={report === id}
+            variant="outline"
             onClick={() => {
               setReport(id);
               setPage(1);
-              if (id === "invoices") applyRange(today, today);
               document.getElementById("report-filters")?.scrollIntoView({ block: "start" });
             }}
           >
             {label}
+            {report === id ? (
+              <span className="ml-auto size-2 shrink-0 rounded-full bg-primary" aria-hidden />
+            ) : null}
           </Button>
         ))}
-        <Button asChild variant="outline">
+        <Button
+          asChild
+          variant="outline"
+          className="h-auto min-h-12 justify-start bg-card px-3 py-2"
+        >
           <Link to="/admin/reports/advanced-analytics">Advanced Analytics</Link>
         </Button>
       </nav>

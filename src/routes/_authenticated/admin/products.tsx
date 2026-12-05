@@ -59,7 +59,7 @@ export const Route = createFileRoute("/_authenticated/admin/products")({
   component: ProductsPage,
 });
 
-function ProductsPage() {
+export function ProductsPage({ categories = false }: { categories?: boolean } = {}) {
   const [q, setQ] = useState("");
   const deferred = useDeferredValue(q);
   const [groupId, setGroupId] = useState("");
@@ -84,16 +84,18 @@ function ProductsPage() {
   return (
     <div className="mx-auto max-w-[100rem] space-y-8 p-4 md:p-10">
       <div>
-        <h1 className="text-3xl font-semibold md:text-4xl">Products</h1>
+        <h1 className="text-3xl font-semibold md:text-4xl">
+          {categories ? "Categories" : "Products"}
+        </h1>
         <p className="mt-2 text-sm text-muted-foreground">
           Groups, prices, and the discount for each group.
         </p>
       </div>
 
-      <Tabs defaultValue="products">
+      <Tabs key={String(categories)} defaultValue={categories ? "groups" : "products"}>
         <TabsList className="h-auto w-full justify-start overflow-x-auto">
           <TabsTrigger value="products">Products</TabsTrigger>
-          <TabsTrigger value="groups">Groups</TabsTrigger>
+          <TabsTrigger value="groups">Categories</TabsTrigger>
           <TabsTrigger value="discounts">Group discounts</TabsTrigger>
         </TabsList>
         <TabsContent value="products" className="space-y-4">
@@ -466,38 +468,53 @@ function GroupPanel({
   error: string | null;
 }) {
   const queryClient = useQueryClient();
+  const [search, setSearch] = useState("");
+  const visible = groups.filter((group) =>
+    `${group.name} ${group.code}`.toLowerCase().includes(search.trim().toLowerCase()),
+  );
   const [editor, setEditor] = useState<ProductGroup | "new" | null>(null);
   return (
     <div className="space-y-4">
-      <div className="flex justify-end gap-2">
-        <ExportExcelButton
-          filename="product-groups"
-          load={async () => [
-            {
-              name: "Groups",
-              columns: ["Group", "Code", "Discount %", "Products"],
-              rows: groups.map((group) => [
-                group.name,
-                group.code,
-                group.discountPercent || "",
-                group.productCount,
-              ]),
-            },
-          ]}
+      <div className="flex flex-wrap justify-between gap-2">
+        <Input
+          aria-label="Search categories"
+          placeholder="Search categories"
+          className="max-w-xs"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
         />
-        <Button className="rounded-full" onClick={() => setEditor("new")}>
-          Add group
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <ExportExcelButton
+            filename="product-groups"
+            load={async () => [
+              {
+                name: "Groups",
+                columns: ["Group", "Code", "Discount %", "Products"],
+                rows: groups.map((group) => [
+                  group.name,
+                  group.code,
+                  group.discountPercent || "",
+                  group.productCount,
+                ]),
+              },
+            ]}
+          />
+          <Button className="rounded-full" onClick={() => setEditor("new")}>
+            Add category
+          </Button>
+        </div>
       </div>
       {loading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
-      {!loading && groups.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No groups yet.</p>
+      {!loading && visible.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {search.trim() ? "No categories match." : "No categories yet."}
+        </p>
       ) : null}
-      {groups.length > 0 ? (
+      {visible.length > 0 ? (
         <>
           <PhoneCards>
-            {groups.map((group) => (
+            {visible.map((group) => (
               <PhoneCard
                 key={group.id}
                 title={group.name}
@@ -539,7 +556,7 @@ function GroupPanel({
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {groups.map((group) => (
+                {visible.map((group) => (
                   <TableRow key={group.id}>
                     <TableCell className="font-medium">{group.name}</TableCell>
                     <TableCell>{group.code}</TableCell>

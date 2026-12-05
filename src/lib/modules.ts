@@ -1,5 +1,8 @@
 import {
   Boxes,
+  CalendarCheck,
+  MessageSquare,
+  Tags,
   ClipboardCheck,
   FileBarChart,
   Receipt,
@@ -30,21 +33,24 @@ export type AppModule = {
     | "/admin/stock-verification"
     | "/admin/reports"
     | "/admin/reports/advanced-analytics"
-    | "/admin/expenses";
+    | "/admin/expenses"
+    | "/admin/categories"
+    | "/admin/attendance"
+    | "/admin/whatsapp";
 };
 
 // `to` is set only for modules that are built. Others show as "Soon".
 export const MODULES: AppModule[] = [
   {
     key: "dashboard",
-    label: "Dashboard",
+    label: "Overview",
     blurb: "Today at a glance",
     icon: LayoutDashboard,
     to: "/admin/dashboard",
   },
   {
     key: "employees",
-    label: "Employees",
+    label: "Team",
     blurb: "Staff and access",
     icon: UserRound,
     to: "/admin/employees",
@@ -72,7 +78,7 @@ export const MODULES: AppModule[] = [
   },
   {
     key: "sales",
-    label: "Sales & billing",
+    label: "Invoices",
     blurb: "Invoices and payments",
     icon: ShoppingBag,
     to: "/admin/sales",
@@ -86,7 +92,7 @@ export const MODULES: AppModule[] = [
   },
   {
     key: "stitching",
-    label: "Stitching",
+    label: "Tailoring",
     blurb: "Tailoring orders",
     icon: Scissors,
     to: "/admin/stitching",
@@ -112,4 +118,31 @@ export const MODULES: AppModule[] = [
     icon: FileBarChart,
     to: "/admin/reports",
   },
+  {
+    key: "categories",
+    label: "Categories",
+    blurb: "Product groups and discounts",
+    icon: Tags,
+    to: "/admin/categories",
+  },
+  {
+    key: "attendance",
+    label: "Attendance",
+    blurb: "Daily staff attendance",
+    icon: CalendarCheck,
+    to: "/admin/attendance",
+  },
+  {
+    key: "whatsapp",
+    label: "WhatsApp",
+    blurb: "Saved campaign drafts",
+    icon: MessageSquare,
+    to: "/admin/whatsapp",
+  },
+];
+
+export const MODULE_GROUPS = [
+  { title: "Daily work", keys: ["dashboard", "sales", "customers", "stitching", "expenses"] },
+  { title: "Catalogue", keys: ["inventory", "products", "categories", "stock-verification"] },
+  { title: "Management", keys: ["reports", "attendance", "employees", "whatsapp", "settings"] },
 ];

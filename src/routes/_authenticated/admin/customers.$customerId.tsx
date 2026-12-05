@@ -40,6 +40,20 @@ function CustomerHistoryPage() {
         `/api/customers/${customerId}/history?billsPage=${billPage}&ordersPage=${orderPage}`,
       ),
   });
+  const measurements = useQuery({
+    queryKey: ["customer-measurement-cards", customerId],
+    enabled: !!history.data,
+    queryFn: () =>
+      apiFetch<{
+        cards: {
+          id: string;
+          orderNo: string;
+          orderedOn: string;
+          garment: string;
+          measurements: { label: string; value: string }[];
+        }[];
+      }>(`/api/customers/${customerId}/measurement-cards`),
+  });
   const data = history.data;
   const customer = data?.customer;
   const startBill = useMutation({
@@ -143,6 +157,53 @@ function CustomerHistoryPage() {
             <Summary label="Collected" value={formatRupees(data.collected)} />
             <Summary label="Stitching" value={String(data.orderTotal)} />
           </div>
+          <section className="space-y-3">
+            <h2 className="font-semibold">Measurements on file</h2>
+            <p className="text-sm text-muted-foreground">
+              Latest recorded measurements for each garment, grouped by the order they came from.
+            </p>
+            {measurements.isLoading ? (
+              <p role="status" className="text-sm">
+                Loading measurements…
+              </p>
+            ) : null}
+            {measurements.error ? (
+              <p role="alert" className="text-sm text-destructive">
+                {measurements.error.message}
+              </p>
+            ) : null}
+            {measurements.data?.cards.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                No measurements saved for this customer.
+              </p>
+            ) : null}
+            <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+              {measurements.data?.cards.map((card) => (
+                <article key={card.id} className="rounded-xl border bg-card p-4">
+                  <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-semibold">{card.garment}</h3>
+                      <p className="text-xs text-muted-foreground">{slashDate(card.orderedOn)}</p>
+                    </div>
+                    <a
+                      className="text-sm text-primary hover:underline"
+                      href={`/admin/stitching?order=${encodeURIComponent(card.id)}`}
+                    >
+                      Order {card.orderNo}
+                    </a>
+                  </div>
+                  <dl className="grid grid-cols-2 gap-2">
+                    {card.measurements.map(({ label, value }, index) => (
+                      <div key={`${label}-${index}`} className="min-w-0 rounded-md bg-muted/60 p-2">
+                        <dt className="break-words text-xs text-muted-foreground">{label}</dt>
+                        <dd className="break-words text-sm font-medium">{value}</dd>
+                      </div>
+                    ))}
+                  </dl>
+                </article>
+              ))}
+            </div>
+          </section>
           <section className="space-y-4">
             <h2 className="text-2xl font-semibold">Bills</h2>
             {data.bills.length === 0 ? (

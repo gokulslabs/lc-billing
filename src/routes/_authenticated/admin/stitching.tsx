@@ -73,6 +73,14 @@ function StitchingPage() {
 
 function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
   const [q, setQ] = useState("");
+  const [dateMode, setDateMode] = useState<"ordered" | "due">("due");
+  const [month, setMonth] = useState("");
+  function addDateFilter(params: URLSearchParams) {
+    if (month) {
+      params.set("month", month);
+      params.set("dateBy", dateMode);
+    }
+  }
   const deferred = useDeferredValue(q);
   const opening =
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("board") : null;
@@ -121,7 +129,7 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
     );
   }
   const orders = useQuery({
-    queryKey: ["stitching-orders", deferred, status, page, sort],
+    queryKey: ["stitching-orders", deferred, status, page, sort, month, dateMode],
     enabled: status !== "board",
     queryFn: () => {
       const params = new URLSearchParams();
@@ -133,6 +141,7 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
       if (status === "soon" || status === "today" || status === "week" || status === "overdue")
         params.set("due", status);
       else if (status && status !== "board") params.set("status", status);
+      addDateFilter(params);
       params.set("page", String(page));
       return apiFetch<{ orders: StitchingOrder[]; total: number }>(
         `/api/stitching-orders?${params.toString()}`,
@@ -145,13 +154,13 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
     <div className="mx-auto max-w-[100rem] space-y-8 p-6 md:p-10">
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
-          <h1 className="text-4xl font-semibold">Orders list</h1>
+          <h1 className="text-4xl font-semibold">Tailoring orders</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             {status === "board"
               ? "Past the delivery date, due today, this week, and ready for pickup."
               : status === "overdue"
                 ? "Pending and trial orders whose delivery date has passed."
-                : "Order, bag, customer, garment, and the two dates from the old list."}
+                : "Find orders, review measurements, and track deliveries."}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -173,6 +182,7 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
                 )
                   params.set("due", status);
                 else if (status && status !== "board") params.set("status", status);
+                addDateFilter(params);
                 const data = await apiFetch<{ orders: StitchingOrder[] }>(
                   `/api/stitching-orders?${params.toString()}`,
                 );
@@ -207,10 +217,77 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
             />
           )}
           <Button className="rounded-full" onClick={() => onOpen("new")}>
-            New order
+            New tailoring order
           </Button>
         </div>
       </div>
+      <div className="flex flex-wrap gap-2" aria-label="Tailoring views">
+        {(
+          [
+            ["", "All orders"],
+            ["today", "Due today"],
+            ["READY", "Ready for pickup"],
+            ["overdue", "Overdue"],
+            ["board", "Board"],
+          ] as const
+        ).map(([key, label]) => (
+          <Button
+            key={key}
+            size="sm"
+            type="button"
+            variant={status === key ? "default" : "outline"}
+            onClick={() => {
+              setStatus(key);
+              setPage(1);
+            }}
+          >
+            {label}
+          </Button>
+        ))}
+      </div>
+      {status !== "board" ? (
+        <div className="flex flex-wrap items-end gap-3 rounded-xl border bg-card p-3">
+          <label className="text-xs font-medium">
+            Filter by
+            <select
+              className="mt-1 block h-9 rounded-md border bg-background px-2 text-sm"
+              value={dateMode}
+              onChange={(event) => {
+                setDateMode(event.target.value === "ordered" ? "ordered" : "due");
+                setPage(1);
+              }}
+            >
+              <option value="due">Delivery month</option>
+              <option value="ordered">Order month</option>
+            </select>
+          </label>
+          <label className="text-xs font-medium">
+            Month
+            <Input
+              className="mt-1"
+              type="month"
+              value={month}
+              onChange={(event) => {
+                setMonth(event.target.value);
+                setPage(1);
+              }}
+            />
+          </label>
+          {month ? (
+            <Button
+              size="sm"
+              type="button"
+              variant="ghost"
+              onClick={() => {
+                setMonth("");
+                setPage(1);
+              }}
+            >
+              Clear month
+            </Button>
+          ) : null}
+        </div>
+      ) : null}
       <div className="flex flex-wrap gap-3">
         <Input
           value={q}

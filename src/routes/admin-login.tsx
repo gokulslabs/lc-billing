@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
-import { MailCheck } from "lucide-react";
+import { Eye, EyeOff, MailCheck } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
@@ -46,6 +46,7 @@ function AuthPage() {
   const [mode, setMode] = useState<Mode>("signin");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [showPassword, setShowPassword] = useState(false);
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
 
@@ -117,13 +118,13 @@ function AuthPage() {
   const title = mode === "signin" ? "Welcome back" : "Reset password";
 
   return (
-    <main className="relative flex min-h-screen items-center justify-center bg-[image:var(--gradient-soft)] px-4 py-10">
+    <main className="relative flex min-h-screen items-center justify-center bg-sidebar px-4 py-10">
       <ThemeToggle iconOnly className="absolute right-4 top-4" />
-      <div className="w-full max-w-md">
-        <div className="mb-8 flex justify-center">
+      <div className="w-full max-w-[25rem]">
+        <div className="mb-5 flex">
           <Logo size="lg" />
         </div>
-        <div className="rounded-3xl border border-border bg-card p-8 shadow-[var(--shadow-soft)]">
+        <div className="rounded-2xl border border-border bg-card p-6 shadow-lg sm:p-8">
           {sent ? (
             <div className="text-center">
               <MailCheck className="mx-auto h-10 w-10 text-primary" />
@@ -144,8 +145,8 @@ function AuthPage() {
             </div>
           ) : (
             <>
-              <h1 className="text-center text-3xl font-semibold">{title}</h1>
-              <p className="mt-1 text-center text-sm text-muted-foreground">
+              <h1 className="font-sans text-2xl font-semibold">{title}</h1>
+              <p className="mt-1 text-sm text-muted-foreground">
                 {mode === "forgot"
                   ? "Enter the email on the account. A mobile number has no inbox."
                   : "Sign in with your email or mobile number."}
@@ -176,14 +177,27 @@ function AuthPage() {
                         </button>
                       )}
                     </div>
-                    <Input
-                      id="password"
-                      type="password"
-                      autoComplete="current-password"
-                      required
-                      value={password}
-                      onChange={(e) => setPassword(e.target.value)}
-                    />
+                    <div className="relative">
+                      <Input
+                        id="password"
+                        type={showPassword ? "text" : "password"}
+                        autoComplete="current-password"
+                        required
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        className="pr-11"
+                      />
+                      <Button
+                        type="button"
+                        variant="ghost"
+                        size="icon"
+                        className="absolute inset-y-0 right-0"
+                        aria-label={showPassword ? "Hide password" : "Show password"}
+                        onClick={() => setShowPassword(!showPassword)}
+                      >
+                        {showPassword ? <EyeOff aria-hidden /> : <Eye aria-hidden />}
+                      </Button>
+                    </div>
                   </div>
                 )}
                 <Button type="submit" className="w-full rounded-full" disabled={busy}>

@@ -64,6 +64,11 @@ stitching.get("/", async (c) => {
   const status = (c.req.query("status") ?? "").trim();
   const due = c.req.query("due") ?? "";
   const sort = c.req.query("sort");
+  const month = c.req.query("month") ?? "";
+  if (month && !/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) {
+    return c.json({ error: "Choose a valid month." }, 400);
+  }
+  const dateColumn = c.req.query("dateBy") === "due" ? "delivery_on" : "ordered_on";
   const sortRelation =
     sort === "customer" ? "customers" : sort === "product" ? "stitching_products" : null;
   const sortColumn =
@@ -104,7 +109,11 @@ stitching.get("/", async (c) => {
               : status
                 ? ranked.eq("status", status)
                 : ranked;
-    const filtered = matched;
+    const filtered = month
+      ? matched
+          .gte(dateColumn, month + "-01")
+          .lt(dateColumn, plusDays(month + "-28", 4).slice(0, 7) + "-01")
+      : matched;
     const searched = !safe
       ? filtered
       : customerIds.length > 0
