@@ -1,10 +1,11 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { MailCheck } from "lucide-react";
 import { toast } from "sonner";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { signInEmail } from "@/lib/auth-id";
+import { retryTemporarySignIn, staffSignInMessage } from "@/lib/staff-sign-in";
 import { Logo } from "@/components/app/Logo";
 import { ThemeToggle } from "@/components/app/ThemeToggle";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,16 @@ export const Route = createFileRoute("/admin-login")({
 
 type Mode = "signin" | "forgot";
 
+function loadStaffRoles(userId: string) {
+  return retryTemporarySignIn(async () => {
+    const { data, error, status } = await supabase
+      .from("user_roles")
+      .select("role")
+      .eq("user_id", userId);
+    return { data, error: error ? { code: error.code, status } : null };
+  });
+}
+
 function AuthPage() {
   const navigate = useNavigate();
   const { user, loading } = useAuth();
@@ -38,17 +49,20 @@ function AuthPage() {
   const [busy, setBusy] = useState(false);
   const [sent, setSent] = useState(false);
 
+  const submitted = useRef(false);
+
   useEffect(() => {
-    if (loading || !userId) return;
+    if (loading || !userId || submitted.current) return;
     let active = true;
-    void supabase
-      .from("user_roles")
-      .select("role")
-      .eq("user_id", userId)
+    void loadStaffRoles(userId)
       .then(({ data, error }) => {
-        if (!active) return;
+        if (!active || submitted.current) return;
         if (error) toast.error("We couldn't verify staff access. Please try again.");
-        else if (data.length) navigate({ to: "/admin", replace: true });
+        else if (data?.length) void navigate({ to: "/admin", replace: true });
+      })
+      .catch(() => {
+        if (active && !submitted.current)
+          toast.error("We couldn't verify staff access. Please try again.");
       });
     return () => {
       active = false;
@@ -60,20 +74,17 @@ function AuthPage() {
     setBusy(true);
     try {
       if (mode === "signin") {
-        const { data: signedIn, error } = await supabase.auth.signInWithPassword({
-          email: signInEmail(email),
-          password,
-        });
+        submitted.current = true;
+        const { data: signedIn, error } = await retryTemporarySignIn(() =>
+          supabase.auth.signInWithPassword({ email: signInEmail(email), password }),
+        );
         if (error || !signedIn.user) {
-          toast.error("Email, mobile, or password is incorrect.");
+          toast.error(staffSignInMessage(error));
         } else {
-          const { data: roles, error: roleError } = await supabase
-            .from("user_roles")
-            .select("role")
-            .eq("user_id", signedIn.user.id);
+          const { data: roles, error: roleError } = await loadStaffRoles(signedIn.user.id);
           if (roleError) {
             toast.error("We couldn't verify staff access. Please try again.");
-          } else if (!roles.length) {
+          } else if (!roles?.length) {
             await supabase.auth.signOut({ scope: "local" });
             toast.error(
               "This account doesn't have staff access. Use the customer sign-in instead.",
@@ -94,6 +105,10 @@ function AuthPage() {
         if (error) toast.error(error.message);
         else setSent(true);
       }
+    } catch (error) {
+      toast.error(
+        error instanceof TypeError ? staffSignInMessage(error) : staffSignInMessage(null),
+      );
     } finally {
       setBusy(false);
     }
