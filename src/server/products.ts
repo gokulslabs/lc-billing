@@ -194,6 +194,10 @@ groups.delete("/:id", async (c) => {
 products.get("/", async (c) => {
   const q = (c.req.query("q") ?? "").trim().slice(0, 80);
   const groupId = c.req.query("groupId") ?? "";
+  const productId = c.req.query("productId");
+  if (productId !== undefined && !z.string().uuid().safeParse(productId).success) {
+    return c.json({ error: "Invalid product." }, 400);
+  }
   const groups = await loadGroups();
   if ("error" in groups) return c.json({ error: groups.error }, 500);
   const byId = new Map(groups.groups.map((group) => [group.id, group]));
@@ -214,6 +218,7 @@ products.get("/", async (c) => {
       )
       .neq("id", TAILORING_SERVICE_PRODUCT);
     if (groupId) query = query.eq("group_id", groupId);
+    if (productId) query = query.eq("id", productId);
 
     const filters = safe ? [`name.ilike.%${safe}%`, `code.ilike.%${safe}%`] : [];
     if (searchInventory) {

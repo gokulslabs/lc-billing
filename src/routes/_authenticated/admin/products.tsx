@@ -1,5 +1,5 @@
 import { useDeferredValue, useState, type ReactNode } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Pencil, Plus, Tags, Trash2 } from "lucide-react";
 import { toast } from "sonner";
@@ -304,6 +304,11 @@ function ProductPanel({
                 title={product.name || product.code}
                 detail={`${product.code} · ${product.groupName} · ${unitLabel(product.unit)} · ${formatRupees(product.price)}${product.discountPercent ? ` · ${product.discountPercent}%` : ""}`}
               >
+                <Button asChild variant="outline" size="sm" className="rounded-full">
+                  <Link to="/admin/inventory" search={{ receive: product.id }}>
+                    Add stock
+                  </Link>
+                </Button>
                 <Button
                   variant="outline"
                   size="sm"
@@ -361,6 +366,11 @@ function ProductPanel({
                       {product.discountPercent ? `${product.discountPercent}%` : ""}
                     </TableCell>
                     <TableCell className="space-x-2 text-right">
+                      <Button asChild variant="outline" size="sm" className="rounded-full">
+                        <Link to="/admin/inventory" search={{ receive: product.id }}>
+                          Add stock
+                        </Link>
+                      </Button>
                       <Button
                         variant="outline"
                         size="sm"

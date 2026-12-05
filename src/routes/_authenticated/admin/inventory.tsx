@@ -3,6 +3,7 @@ import { Barcode, Ellipsis, Pencil, Plus } from "lucide-react";
 import { flushSync } from "react-dom";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { z } from "zod";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import {
@@ -64,6 +65,10 @@ export const Route = createFileRoute("/_authenticated/admin/inventory")({
       { name: "description", content: "Stock rows and barcode labels for Ladies Collections." },
     ],
   }),
+  validateSearch: z.object({
+    q: z.string().max(80).optional().catch(undefined),
+    receive: z.string().uuid().optional().catch(undefined),
+  }),
   component: InventoryPage,
 });
 
@@ -73,6 +78,8 @@ function printBarcodeSheet(labels: BarcodeLabel[]) {
 }
 
 function InventoryPage() {
+  const { receive } = Route.useSearch();
+  const navigate = Route.useNavigate();
   const [tab, setTab] = useState("stock");
   const [addStock, setAddStock] = useState(false);
   return (
@@ -109,7 +116,19 @@ function InventoryPage() {
           <TabsTrigger value="barcodes">Barcodes</TabsTrigger>
         </TabsList>
         <TabsContent value="stock">
-          <StockPanel addStock={addStock} onCloseAdd={() => setAddStock(false)} />
+          <StockPanel
+            addStock={addStock || Boolean(receive)}
+            receivingProductId={receive}
+            onCloseAdd={() => {
+              setAddStock(false);
+              if (receive) {
+                void navigate({
+                  search: (previous) => ({ ...previous, receive: undefined }),
+                  replace: true,
+                });
+              }
+            }}
+          />
         </TabsContent>
         <TabsContent value="current">
           <CurrentStockPanel />
@@ -125,11 +144,18 @@ function InventoryPage() {
   );
 }
 
-function StockPanel({ addStock, onCloseAdd }: { addStock: boolean; onCloseAdd: () => void }) {
+function StockPanel({
+  addStock,
+  receivingProductId,
+  onCloseAdd,
+}: {
+  addStock: boolean;
+  receivingProductId: string | undefined;
+  onCloseAdd: () => void;
+}) {
   const queryClient = useQueryClient();
-  const [q, setQ] = useState(() =>
-    (new URLSearchParams(window.location.search).get("q") ?? "").slice(0, 80),
-  );
+  const { q: initialSearch } = Route.useSearch();
+  const [q, setQ] = useState(initialSearch ?? "");
   const deferred = useDeferredValue(q);
   const [groupId, setGroupId] = useState("");
   const [productId, setProductId] = useState("");
@@ -512,65 +538,62 @@ function StockPanel({ addStock, onCloseAdd }: { addStock: boolean; onCloseAdd: (
           <LabelSheet labels={stickers} />
         </div>
       ) : null}
-      <StockDialog
-        open={addStock || editor !== null}
-        item={editor === "new" ? null : editor}
-        onOpenChange={(open) => {
-          if (!open) {
+      {addStock || editor !== null ? (
+        <StockDialog
+          item={editor === "new" ? null : editor}
+          receivingProductId={receivingProductId}
+          onOpenChange={(open) => {
+            if (!open) {
+              setEditor(null);
+              onCloseAdd();
+            }
+          }}
+          onSaved={(created) => {
             setEditor(null);
             onCloseAdd();
-          }
-        }}
-        onSaved={(created) => {
-          setEditor(null);
-          onCloseAdd();
-          if (created.length > 0) {
-            setStickers(
-              created.map((row) => ({
-                number: row.inventoryNo,
-                caption: row.productName,
-                price: row.price,
-              })),
-            );
-          }
-          void queryClient.invalidateQueries({ queryKey: ["inventory"] });
-        }}
-      />
+            if (created.length > 0) {
+              setStickers(
+                created.map((row) => ({
+                  number: row.inventoryNo,
+                  caption: row.productName,
+                  price: row.price,
+                })),
+              );
+            }
+            void queryClient.invalidateQueries({ queryKey: ["inventory"] });
+          }}
+        />
+      ) : null}
     </div>
   );
 }
 
 function StockDialog({
-  open,
   item,
+  receivingProductId,
   onOpenChange,
   onSaved,
 }: {
-  open: boolean;
   item: InventoryItem | null;
+  receivingProductId: string | undefined;
   onOpenChange: (open: boolean) => void;
   onSaved: (created: InventoryItem[]) => void;
 }) {
   const [productQuery, setProductQuery] = useState("");
-  const [productId, setProductId] = useState(item?.productId ?? "");
+  const [productId, setProductId] = useState(item?.productId ?? receivingProductId ?? "");
   const [quantity, setQuantity] = useState(item ? String(item.quantity) : "");
   const [supplierName, setSupplierName] = useState("");
   const [supplierBillNo, setSupplierBillNo] = useState("");
   const [cost, setCost] = useState("");
-  const [seen, setSeen] = useState<string | null>(null);
-  const mode = open ? (item?.id ?? "new") : null;
-  if (mode && seen !== mode) {
-    setSeen(mode);
-    setProductQuery("");
-    setProductId(item?.productId ?? "");
-    setQuantity(item ? String(item.quantity) : "");
-    setSupplierName("");
-    setSupplierBillNo("");
-    setCost("");
-  }
+  const initialProduct = useQuery({
+    queryKey: ["products", "receive", receivingProductId],
+    enabled: Boolean(receivingProductId),
+    queryFn: () =>
+      apiFetch<{ products: Product[] }>(`/api/products?productId=${receivingProductId}`),
+  });
   const products = useQuery({
     queryKey: ["products", "picker", productQuery],
-    enabled: open,
+    enabled: !receivingProductId || Boolean(productQuery.trim()),
     queryFn: () => {
       const params = new URLSearchParams();
       params.set("picker", "1");
@@ -579,12 +602,19 @@ function StockDialog({
     },
   });
   const choices = products.data?.products ?? [];
-  const selected = choices.find((product) => product.id === productId);
+  const preselected = initialProduct.data?.products[0];
+  const listing =
+    preselected && !choices.some((product) => product.id === preselected.id)
+      ? [preselected, ...choices]
+      : choices;
+  const selected = listing.find((product) => product.id === productId);
 
   const save = useMutation({
     mutationFn: () => {
       const amount = Number(quantity);
-      if (!productId) throw new Error("Choose a product.");
+      if (!productId || (!item && productId === receivingProductId && !preselected)) {
+        throw new Error("Choose a product.");
+      }
       if (!Number.isFinite(amount)) throw new Error("Enter a quantity.");
       const paid = cost.trim() === "" ? undefined : Number(cost);
       if (!item && paid === undefined) throw new Error("Enter the cost.");
@@ -615,7 +645,7 @@ function StockDialog({
   });
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{item ? "Edit stock" : "Add stock"}</DialogTitle>
@@ -643,7 +673,11 @@ function StockDialog({
           <Field label="Product" id="stock-product">
             <Select {...(productId ? { value: productId } : {})} onValueChange={setProductId}>
               <SelectTrigger id="stock-product">
-                <SelectValue placeholder={products.isLoading ? "Loading…" : "Choose"} />
+                <SelectValue
+                  placeholder={
+                    products.isLoading || initialProduct.isLoading ? "Loading…" : "Choose"
+                  }
+                />
               </SelectTrigger>
               <SelectContent>
                 {item && !choices.some((product) => product.id === item.productId) ? (
@@ -651,7 +685,7 @@ function StockDialog({
                     {item.productCode} · {item.productName}
                   </SelectItem>
                 ) : null}
-                {choices.map((product) => (
+                {listing.map((product) => (
                   <SelectItem key={product.id} value={product.id}>
                     {product.code} · {product.name}
                   </SelectItem>
@@ -659,6 +693,12 @@ function StockDialog({
               </SelectContent>
             </Select>
           </Field>
+          {receivingProductId &&
+          (initialProduct.isError || (initialProduct.data && !preselected)) ? (
+            <p role="alert" className="text-sm text-destructive">
+              This product could not be loaded. Search by code or name to choose another product.
+            </p>
+          ) : null}
           {selected ? (
             <p className="text-xs text-muted-foreground">
               {selected.groupName} · {unitLabel(selected.unit)} · {formatRupees(selected.price)}
@@ -704,7 +744,13 @@ function StockDialog({
             />
           </Field>
           <DialogFooter>
-            <Button type="submit" className="rounded-full" disabled={save.isPending}>
+            <Button
+              type="submit"
+              className="rounded-full"
+              disabled={
+                save.isPending || (!item && productId === receivingProductId && !preselected)
+              }
+            >
               {save.isPending ? "Saving…" : item ? "Save" : "Add stock"}
             </Button>
           </DialogFooter>
