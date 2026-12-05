@@ -238,6 +238,7 @@ function CheckoutForm({
         "dashboard",
         "billable-stitching",
         "stitching-billing",
+        "stitching-orders",
       ]) {
         void client.invalidateQueries({ queryKey: [key] });
       }

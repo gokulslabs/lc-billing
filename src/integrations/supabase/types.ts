@@ -381,6 +381,8 @@ export type Database = {
           description: string | null;
           processes: string[];
           amount: number;
+          checkout_billable: boolean;
+          tailor_id: string | null;
           bag_no: string | null;
           created_at: string;
           customer_id: string;

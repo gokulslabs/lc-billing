@@ -14,7 +14,7 @@ import {
   type StitchingStatus,
 } from "@/lib/stitching";
 import { pageRange, readPage } from "@/lib/paging";
-import type { TailoringBilling } from "@/lib/tailoring-workflow";
+import type { TailoringBilling, TailoringListDetails } from "@/lib/tailoring-workflow";
 import { shopToday } from "@/lib/sales";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
 import { readAll, readIn } from "@/server/read-all";
@@ -101,6 +101,10 @@ stitching.get("/", async (c) => {
   if (month && !/^20\d{2}-(0[1-9]|1[0-2])$/.test(month)) {
     return c.json({ error: "Choose a valid month." }, 400);
   }
+  const exactDate = c.req.query("date") ?? "";
+  if (exactDate && !/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(exactDate)) {
+    return c.json({ error: "Choose a valid date." }, 400);
+  }
   const dateColumn = c.req.query("dateBy") === "due" ? "delivery_on" : "ordered_on";
   const sortRelation =
     sort === "customer" ? "customers" : sort === "product" ? "stitching_products" : null;
@@ -142,11 +146,13 @@ stitching.get("/", async (c) => {
               : status
                 ? ranked.eq("status", status)
                 : ranked;
-    const filtered = month
-      ? matched
-          .gte(dateColumn, month + "-01")
-          .lt(dateColumn, plusDays(month + "-28", 4).slice(0, 7) + "-01")
-      : matched;
+    const filtered = exactDate
+      ? matched.eq(dateColumn, exactDate)
+      : month
+        ? matched
+            .gte(dateColumn, month + "-01")
+            .lt(dateColumn, plusDays(month + "-28", 4).slice(0, 7) + "-01")
+        : matched;
     const searched = !safe
       ? filtered
       : customerIds.length > 0
@@ -189,12 +195,71 @@ stitching.get("/", async (c) => {
   const named = await withNames(rows);
   if (!named) return c.json({ error: "Could not load orders." }, 500);
   const measurements = new Map<string, StitchingMeasurement[]>();
+  const details =
+    c.req.query("details") === "1" ? await tailoringListDetails(rows.map(({ id }) => id)) : null;
   return c.json({
     orders: rows.map((row) => toOrder(row, named.customers, named.products, measurements)),
+    details,
     total: count ?? rows.length,
     page,
   });
 });
+
+async function tailoringListDetails(
+  ids: string[],
+): Promise<Record<string, TailoringListDetails> | null> {
+  if (!ids.length) return {};
+  const [orders, lines] = await Promise.all([
+    supabaseAdmin.from("stitching_orders").select("id,tailor_id,checkout_billable").in("id", ids),
+    readIn<{ invoice_id: string; stitching_order_id: string | null }>(ids, (chunk, from, to) =>
+      supabaseAdmin
+        .from("invoice_lines")
+        .select("invoice_id,stitching_order_id")
+        .in("stitching_order_id", chunk)
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+  if (orders.error || !lines) return null;
+  const tailorIds = [
+    ...new Set(orders.data.flatMap(({ tailor_id }) => (tailor_id ? [tailor_id] : []))),
+  ];
+  const [staff, bills] = await Promise.all([
+    tailorIds.length
+      ? supabaseAdmin.from("employees").select("id,full_name").in("id", tailorIds)
+      : { data: [], error: null },
+    readIn<{ id: string; bill_no: string }>(
+      lines.map(({ invoice_id }) => invoice_id),
+      (chunk, from, to) =>
+        supabaseAdmin
+          .from("invoices")
+          .select("id,bill_no")
+          .in("id", chunk)
+          .neq("status", "cancelled")
+          .order("id")
+          .range(from, to),
+    ),
+  ]);
+  if (staff.error || !bills) return null;
+  const names = new Map(staff.data.map(({ id, full_name }) => [id, full_name]));
+  const byBill = new Map(bills.map(({ id, bill_no }) => [id, { id, billNo: bill_no }]));
+  const byOrder = new Map(
+    lines.flatMap((line) => {
+      const bill = byBill.get(line.invoice_id);
+      return bill && line.stitching_order_id ? [[line.stitching_order_id, bill] as const] : [];
+    }),
+  );
+  return Object.fromEntries(
+    orders.data.map((order) => [
+      order.id,
+      {
+        tailorName: names.get(order.tailor_id ?? "") ?? null,
+        billingEnabled: order.checkout_billable,
+        bill: byOrder.get(order.id) ?? null,
+      },
+    ]),
+  );
+}
 
 stitching.post("/", async (c) => {
   const parsed = await readOrder(c);

@@ -7,6 +7,7 @@ import {
   UNRECORDED_NAME,
   zodMessage,
   type Customer,
+  type CustomerActivity,
   type CustomerBill,
   type CustomerOrder,
 } from "@/lib/customers";
@@ -87,12 +88,70 @@ customers.get("/", async (c) => {
     : ranked;
   const { data, error, count } = await filtered.range(from, to);
   if (error) return c.json({ error: "Could not load customers." }, 500);
-  return c.json({
-    customers: ((data ?? []) as CustomerRow[]).map(toCustomer),
-    total: count ?? 0,
-    page,
-  });
+  const rows = ((data ?? []) as CustomerRow[]).map(toCustomer);
+  const activity =
+    c.req.query("activity") === "1" && !picker
+      ? await customerActivity(rows.map(({ id }) => id))
+      : null;
+  return c.json({ customers: rows, total: count ?? 0, page, activity });
 });
+
+async function customerActivity(ids: string[]): Promise<Record<string, CustomerActivity> | null> {
+  const [bills, orders] = await Promise.all([
+    readIn<{ id: string; customer_id: string; billed_on: string }>(ids, (chunk, from, to) =>
+      supabaseAdmin
+        .from("invoices")
+        .select("id, customer_id, billed_on")
+        .in("customer_id", chunk)
+        .not("status", "in", "(draft,cancelled)")
+        .order("id")
+        .range(from, to),
+    ),
+    readIn<{ customer_id: string; status: string }>(ids, (chunk, from, to) =>
+      supabaseAdmin
+        .from("stitching_orders")
+        .select("customer_id, status")
+        .in("customer_id", chunk)
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+  if (!bills || !orders) return null;
+  const amounts = await readIn(
+    bills.map(({ id }) => id),
+    (chunk, from, to) => supabaseAdmin.rpc("shop_bill_amounts", { p_ids: chunk }).range(from, to),
+  );
+  if (!amounts) return null;
+  const totals = new Map(
+    amounts.map(({ invoice_id, net }) => [invoice_id, Math.round(Number(net) * 100)]),
+  );
+  const result: Record<string, CustomerActivity> = Object.fromEntries(
+    ids.map((id) => [
+      id,
+      { purchaseDays: 0, billed: 0, lastPurchase: null, orderCount: 0, openOrders: 0 },
+    ]),
+  );
+  const purchaseDays = new Map<string, Set<string>>();
+  for (const bill of bills) {
+    const entry = result[bill.customer_id];
+    if (!entry) continue;
+    const days = purchaseDays.get(bill.customer_id) ?? new Set<string>();
+    days.add(bill.billed_on);
+    purchaseDays.set(bill.customer_id, days);
+    entry.purchaseDays = days.size;
+    entry.billed += totals.get(bill.id) ?? 0;
+    if (!entry.lastPurchase || bill.billed_on > entry.lastPurchase)
+      entry.lastPurchase = bill.billed_on;
+  }
+  for (const order of orders) {
+    const entry = result[order.customer_id];
+    if (!entry) continue;
+    entry.orderCount += 1;
+    if (["PENDING", "TRIAL", "READY"].includes(order.status)) entry.openOrders += 1;
+  }
+  for (const entry of Object.values(result)) entry.billed /= 100;
+  return result;
+}
 
 customers.get("/:id/measurement-cards", async (c) => {
   const id = c.req.param("id");

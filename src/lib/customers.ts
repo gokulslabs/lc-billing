@@ -8,6 +8,14 @@ export type Customer = {
   bookNo: string | null;
 };
 
+export type CustomerActivity = {
+  purchaseDays: number;
+  billed: number;
+  lastPurchase: string | null;
+  orderCount: number;
+  openOrders: number;
+};
+
 export type CustomerBillLine = {
   inventoryNo: string;
   productName: string;

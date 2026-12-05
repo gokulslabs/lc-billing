@@ -20,3 +20,9 @@ export type TailoringBilling = {
   bill: { id: string; billNo: string; status: string; amount: number } | null;
 };
 export type BillableStitching = { id: string; orderNo: string; garment: string; amount: number };
+
+export type TailoringListDetails = {
+  tailorName: string | null;
+  billingEnabled: boolean;
+  bill: { id: string; billNo: string } | null;
+};
