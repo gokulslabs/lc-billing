@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { blankToNull } from "@/lib/customers";
 import {
@@ -13,6 +14,7 @@ import {
   type StitchingStatus,
 } from "@/lib/stitching";
 import { pageRange, readPage } from "@/lib/paging";
+import type { TailoringBilling } from "@/lib/tailoring-workflow";
 import { shopToday } from "@/lib/sales";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
 import { readAll, readIn } from "@/server/read-all";
@@ -52,6 +54,37 @@ stitching.get("/products", async (c) => {
   const products = await loadProducts();
   if (!products) return c.json({ error: "Could not load garments." }, 500);
   return c.json({ products });
+});
+
+stitching.get("/tailors", async (c) => {
+  const { data, error } = await supabaseAdmin
+    .from("employees")
+    .select("id, full_name")
+    .eq("department", "TAILORING")
+    .order("full_name");
+  if (error) return c.json({ error: "Could not load tailors." }, 500);
+  return c.json({ tailors: data.map(({ id, full_name }) => ({ id, name: full_name })) });
+});
+
+stitching.get("/billable", async (c) => {
+  const customer = z.uuid().safeParse(c.req.query("customerId"));
+  if (!customer.success) return c.json({ error: "Choose a customer." }, 400);
+  const { data, error } = await supabaseAdmin.rpc("shop_billable_stitching", {
+    p_customer_id: customer.data,
+    p_query: c.req.query("q")?.trim().slice(0, 60) ?? "",
+  });
+  if (error?.code === "PGRST202") return c.json({ available: false, orders: [] });
+  if (error) return c.json({ error: "Could not load unbilled orders." }, 500);
+  return c.json({ available: true, orders: data ?? [] });
+});
+
+stitching.get("/:id/billing", async (c) => {
+  const { data, error } = await supabaseAdmin.rpc("shop_stitching_billing", {
+    p_order_id: c.req.param("id"),
+  });
+  if (error?.code === "PGRST202") return c.json({ billing: null });
+  if (error) return c.json({ error: "Could not load order billing." }, 500);
+  return c.json({ billing: data as unknown as TailoringBilling | null });
 });
 
 stitching.get("/", async (c) => {
@@ -167,10 +200,11 @@ stitching.post("/", async (c) => {
   const parsed = await readOrder(c);
   if ("error" in parsed) return c.json({ error: parsed.error }, parsed.status);
   const request = stitchingSaveArgs(null, parsed);
-  let saved = await supabaseAdmin.rpc("shop_save_stitching_order", request);
+  let saved = await saveOrder(request);
   if (saved.error?.code === "23505") {
-    saved = await supabaseAdmin.rpc("shop_save_stitching_order", request);
+    saved = await saveOrder(request);
   }
+  if (saved.error?.code === "PT409") return c.json({ error: saved.error.message }, 409);
   if (saved.error || !saved.data) return c.json({ error: "Could not save the order." }, 500);
   const order = await loadOrder(saved.data);
   if (!order) return c.json({ error: "Order was saved but could not be loaded." }, 500);
@@ -203,10 +237,8 @@ stitching.patch("/:id", async (c) => {
   const id = c.req.param("id");
   const parsed = await readOrder(c);
   if ("error" in parsed) return c.json({ error: parsed.error }, parsed.status);
-  const { data, error } = await supabaseAdmin.rpc(
-    "shop_save_stitching_order",
-    stitchingSaveArgs(id, parsed),
-  );
+  const { data, error } = await saveOrder(stitchingSaveArgs(id, parsed));
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
   if (error) return c.json({ error: "Could not update the order." }, 500);
   if (!data) return c.json({ error: "Order not found." }, 404);
   const order = await loadOrder(id);
@@ -219,6 +251,8 @@ stitching.delete("/:id", async (c) => {
     .from("stitching_orders")
     .delete()
     .eq("id", c.req.param("id"));
+  if (error?.code === "23503")
+    return c.json({ error: "This order has invoice history and cannot be deleted." }, 409);
   if (error) return c.json({ error: "Could not remove the order." }, 500);
   return c.json({ ok: true });
 });
@@ -366,6 +400,12 @@ async function loadMeasurements(
   return grouped;
 }
 
+function saveOrder(request: ReturnType<typeof stitchingSaveArgs>) {
+  return request.p_order.tailor_id === undefined
+    ? supabaseAdmin.rpc("shop_save_stitching_order", request)
+    : supabaseAdmin.rpc("shop_save_stitching_assignment", request);
+}
+
 function stitchingSaveArgs(
   id: string | null,
   parsed: Exclude<Awaited<ReturnType<typeof readOrder>>, { error: string }>,
@@ -383,6 +423,7 @@ function stitchingSaveArgs(
       amount: input.amount,
       ...(input.description !== undefined ? { description: input.description } : {}),
       ...(input.processes !== undefined ? { processes: input.processes } : {}),
+      ...(input.tailorId !== undefined ? { tailor_id: input.tailorId } : {}),
     },
     p_measurements: measurements.map(({ label, value }) => ({ label, value })),
   };

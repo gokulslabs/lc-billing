@@ -11,8 +11,9 @@ import {
   type CustomerHistory,
   type CustomerMeasurementCard,
 } from "@/lib/customers";
+import { formatRupees } from "@/lib/products";
 import type { StitchingProcess } from "@/lib/settings";
-import { NEW_COUNTER_FROM } from "@/lib/sales";
+import { billStatusLabel, NEW_COUNTER_FROM } from "@/lib/sales";
 import {
   STITCHING_STATUSES,
   STITCHING_DESCRIPTIONS,
@@ -22,6 +23,8 @@ import {
   type StitchingStatus,
   measurementWhatsAppUrl,
 } from "@/lib/stitching";
+import { useFamilyMeasurements } from "@/hooks/use-family-measurements";
+import type { TailorOption, TailoringBilling } from "@/lib/tailoring-workflow";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import {
   escapePrint,
@@ -66,7 +69,7 @@ function StitchingPage() {
   const [orderId, setOrderId] = useState<string | "new" | null>(() =>
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("order") : null,
   );
-  const [initialCustomerId] = useState(() =>
+  const [initialCustomerId, setInitialCustomerId] = useState(() =>
     new URLSearchParams(window.location.search).get("customer"),
   );
   return (
@@ -89,9 +92,14 @@ function StitchingPage() {
                 search.size ? `?${search}` : "/admin/stitching",
               );
             }
+            setInitialCustomerId(null);
             setOrderId(null);
           }}
-          onCreated={setOrderId}
+          onCreated={(id) => {
+            const pathname = `/admin/stitching?order=${encodeURIComponent(id)}`;
+            window.history.replaceState(window.history.state, "", pathname);
+            setOrderId(id);
+          }}
         />
       ) : null}
     </>
@@ -586,6 +594,22 @@ function OrderScreen({
     enabled: Boolean(id),
     queryFn: () => apiFetch<{ order: StitchingOrder }>(`/api/stitching-orders/${id}`),
   });
+  const workflow = useQuery({
+    queryKey: ["stitching-billing", id],
+    enabled: Boolean(id),
+    queryFn: () =>
+      apiFetch<{ billing: TailoringBilling | null }>(`/api/stitching-orders/${id}/billing`),
+  });
+  const billing = workflow.data?.billing;
+  const tailors = useQuery({
+    queryKey: ["tailor-options"],
+    queryFn: () => apiFetch<{ tailors: TailorOption[] }>("/api/stitching-orders/tailors"),
+  });
+  const [assignmentOverride, setAssignmentOverride] = useState<string | null | undefined>(
+    undefined,
+  );
+  const tailorId =
+    assignmentOverride === undefined ? (billing?.tailorId ?? null) : assignmentOverride;
   const order = existing.data?.order;
   const processOptions = useQuery({
     queryKey: ["settings"],
@@ -639,6 +663,9 @@ function OrderScreen({
         `/api/customers/${customerId}/measurement-cards`,
       ),
   });
+  const family = useFamilyMeasurements(customerId);
+  const availableProfiles =
+    family.data?.profiles.filter((profile) => profile.productId === productId) ?? [];
   const reusable = cards.data?.cards.find((card) => card.productId === productId);
   function printCopy(next: "customer" | "office") {
     if (!order) return;
@@ -669,7 +696,10 @@ function OrderScreen({
       description !== "" ||
       processes.length > 0 ||
       measurements.some((row) => row.label.trim().length > 0 || row.value.trim().length > 0);
-  useUnsavedWork(id ? `stitch-${id}` : "stitch-new", orderDirty);
+  useUnsavedWork(
+    id ? `stitch-${id}` : "stitch-new",
+    orderDirty || assignmentOverride !== undefined,
+  );
   const mode = id ?? "new";
   if (order && seen !== order.id) {
     setSeen(order.id);
@@ -713,6 +743,7 @@ function OrderScreen({
         description: description || null,
         processes,
         measurements,
+        ...(assignmentOverride !== undefined ? { tailorId: assignmentOverride } : {}),
       });
       if (id)
         return apiFetch<{ order: StitchingOrder }>(`/api/stitching-orders/${id}`, {
@@ -723,8 +754,16 @@ function OrderScreen({
     },
     onSuccess: (result) => {
       toast.success(id ? "Order updated." : "Order added.");
+      if (assignmentOverride !== undefined && billing) {
+        queryClient.setQueryData(["stitching-billing", id], {
+          billing: { ...billing, tailorId: assignmentOverride },
+        });
+      }
+      setAssignmentOverride(undefined);
       void queryClient.invalidateQueries({ queryKey: ["stitching-orders"] });
       void queryClient.invalidateQueries({ queryKey: ["stitching-order", result.order.id] });
+      void queryClient.invalidateQueries({ queryKey: ["stitching-billing", result.order.id] });
+      void queryClient.invalidateQueries({ queryKey: ["billable-stitching"] });
       if (!id) onCreated(result.order.id);
     },
     onError: (error: Error) => toast.error(error.message),
@@ -739,6 +778,23 @@ function OrderScreen({
     },
     onError: (error: Error) => toast.error(error.message),
   });
+
+  function copyMeasurements(previous: StitchingMeasurement[]) {
+    if (
+      measurements.some((row) => row.value.trim()) &&
+      !window.confirm("Replace the measurement values entered on this order?")
+    )
+      return;
+    const key = (label: string) => label.trim().toLowerCase();
+    const prior = new Map(previous.map(({ label, value }) => [key(label), value]));
+    const currentFields = new Set(measurements.map(({ label }) => key(label)));
+    setMeasurements([
+      ...measurements
+        .filter(({ label }) => prior.has(key(label)))
+        .map(({ label }) => ({ label, value: prior.get(key(label)) ?? "" })),
+      ...previous.filter(({ label }) => !currentFields.has(key(label))),
+    ]);
+  }
 
   function chooseProduct(nextId: string) {
     if (nextId === productId) return;
@@ -806,6 +862,40 @@ function OrderScreen({
           Measurements stay as written, including values such as 36+4.
         </p>
       </div>
+      {order && billing ? (
+        <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-card p-4">
+          <div>
+            <h2 className="font-semibold">Billing</h2>
+            <p className="text-sm text-muted-foreground">
+              {billing.bill
+                ? `Billed on ${billing.bill.billNo} · ${formatRupees(billing.bill.amount)} · Invoice ${billStatusLabel(billing.bill.status).toLowerCase()}`
+                : billing.billingEnabled
+                  ? order.amount > 0
+                    ? "Unbilled"
+                    : "Save a charge before billing this order."
+                  : "Imported or existing order. Review its billing history before charging again."}
+            </p>
+          </div>
+          {billing.bill ? (
+            <Button asChild variant="outline">
+              <a href={`/admin/sales?bill=${encodeURIComponent(billing.bill.id)}`}>Open invoice</a>
+            </Button>
+          ) : billing.billingEnabled && order.amount > 0 ? (
+            <Button asChild>
+              <a
+                href={`/admin/sales?${new URLSearchParams({ view: "new", customer: order.customerId, stitching: order.orderNo })}`}
+              >
+                Add to invoice
+              </a>
+            </Button>
+          ) : null}
+        </section>
+      ) : null}
+      {workflow.error ? (
+        <p role="alert" className="text-sm text-destructive">
+          {workflow.error.message}
+        </p>
+      ) : null}
       {existing.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
       <form
         className="space-y-4"
@@ -935,6 +1025,7 @@ function OrderScreen({
           <Field label="Amount" id="stitch-amount">
             <Input
               id="stitch-amount"
+              readOnly={Boolean(billing?.bill)}
               value={amount}
               onChange={(event) => setAmount(event.target.value)}
               required
@@ -972,6 +1063,35 @@ function OrderScreen({
             </SelectContent>
           </Select>
         </Field>
+        <Field label="Assigned tailor (optional)" id="stitch-tailor">
+          <select
+            id="stitch-tailor"
+            className="block h-9 w-full rounded-md border bg-background px-2"
+            value={tailorId ?? ""}
+            disabled={tailors.isPending || tailors.isError || save.isPending}
+            onChange={(event) => setAssignmentOverride(event.target.value || null)}
+          >
+            <option value="">Unassigned</option>
+            {tailorId && !tailors.data?.tailors.some(({ id }) => id === tailorId) ? (
+              <option value={tailorId}>Previously assigned tailor</option>
+            ) : null}
+            {tailors.data?.tailors.map(({ id, name }) => (
+              <option key={id} value={id}>
+                {name}
+              </option>
+            ))}
+          </select>
+          {tailors.data?.tailors.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              Add someone to the Tailoring department in Team to assign orders.
+            </p>
+          ) : null}
+          {tailors.error ? (
+            <p role="alert" className="text-sm text-destructive">
+              {tailors.error.message}
+            </p>
+          ) : null}
+        </Field>
         <fieldset className="space-y-2">
           <legend className="text-lg font-semibold">Process</legend>
           {processOptions.isLoading ? <p>Loading processes…</p> : null}
@@ -993,6 +1113,24 @@ function OrderScreen({
           ))}
         </fieldset>
         <div className="space-y-3">
+          {availableProfiles.length ? (
+            <section className="space-y-2 rounded-lg border bg-card p-3">
+              <h3 className="text-sm font-semibold">Family measurement cards</h3>
+              <div className="flex flex-wrap gap-2">
+                {availableProfiles.map((profile) => (
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    key={profile.id}
+                    onClick={() => copyMeasurements(profile.measurements)}
+                  >
+                    Use {profile.personName}'s measurements
+                  </Button>
+                ))}
+              </div>
+            </section>
+          ) : null}
           {reusable ? (
             <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3">
               <p className="text-sm">Previous measurements from order {reusable.orderNo}</p>
@@ -1000,33 +1138,7 @@ function OrderScreen({
                 type="button"
                 variant="outline"
                 size="sm"
-                onClick={() => {
-                  if (
-                    measurements.some((row) => row.value.trim()) &&
-                    !window.confirm("Replace the measurement values entered on this order?")
-                  )
-                    return;
-                  const prior = new Map(
-                    reusable.measurements.map(({ label, value }) => [
-                      label.trim().toLowerCase(),
-                      value,
-                    ]),
-                  );
-                  const currentFields = new Set(
-                    measurements.map(({ label }) => label.trim().toLowerCase()),
-                  );
-                  setMeasurements([
-                    ...measurements
-                      .filter(({ label }) => label.trim())
-                      .map(({ label }) => ({
-                        label,
-                        value: prior.get(label.trim().toLowerCase()) ?? "",
-                      })),
-                    ...reusable.measurements.filter(
-                      ({ label }) => !currentFields.has(label.trim().toLowerCase()),
-                    ),
-                  ]);
-                }}
+                onClick={() => copyMeasurements(reusable.measurements)}
               >
                 Use previous measurements
               </Button>

@@ -6,6 +6,7 @@ import {
   UNRECORDED_BILL_ERROR,
   UNRECORDED_NAME,
 } from "@/lib/customers";
+import { TAILORING_SERVICE_PRODUCT } from "@/lib/tailoring-workflow";
 import { checkoutSchema } from "@/lib/checkout";
 import { quantityForUnit } from "@/lib/inventory";
 import type { Unit } from "@/lib/products";
@@ -355,7 +356,8 @@ sales.get("/", async (c) => {
 sales.post("/checkout", async (c) => {
   const parsed = checkoutSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
-  const { idempotencyKey, ...checkout } = parsed.data;
+  const { idempotencyKey, tailoring, ...regularCheckout } = parsed.data;
+  const checkout = tailoring?.length ? { ...regularCheckout, tailoring } : regularCheckout;
   const { data: invoiceId, error } = await supabaseAdmin.rpc("shop_checkout_invoice", {
     p_key: idempotencyKey,
     p_hash: requestHash([JSON.stringify(checkout)]),
@@ -466,6 +468,7 @@ sales.post("/:id/customer", async (c) => {
     .from("invoices")
     .update({ customer_id: customer.id })
     .eq("id", invoice.id);
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
   if (error) return c.json({ error: "Could not attach the customer." }, 500);
   const detail = await loadDetail(invoice.id);
   if ("error" in detail) return c.json({ error: detail.error }, detail.status);
@@ -834,11 +837,21 @@ async function loadDetail(
   );
   const stock = await stockStatus(stockIds);
   if (!stock) return { error: "Could not load stock.", status: 500 };
+  const tailoringLinks = lineRows.some((row) => row.product_id === TAILORING_SERVICE_PRODUCT)
+    ? await supabaseAdmin
+        .from("invoice_lines")
+        .select("id, stitching_order_id")
+        .eq("invoice_id", id)
+        .not("stitching_order_id", "is", null)
+    : { data: [], error: null };
+  if (tailoringLinks.error) return { error: "Could not load tailoring links.", status: 500 };
+  const linkedOrders = new Map(tailoringLinks.data.map((row) => [row.id, row.stitching_order_id]));
   const mapped = lineRows.flatMap((row) => {
     const product = products.get(row.product_id);
     if (!product) return [];
     const status = row.inventory_item_id ? (stock.get(row.inventory_item_id) ?? "—") : "—";
-    return [toLine(row, product, status)];
+    const stitchingOrderId = linkedOrders.get(row.id);
+    return [{ ...toLine(row, product, status), ...(stitchingOrderId ? { stitchingOrderId } : {}) }];
   });
   const paymentRows = ((payments.data ?? []) as PaymentRow[]).map(toPayment);
   const total = round2(mapped.reduce((sum, line) => sum + line.amount, 0));

@@ -68,6 +68,7 @@ export const stitchingOrderSchema = z.object({
   measurements: z.array(measurementSchema).max(40, "Too many measurements."),
   description: z.enum(STITCHING_DESCRIPTIONS).nullable().optional(),
   processes: z.array(z.string().trim().min(1).max(40)).max(100).optional(),
+  tailorId: z.string().uuid().nullable().optional(),
 });
 
 export type StitchingOrderInput = z.infer<typeof stitchingOrderSchema>;

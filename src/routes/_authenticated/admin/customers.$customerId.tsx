@@ -9,6 +9,7 @@ import {
 } from "@/lib/customers";
 import { formatRupees } from "@/lib/products";
 import { billStatusLabel } from "@/lib/sales";
+import { FamilyMeasurements } from "@/components/app/FamilyMeasurements";
 import { ListFooter } from "@/components/app/ListFooter";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { DeskTable, PhoneCard, PhoneCards } from "@/components/app/PhoneList";
@@ -148,6 +149,7 @@ function CustomerHistoryPage() {
             <Summary label="Collected" value={formatRupees(data.collected)} />
             <Summary label="Stitching" value={String(data.orderTotal)} />
           </div>
+          <FamilyMeasurements key={customerId} customerId={customerId} />
           <section className="space-y-3">
             <h2 className="font-semibold">Measurements on file</h2>
             <p className="text-sm text-muted-foreground">

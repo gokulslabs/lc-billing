@@ -1,4 +1,5 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { TAILORING_SERVICE_GROUP, TAILORING_SERVICE_PRODUCT } from "@/lib/tailoring-workflow";
 import { readAll } from "@/server/read-all";
 
 export type CatalogueGroup = {
@@ -78,6 +79,7 @@ async function loadCatalogue(): Promise<{
       supabaseAdmin
         .from("product_groups")
         .select("id, name, code, discount_percent")
+        .neq("id", TAILORING_SERVICE_GROUP)
         .order("id")
         .range(from, to),
     ),
@@ -85,6 +87,7 @@ async function loadCatalogue(): Promise<{
       supabaseAdmin
         .from("products")
         .select("id, group_id, code, name, unit, price")
+        .neq("id", TAILORING_SERVICE_PRODUCT)
         .order("id")
         .range(from, to),
     ),

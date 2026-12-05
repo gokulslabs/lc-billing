@@ -92,6 +92,7 @@ function SalesPage() {
     return (
       <InvoiceCheckout
         customerId={search?.get("customer") ?? null}
+        stitchingNo={search?.get("stitching") ?? null}
         onBack={backToList}
         onCreated={(id) => {
           window.history.replaceState(
@@ -677,7 +678,18 @@ function BillScreen({
           {invoice.lines.map((line, index) => (
             <TableRow key={line.id}>
               {newEntry ? <TableCell>{index + 1}</TableCell> : null}
-              <TableCell className="font-medium">{line.inventoryNo}</TableCell>
+              <TableCell className="font-medium">
+                {line.stitchingOrderId ? (
+                  <a
+                    className="text-primary hover:underline"
+                    href={`/admin/stitching?order=${encodeURIComponent(line.stitchingOrderId)}`}
+                  >
+                    Order {line.inventoryNo}
+                  </a>
+                ) : (
+                  line.inventoryNo
+                )}
+              </TableCell>
               <TableCell>{line.productCode}</TableCell>
               <TableCell>{line.groupName}</TableCell>
               <TableCell>{line.productName}</TableCell>
@@ -755,7 +767,9 @@ function BillScreen({
                 {invoice.billedOn} · {billStatusLabel(invoice.status)}
               </p>
             ) : null}
-            {invoice && invoice.status !== "cancelled" ? (
+            {invoice &&
+            invoice.status !== "cancelled" &&
+            !invoice.lines.some((line) => line.stitchingOrderId) ? (
               <ChangeBillCustomer invoice={invoice} onSaved={refresh} />
             ) : null}
           </div>

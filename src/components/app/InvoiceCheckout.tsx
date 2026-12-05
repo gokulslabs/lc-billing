@@ -10,6 +10,7 @@ import { isUnrecordedName, type Customer, type CustomerHistory } from "@/lib/cus
 import { quantityForUnit } from "@/lib/inventory";
 import { formatRupees } from "@/lib/products";
 import { lineAmount, paymentModeLabel } from "@/lib/sales";
+import type { BillableStitching } from "@/lib/tailoring-workflow";
 import { useAuth } from "@/hooks/use-auth";
 import { useUnsavedWork } from "@/hooks/use-unsaved-work";
 
@@ -26,6 +27,17 @@ const draftSchema = z.object({
   customer: checkoutSchema.shape.customer.nullable(),
   customerLabel: z.string(),
   items: z.array(checkoutItem).max(100),
+  tailoring: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        orderNo: z.string(),
+        garment: z.string(),
+        amount: z.number().positive(),
+      }),
+    )
+    .max(100)
+    .default([]),
   discountKind: z.enum(["flat", "percent"]),
   discount: z.string(),
   paymentMode: z.enum([...CHECKOUT_PAYMENT_MODES, "DUE"]),
@@ -50,6 +62,7 @@ function newDraft(): Draft {
     customer: null,
     customerLabel: "",
     items: [],
+    tailoring: [],
     discountKind: "flat",
     discount: "",
     paymentMode: "CASH",
@@ -67,7 +80,12 @@ function restoreDraft(storageKey: string) {
   return newDraft();
 }
 
-type Props = { onCreated: (id: string) => void; onBack: () => void; customerId: string | null };
+type Props = {
+  onCreated: (id: string) => void;
+  onBack: () => void;
+  customerId: string | null;
+  stitchingNo: string | null;
+};
 
 export function InvoiceCheckout(props: Props) {
   const { user } = useAuth();
@@ -81,10 +99,13 @@ function CheckoutForm({
   onCreated,
   onBack,
   customerId,
+  stitchingNo,
 }: Props & { storageKey: string }) {
   const [draft, setDraft] = useState(() => restoreDraft(storageKey));
   const [storageProblem, setStorageProblem] = useState(false);
   const [search, setSearch] = useState("");
+  const [stitchSearch, setStitchSearch] = useState(stitchingNo ?? "");
+  const [showTailoring, setShowTailoring] = useState(Boolean(stitchingNo));
   const [inventoryNo, setInventoryNo] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [lookingUp, setLookingUp] = useState(false);
@@ -145,7 +166,8 @@ function CheckoutForm({
     inventoryNo.trim() === code && !stockQuery.isError ? stockQuery.data?.preview : undefined;
 
   const gross = roundMoney(
-    draft.items.reduce((sum, item) => sum + lineAmount(item.quantity, item.rate), 0),
+    draft.items.reduce((sum, item) => sum + lineAmount(item.quantity, item.rate), 0) +
+      draft.tailoring.reduce((sum, order) => sum + order.amount, 0),
   );
   const discountInput = Number(draft.discount);
   const discount = roundMoney(
@@ -167,6 +189,34 @@ function CheckoutForm({
         ? suggested.data?.customer.name
         : "");
 
+  const billableCustomer = readyCustomer?.kind === "existing" ? readyCustomer.id : "";
+  const tailoringQuery = useDeferredValue(stitchSearch.trim());
+  const unbilled = useQuery({
+    queryKey: ["billable-stitching", billableCustomer, tailoringQuery],
+    enabled: showTailoring && Boolean(billableCustomer),
+    queryFn: () =>
+      apiFetch<{ available: boolean; orders: BillableStitching[] }>(
+        `/api/stitching-orders/billable?${new URLSearchParams({ customerId: billableCustomer, q: tailoringQuery })}`,
+      ),
+  });
+
+  function chooseCustomer(customer: NonNullable<Draft["customer"]>, label: string) {
+    const same = customer.kind === "existing" && customer.id === billableCustomer;
+    if (
+      !same &&
+      draft.tailoring.length &&
+      !window.confirm("Remove the tailoring orders from this invoice and change the customer?")
+    )
+      return false;
+    update((current) => ({
+      ...current,
+      customer,
+      customerLabel: label,
+      tailoring: same ? current.tailoring : [],
+    }));
+    return true;
+  }
+
   const confirm = useMutation({
     mutationFn: (body: Checkout) =>
       apiFetch<{ invoiceId: string }>("/api/invoices/checkout", {
@@ -186,6 +236,8 @@ function CheckoutForm({
         "report-analytics",
         "store-overview",
         "dashboard",
+        "billable-stitching",
+        "stitching-billing",
       ]) {
         void client.invalidateQueries({ queryKey: [key] });
       }
@@ -235,7 +287,7 @@ function CheckoutForm({
       setItemError("The product or rate changed. Remove the earlier line before scanning again.");
       return;
     }
-    if (!existing && draft.items.length >= 100) {
+    if (!existing && draft.items.length + draft.tailoring.length >= 100) {
       setItemError("Use at most 100 items per invoice.");
       return;
     }
@@ -277,6 +329,7 @@ function CheckoutForm({
     const parsed = checkoutSchema.safeParse({
       customer: readyCustomer,
       lines: draft.items,
+      tailoring: draft.tailoring.map(({ id, amount }) => ({ orderId: id, rate: amount })),
       discount,
       total,
       received,
@@ -333,13 +386,7 @@ function CheckoutForm({
               <Button
                 type="button"
                 variant={readyCustomer?.kind === "walk-in" ? "secondary" : "outline"}
-                onClick={() =>
-                  update((current) => ({
-                    ...current,
-                    customer: { kind: "walk-in" },
-                    customerLabel: "Walk-in customer",
-                  }))
-                }
+                onClick={() => chooseCustomer({ kind: "walk-in" }, "Walk-in customer")}
               >
                 Walk-in
               </Button>
@@ -347,16 +394,27 @@ function CheckoutForm({
                 type="button"
                 variant={newCustomer ? "secondary" : "outline"}
                 onClick={() =>
-                  update((current) => ({
-                    ...current,
-                    customer: { kind: "new", name: "", phone: "", address: "" },
-                    customerLabel: "",
-                  }))
+                  chooseCustomer({ kind: "new", name: "", phone: "", address: "" }, "")
                 }
               >
                 Add separate customer card
               </Button>
             </div>
+            {suggested.data &&
+            suggested.data.customer.id !== billableCustomer &&
+            !isUnrecordedName(suggested.data.customer.name) ? (
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                onClick={() => {
+                  const linked = suggested.data.customer;
+                  chooseCustomer({ kind: "existing", id: linked.id }, linked.name);
+                }}
+              >
+                Use linked customer · {suggested.data.customer.name}
+              </Button>
+            ) : null}
             {newCustomer ? (
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="space-y-1 text-sm">
@@ -431,11 +489,8 @@ function CheckoutForm({
                         variant="ghost"
                         className="h-auto w-full justify-start whitespace-normal text-left"
                         onClick={() => {
-                          update((current) => ({
-                            ...current,
-                            customer: { kind: "existing", id: customer.id },
-                            customerLabel: customer.name,
-                          }));
+                          if (!chooseCustomer({ kind: "existing", id: customer.id }, customer.name))
+                            return;
                           setSearch("");
                           inventoryInput.current?.focus();
                         }}
@@ -555,9 +610,126 @@ function CheckoutForm({
                   </li>
                 ))}
               </ul>
-            ) : (
+            ) : draft.tailoring.length ? null : (
               <p className="text-sm text-muted-foreground">No items added yet.</p>
             )}
+            <div className="border-t pt-3 space-y-3">
+              <Button
+                type="button"
+                variant="outline"
+                aria-expanded={showTailoring}
+                onClick={() => setShowTailoring(!showTailoring)}
+              >
+                {showTailoring ? "Close tailoring lookup" : "Add tailoring order"}
+              </Button>
+              {showTailoring ? (
+                !billableCustomer ? (
+                  <p className="text-sm text-muted-foreground">
+                    Choose the customer on the tailoring order first.
+                  </p>
+                ) : (
+                  <div className="space-y-2">
+                    <label className="block space-y-1 text-sm">
+                      Find an unbilled tailoring order
+                      <Input
+                        value={stitchSearch}
+                        onChange={(event) => setStitchSearch(event.target.value)}
+                        placeholder="Order number"
+                      />
+                    </label>
+                    {unbilled.isPending ? (
+                      <p role="status" className="text-sm">
+                        Looking up tailoring orders…
+                      </p>
+                    ) : null}
+                    {unbilled.error ? (
+                      <p role="alert" className="text-sm text-destructive">
+                        {unbilled.error.message}
+                      </p>
+                    ) : null}
+                    {unbilled.data?.available === false ? (
+                      <p className="text-sm text-muted-foreground">
+                        Tailoring billing needs the database update.
+                      </p>
+                    ) : null}
+                    {unbilled.data?.available ? (
+                      <Button asChild type="button" variant="ghost" size="sm">
+                        <a
+                          href={`/admin/stitching?${new URLSearchParams({ order: "new", customer: billableCustomer })}`}
+                        >
+                          New tailoring order
+                        </a>
+                      </Button>
+                    ) : null}
+                    {unbilled.data?.available && !unbilled.data.orders.length ? (
+                      <p className="text-sm text-muted-foreground">
+                        No billable orders match this search.
+                      </p>
+                    ) : null}
+                    <ul className="max-h-48 divide-y overflow-auto">
+                      {unbilled.data?.orders.map((order) => {
+                        const added = draft.tailoring.some(({ id }) => id === order.id);
+                        return (
+                          <li
+                            key={order.id}
+                            className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+                          >
+                            <span>
+                              {order.orderNo} · {order.garment} · {formatRupees(order.amount)}
+                            </span>
+                            <Button
+                              type="button"
+                              variant="outline"
+                              size="sm"
+                              disabled={added || draft.items.length + draft.tailoring.length >= 100}
+                              onClick={() =>
+                                update((current) => ({
+                                  ...current,
+                                  tailoring: [...current.tailoring, order],
+                                }))
+                              }
+                            >
+                              {added ? "Added" : "Add to invoice"}
+                            </Button>
+                          </li>
+                        );
+                      })}
+                    </ul>
+                  </div>
+                )
+              ) : null}
+              {draft.tailoring.length ? (
+                <ul className="divide-y">
+                  {draft.tailoring.map((order) => (
+                    <li
+                      key={order.id}
+                      className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+                    >
+                      <span>
+                        {order.orderNo} · Stitching · {order.garment}
+                      </span>
+                      <span className="flex items-center gap-2">
+                        {formatRupees(order.amount)}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          aria-label={`Remove tailoring order ${order.orderNo}`}
+                          onClick={() =>
+                            update((current) => ({
+                              ...current,
+                              tailoring: current.tailoring.filter(({ id }) => id !== order.id),
+                            }))
+                          }
+                        >
+                          Remove
+                        </Button>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              ) : null}
+            </div>
           </section>
         </div>
 
@@ -647,7 +819,7 @@ function CheckoutForm({
           <Button
             type="button"
             className="w-full"
-            disabled={pending || draft.items.length === 0}
+            disabled={pending || draft.items.length + draft.tailoring.length === 0}
             onClick={submit}
           >
             {pending ? "Creating invoice…" : "Create invoice"}

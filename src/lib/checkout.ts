@@ -32,8 +32,12 @@ export const checkoutSchema = z
     ]),
     lines: z
       .array(checkoutLine)
-      .min(1, "Add at least one item.")
+
       .max(100, "Use at most 100 items per invoice."),
+    tailoring: z
+      .array(z.object({ orderId: z.string().uuid(), rate: money }))
+      .max(100)
+      .optional(),
     discount: money,
     total: money,
     received: money,
@@ -41,6 +45,19 @@ export const checkoutSchema = z
     idempotencyKey: z.string().uuid(),
   })
   .superRefine((value, ctx) => {
+    const tailoring = value.tailoring ?? [];
+    if (
+      value.lines.length + tailoring.length === 0 ||
+      value.lines.length + tailoring.length > 100
+    ) {
+      ctx.addIssue({
+        code: "custom",
+        message: "Add between 1 and 100 stock items or tailoring orders.",
+      });
+    }
+    if (new Set(tailoring.map(({ orderId }) => orderId)).size !== tailoring.length) {
+      ctx.addIssue({ code: "custom", message: "A tailoring order can only be added once." });
+    }
     if (new Set(value.lines.map(({ inventoryNo }) => inventoryNo)).size !== value.lines.length) {
       ctx.addIssue({ code: "custom", message: "Combine quantities for each inventory number." });
     }

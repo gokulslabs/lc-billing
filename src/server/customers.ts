@@ -10,6 +10,8 @@ import {
   type CustomerBill,
   type CustomerOrder,
 } from "@/lib/customers";
+import { familyMeasurementSchema } from "@/lib/tailoring-workflow";
+import { cleanMeasurements } from "@/lib/stitching";
 import { pageRange, readPage } from "@/lib/paging";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
 import { readAll, readIn } from "@/server/read-all";
@@ -147,6 +149,81 @@ customers.get("/:id/measurement-cards", async (c) => {
   });
   return c.json({ cards });
 });
+
+customers.get("/:id/measurement-profiles", async (c) => {
+  const { data, error } = await supabaseAdmin
+    .from("customer_measurement_profiles")
+    .select("id, product_id, person_name, measurements")
+    .eq("customer_id", c.req.param("id"))
+    .order("person_name")
+    .order("id")
+    .limit(200);
+  if (error?.code === "PGRST205" || error?.code === "42P01")
+    return c.json({ available: false, profiles: [] });
+  if (error) return c.json({ error: "Could not load family measurements." }, 500);
+  return c.json({
+    available: true,
+    profiles: data.map((profile) => ({
+      id: profile.id,
+      productId: profile.product_id,
+      personName: profile.person_name,
+      measurements: profile.measurements,
+    })),
+  });
+});
+
+customers.post("/:id/measurement-profiles", async (c) => {
+  const input = await familyMeasurementInput(c);
+  if ("error" in input) return c.json(input, 400);
+  const { error } = await supabaseAdmin
+    .from("customer_measurement_profiles")
+    .insert({ ...input.data, customer_id: c.req.param("id") });
+  if (error?.code === "23505")
+    return c.json({ error: "This person already has a card for that garment." }, 409);
+  if (error) return c.json({ error: "Could not save the measurement card." }, 500);
+  return c.json({ ok: true }, 201);
+});
+
+customers.patch("/:id/measurement-profiles/:profileId", async (c) => {
+  const input = await familyMeasurementInput(c);
+  if ("error" in input) return c.json(input, 400);
+  const { data, error } = await supabaseAdmin
+    .from("customer_measurement_profiles")
+    .update({ ...input.data, updated_at: new Date().toISOString() })
+    .eq("id", c.req.param("profileId"))
+    .eq("customer_id", c.req.param("id"))
+    .select("id")
+    .maybeSingle();
+  if (error?.code === "23505")
+    return c.json({ error: "This person already has a card for that garment." }, 409);
+  if (error) return c.json({ error: "Could not update the measurement card." }, 500);
+  if (!data) return c.json({ error: "Measurement card not found for this customer." }, 404);
+  return c.json({ ok: true });
+});
+
+customers.delete("/:id/measurement-profiles/:profileId", async (c) => {
+  const { data, error } = await supabaseAdmin
+    .from("customer_measurement_profiles")
+    .delete()
+    .eq("id", c.req.param("profileId"))
+    .eq("customer_id", c.req.param("id"))
+    .select("id")
+    .maybeSingle();
+  if (error) return c.json({ error: "Could not delete the measurement card." }, 500);
+  if (!data) return c.json({ error: "Measurement card not found for this customer." }, 404);
+  return c.json({ ok: true });
+});
+
+async function familyMeasurementInput(c: { req: { json: () => Promise<unknown> } }) {
+  const parsed = familyMeasurementSchema.safeParse(await readJson(c));
+  if (!parsed.success) return { error: zodMessage(parsed.error) };
+  const measurements = cleanMeasurements(parsed.data.measurements);
+  if (typeof measurements === "string") return { error: measurements };
+  if (!measurements.length) return { error: "Add at least one measurement." };
+  return {
+    data: { person_name: parsed.data.personName, product_id: parsed.data.productId, measurements },
+  };
+}
 
 customers.get("/:id/history", async (c) => {
   const exporting = c.req.query("export") === "1";

@@ -157,6 +157,31 @@ export type Database = {
         };
         Relationships: [];
       };
+      customer_measurement_profiles: {
+        Row: {
+          id: string;
+          customer_id: string;
+          product_id: string;
+          person_name: string;
+          measurements: Json;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          customer_id: string;
+          product_id: string;
+          person_name: string;
+          measurements: Json;
+          updated_at?: string;
+        };
+        Update: {
+          product_id?: string;
+          person_name?: string;
+          measurements?: Json;
+          updated_at?: string;
+        };
+        Relationships: [];
+      };
       inventory_items: {
         Row: {
           stock_verified_at: string | null;
@@ -209,6 +234,7 @@ export type Database = {
           inventory_item_id: string | null;
           inventory_no: string;
           invoice_id: string;
+          stitching_order_id: string | null;
           product_code: string | null;
           product_id: string;
           product_name: string | null;
@@ -224,6 +250,7 @@ export type Database = {
           invoice_id: string;
           product_code?: string | null;
           product_id: string;
+          stitching_order_id?: string | null;
           product_name?: string | null;
           group_name?: string | null;
           quantity: number;
@@ -587,6 +614,15 @@ export type Database = {
           p_amount: number;
           p_is_piece: boolean;
         };
+        Returns: string;
+      };
+      shop_stitching_billing: { Args: { p_order_id: string }; Returns: Json };
+      shop_billable_stitching: {
+        Args: { p_customer_id: string; p_query: string };
+        Returns: { id: string; orderNo: string; garment: string; amount: number }[];
+      };
+      shop_save_stitching_assignment: {
+        Args: { p_id: string | null; p_order: Json; p_measurements: Json };
         Returns: string;
       };
       shop_checkout_invoice: {

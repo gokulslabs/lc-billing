@@ -15,6 +15,7 @@ import { PAGE_SIZE, pageRange, readPage } from "@/lib/paging";
 import { correctedSpelling } from "@/lib/settings";
 import { requireShop } from "@/server/guard";
 import { readAll } from "@/server/read-all";
+import { TAILORING_SERVICE_PRODUCT, TAILORING_SERVICE_GROUP } from "@/lib/tailoring-workflow";
 import { getCatalogue, invalidateCatalogueCache } from "@/server/catalogue-cache";
 
 type Env = { Variables: { userId: string } };
@@ -111,6 +112,8 @@ groups.patch("/:id", async (c) => {
   const parsed = productGroupSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
   const id = c.req.param("id");
+  if (id === TAILORING_SERVICE_GROUP)
+    return c.json({ error: "Tailoring services is a system group." }, 400);
   const taken = await groupCodeTaken(parsed.data.code, id);
   if (taken === "error") return c.json({ error: "Could not check the group code." }, 500);
   if (taken) return c.json({ error: "That group code is already used." }, 400);
@@ -168,7 +171,8 @@ products.get("/", async (c) => {
       .select(
         searchInventory ? `${columns},matching_stock:inventory_items()` : columns,
         picker ? undefined : { count: "exact" },
-      );
+      )
+      .neq("id", TAILORING_SERVICE_PRODUCT);
     if (groupId) query = query.eq("group_id", groupId);
 
     const filters = safe ? [`name.ilike.%${safe}%`, `code.ilike.%${safe}%`] : [];
@@ -225,6 +229,8 @@ products.post("/", async (c) => {
 });
 
 products.patch("/:id", async (c) => {
+  if (c.req.param("id") === TAILORING_SERVICE_PRODUCT)
+    return c.json({ error: "Stitching service is a system product." }, 400);
   const parsed = productSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
   if (!parsed.data.code) return c.json({ error: "Enter a product code." }, 400);
@@ -252,6 +258,8 @@ products.patch("/:id", async (c) => {
 });
 
 products.delete("/:id", async (c) => {
+  if (c.req.param("id") === TAILORING_SERVICE_PRODUCT)
+    return c.json({ error: "Stitching service is a system product." }, 400);
   const { error } = await supabaseAdmin.from("products").delete().eq("id", c.req.param("id"));
   if (error) return c.json({ error: "Could not remove the product." }, 500);
   invalidateCatalogueCache();

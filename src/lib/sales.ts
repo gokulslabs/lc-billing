@@ -52,6 +52,7 @@ export type InvoiceLine = {
   discount: number;
   amount: number;
   status: string;
+  stitchingOrderId?: string;
 };
 
 export type InvoicePayment = {
