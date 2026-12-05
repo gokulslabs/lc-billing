@@ -1142,65 +1142,22 @@ function LineForm({
   const [inventoryNo, setInventoryNo] = useState("");
   const [lookup, setLookup] = useState("");
   const [quantity, setQuantity] = useState("1");
-  const [rate, setRate] = useState("");
+  const [rateOverride, setRateOverride] = useState<string | null>(null);
   const [discountPercent, setDiscountPercent] = useState("");
   const [extraOff, setExtraOff] = useState("");
   const inputRef = useRef<HTMLInputElement>(null);
-  const valueRef = useRef("");
-  const quantityRef = useRef(quantity);
-  const rateRef = useRef(rate);
-  const discountRef = useRef(discountPercent);
-  const extraRef = useRef(extraOff);
-  const addRef = useRef<(raw: string) => Promise<void>>(async () => {});
-  quantityRef.current = quantity;
-  rateRef.current = rate;
-  discountRef.current = discountPercent;
-  extraRef.current = extraOff;
+  const adding = useRef(false);
   useUnsavedWork(
     "bill-line",
-    inventoryNo.trim().length > 0 ||
-      rate.trim().length > 0 ||
-      discountPercent.trim().length > 0 ||
-      extraOff.trim().length > 0 ||
-      quantity !== "1",
+    Boolean(inventoryNo.trim() || rateOverride || discountPercent || extraOff || quantity !== "1"),
   );
+
+  const number = inventoryNo.trim();
   useEffect(() => {
-    const handle = window.setTimeout(() => setLookup(inventoryNo.trim()), 300);
+    const handle = window.setTimeout(() => setLookup(number), 300);
     return () => window.clearTimeout(handle);
-  }, [inventoryNo]);
-  useEffect(() => {
-    let buffer = "";
-    let last = 0;
-    function onKey(event: KeyboardEvent) {
-      const now = performance.now();
-      if (event.key === "Enter" || event.key === "Tab") {
-        const scanned = buffer.trim();
-        const fast = scanned.length >= 4 && now - last <= 80;
-        buffer = "";
-        if (!fast) return;
-        if (newEntry && event.target !== inputRef.current) return;
-        event.preventDefault();
-        event.stopPropagation();
-        if (newEntry) {
-          valueRef.current = scanned;
-          setInventoryNo(scanned);
-          setLookup(scanned);
-          return;
-        }
-        if (event.target instanceof HTMLInputElement && event.target.id === "line-qty")
-          setQuantity("1");
-        void addRef.current(scanned);
-        return;
-      }
-      if (event.key.length === 1) {
-        if (now - last > 40) buffer = "";
-        buffer += event.key;
-        last = now;
-      }
-    }
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, [newEntry]);
+  }, [number]);
+
   const preview = useQuery({
     queryKey: ["invoice-preview", lookup],
     enabled: lookup.length > 0,
@@ -1210,99 +1167,73 @@ function LineForm({
           productCode: string;
           groupName: string;
           productName: string;
+          unit: string;
           rate: number;
-          discountPercent: number;
           status: string;
           available: number;
         };
       }>(`/api/invoices/preview?inventoryNo=${encodeURIComponent(lookup)}`),
     retry: false,
   });
-  const stock = lookup === inventoryNo.trim() ? preview.data?.preview : undefined;
-  const waiting = useRef<string[]>([]);
-  const adding = useRef(false);
-  const [busy, setBusy] = useState(false);
-  addRef.current = async (raw: string) => {
-    const number = raw.replace(/[\r\n]/g, "").trim();
-    if (!number || (newEntry && adding.current)) return;
-    waiting.current.push(number);
-    if (!newEntry) {
-      valueRef.current = "";
+  const stock = lookup === number && !preview.isError ? preview.data?.preview : undefined;
+  const canAdd = stock?.status === "available" && stock.available > 0;
+
+  const add = useMutation({
+    mutationFn: async () => {
+      if (!canAdd) throw new Error("Look up an available inventory item first.");
+      const amount = Number(quantity);
+      const rate = rateOverride?.trim() ? Number(rateOverride) : undefined;
+      const percent = discountPercent.trim() ? Number(discountPercent) : 0;
+      const extra = extraOff.trim() ? Number(extraOff) : undefined;
+      if (!quantity.trim() || !Number.isFinite(amount) || amount <= 0)
+        throw new Error("Enter a quantity greater than zero.");
+      if (rate !== undefined && (!Number.isFinite(rate) || rate < 0))
+        throw new Error("Enter a valid rate.");
+      if (!Number.isFinite(percent) || percent < 0 || percent > 100)
+        throw new Error("Enter a discount between 0 and 100 percent.");
+      if (extra !== undefined && (!Number.isFinite(extra) || extra < 0))
+        throw new Error("Enter a valid extra discount.");
+      // Leave the rate out unless staff overrides it. The server reads the current catalogue rate.
+      // Send zero explicitly so a blank manual discount never applies the group's default.
+      const line = {
+        inventoryNo: number,
+        quantity: amount,
+        rate,
+        discountPercent: percent,
+        extraOff: extra,
+      };
+      const payload = JSON.stringify({ invoiceId, ...line });
+      await apiFetch(`/api/invoices/${invoiceId}/lines`, {
+        method: "POST",
+        body: JSON.stringify({ ...line, idempotencyKey: operationId(payload) }),
+      });
+      completeOperation(payload);
+    },
+    onSuccess: () => {
+      toast.success(`${number} added.`);
       setInventoryNo("");
       setLookup("");
-    }
-    if (adding.current) return;
-    adding.current = true;
-    setBusy(true);
-    while (waiting.current.length > 0) {
-      const next = waiting.current.shift() ?? "";
-      const amount = Number(quantityRef.current);
-      try {
-        if (!Number.isFinite(amount)) throw new Error("Enter a quantity.");
-        const typedRate = rateRef.current.trim() === "" ? undefined : Number(rateRef.current);
-        const typedPercent =
-          discountRef.current.trim() === "" ? undefined : Number(discountRef.current);
-        const typedExtra = extraRef.current.trim() === "" ? undefined : Number(extraRef.current);
-        if (typedRate !== undefined && !Number.isFinite(typedRate))
-          throw new Error("Enter a rate.");
-        if (typedPercent !== undefined && !Number.isFinite(typedPercent))
-          throw new Error("Enter a discount percent.");
-        if (typedExtra !== undefined && !Number.isFinite(typedExtra))
-          throw new Error("Enter the extra off.");
-        const payload = JSON.stringify({
-          invoiceId,
-          inventoryNo: next,
-          quantity: amount,
-          rate: typedRate ?? null,
-          discountPercent: typedPercent ?? null,
-          extraOff: typedExtra ?? null,
-        });
-        await apiFetch(`/api/invoices/${invoiceId}/lines`, {
-          method: "POST",
-          body: JSON.stringify({
-            inventoryNo: next,
-            quantity: amount,
-            idempotencyKey: operationId(payload),
-            ...(typedRate === undefined ? {} : { rate: typedRate }),
-            ...(typedPercent === undefined ? {} : { discountPercent: typedPercent }),
-            ...(typedExtra === undefined ? {} : { extraOff: typedExtra }),
-          }),
-        });
-        completeOperation(payload);
-        if (newEntry) {
-          valueRef.current = "";
-          setInventoryNo("");
-          setLookup("");
-        }
-        toast.success(`${next} added.`);
-        onSaved();
-      } catch (error) {
-        toast.error(error instanceof Error ? error.message : "Could not add that NO.");
-        if (newEntry) {
-          adding.current = false;
-          setBusy(false);
-          return;
-        }
-      }
-    }
-    adding.current = false;
-    setBusy(false);
-    setQuantity("1");
-    setRate("");
-    setDiscountPercent("");
-    setExtraOff("");
-    rateRef.current = "";
-    discountRef.current = "";
-    extraRef.current = "";
-    inputRef.current?.focus();
-  };
+      setQuantity("1");
+      setRateOverride(null);
+      setDiscountPercent("");
+      setExtraOff("");
+      onSaved();
+    },
+    onError: (error: Error) => toast.error(error.message),
+    onSettled: () => {
+      adding.current = false;
+      inputRef.current?.focus();
+    },
+  });
 
   return (
     <form
-      className={`grid w-full min-w-0 grid-cols-2 items-end gap-3 sm:grid-cols-3 ${newEntry ? "xl:grid-cols-[minmax(10rem,1fr)_5rem_repeat(2,minmax(6rem,1fr))_minmax(8rem,1.5fr)_6rem_minmax(6rem,1fr)_auto]" : "xl:grid-cols-[minmax(12rem,1.5fr)_repeat(4,minmax(6rem,1fr))_auto]"}`}
+      className="grid w-full min-w-0 grid-cols-2 items-end gap-3 sm:grid-cols-3 xl:grid-cols-6"
       onSubmit={(event) => {
         event.preventDefault();
-        void addRef.current(valueRef.current);
+        if (!canAdd || adding.current) return;
+        adding.current = true;
+        add.mutate();
       }}
     >
       <Field label="Inventory no." id="line-no">
@@ -1311,100 +1242,89 @@ function LineForm({
           id="line-no"
           value={inventoryNo}
           onChange={(event) => {
-            valueRef.current = event.target.value;
             setInventoryNo(event.target.value);
+            setRateOverride(null);
+            setDiscountPercent("");
+            setExtraOff("");
+            setQuantity("1");
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Enter") {
+              event.preventDefault();
+              setLookup(event.currentTarget.value.trim());
+            }
+            if (event.key === "Tab" && !event.shiftKey) setLookup(event.currentTarget.value.trim());
           }}
           autoFocus
           autoComplete="off"
           className="w-full min-w-0 font-mono"
           placeholder="Scan or type"
-          readOnly={newEntry && busy}
+          readOnly={add.isPending}
           required
         />
       </Field>
-      <Field label="Quantity" id="line-qty">
+      <Field label={stock?.unit === "MT" ? "Quantity (metres)" : "Quantity"} id="line-qty">
         <Input
           id="line-qty"
           value={quantity}
           onChange={(event) => setQuantity(event.target.value)}
-          className="w-full min-w-0"
-          readOnly={newEntry && busy}
+          inputMode="decimal"
+          readOnly={add.isPending}
           required
         />
       </Field>
-      {newEntry ? (
-        <>
-          {(
-            [
-              ["code", "Product code", stock?.productCode],
-              ["group", "Product group", stock?.groupName],
-              ["name", "Product name", stock?.productName],
-              ["catalogue-rate", "Rate", stock ? formatRupees(stock.rate) : ""],
-              ["status", "Status", stock ? `${stock.status} · ${stock.available} left` : ""],
-            ] as const
-          ).map(([field, label, value]) => (
-            <Field key={field} label={label} id={`line-${field}`}>
-              <Input id={`line-${field}`} value={value ?? ""} readOnly />
-            </Field>
-          ))}
-        </>
-      ) : (
-        <>
-          <Field label="Rate" id="line-rate">
-            <Input
-              id="line-rate"
-              value={rate}
-              onChange={(event) => setRate(event.target.value)}
-              className="w-full min-w-0"
-              placeholder={preview.data ? String(preview.data.preview.rate) : "Catalogue"}
-            />
-          </Field>
-          <Field label="Discount %" id="line-discount">
-            <Input
-              id="line-discount"
-              value={discountPercent}
-              onChange={(event) => setDiscountPercent(event.target.value)}
-              className="w-full min-w-0"
-              placeholder={preview.data ? String(preview.data.preview.discountPercent) : "Group"}
-            />
-          </Field>
-          <Field label="Extra off" id="line-extra">
-            <Input
-              id="line-extra"
-              value={extraOff}
-              onChange={(event) => setExtraOff(event.target.value)}
-              className="w-full min-w-0"
-              placeholder="₹"
-            />
-          </Field>
-        </>
-      )}
-      <Button type="submit" className="w-fit rounded-full" disabled={busy}>
-        {busy ? "Adding…" : "Add"}
+      <Field label="Rate" id="line-rate">
+        <Input
+          id="line-rate"
+          value={rateOverride ?? (stock ? String(stock.rate) : "")}
+          placeholder={stock ? String(stock.rate) : undefined}
+          onChange={(event) => setRateOverride(event.target.value)}
+          inputMode="decimal"
+          readOnly={newEntry || !stock || add.isPending}
+        />
+      </Field>
+      <Field label="Discount %" id="line-discount">
+        <Input
+          id="line-discount"
+          value={discountPercent}
+          onChange={(event) => setDiscountPercent(event.target.value)}
+          inputMode="decimal"
+          placeholder="0"
+          readOnly={add.isPending}
+        />
+      </Field>
+      <Field label="Extra off" id="line-extra">
+        <Input
+          id="line-extra"
+          value={extraOff}
+          onChange={(event) => setExtraOff(event.target.value)}
+          inputMode="decimal"
+          placeholder="₹"
+          readOnly={add.isPending}
+        />
+      </Field>
+      <Button type="submit" className="w-fit rounded-full" disabled={!canAdd || add.isPending}>
+        {add.isPending ? "Adding…" : "Add"}
       </Button>
-      {!newEntry && preview.data ? (
-        <p className="col-span-full pb-2 text-sm text-muted-foreground">
-          {preview.data.preview.productCode} · {preview.data.preview.groupName} ·{" "}
-          {preview.data.preview.productName} · {formatRupees(preview.data.preview.rate)}
-          {preview.data.preview.discountPercent
-            ? ` · ${preview.data.preview.discountPercent}% off`
-            : ""}{" "}
-          · {preview.data.preview.status} · {preview.data.preview.available} left
+      <div className="col-span-full text-sm text-muted-foreground" aria-live="polite">
+        {stock ? (
+          <p>
+            {stock.productCode} · {stock.groupName} · {stock.productName} ·{" "}
+            {formatRupees(stock.rate)} ·{" "}
+            {canAdd
+              ? `${stock.available} ${stock.unit === "MT" ? "m left" : "left"}`
+              : "Unavailable"}
+          </p>
+        ) : number && (number !== lookup || preview.isPending) ? (
+          <p>Looking up inventory…</p>
+        ) : preview.error instanceof Error && lookup === number ? (
+          <p className="text-destructive">{preview.error.message}</p>
+        ) : null}
+        <p>
+          Scan the inventory number, check the quantity, then choose Add. Enter a discount if
+          needed.
         </p>
-      ) : null}
-      {preview.error instanceof Error && lookup === inventoryNo.trim() ? (
-        <p className="col-span-full pb-2 text-sm text-destructive">{preview.error.message}</p>
-      ) : null}
-      {newEntry ? (
-        <p className="col-span-full text-sm text-muted-foreground">
-          Scan or type the inventory number, check the item and quantity, then choose Add.
-        </p>
-      ) : (
-        <p className="col-span-full w-full text-sm text-muted-foreground">
-          Scan the sticker. Leave rate blank for the catalogue price. Leave discount % blank for the
-          group percent. Extra off comes off after that.
-        </p>
-      )}
+      </div>
     </form>
   );
 }
@@ -1983,16 +1903,16 @@ function salesBillHtml(invoice: InvoiceDetail): string {
 
 function salesBillDocument(invoice: InvoiceDetail): string {
   return `<!doctype html><html><head><meta charset="utf-8"><title>Bill ${escapePrint(invoice.billNo)}</title><style>
-    * { box-sizing: border-box; } html, body { margin: 0; padding: 0; color: #111; font-family: Arial, sans-serif; }
-    body { width: 100%; max-width: 190mm; margin: 0 auto; padding: 0; font-size: 9.5pt; font-weight: 500; }
+    * { box-sizing: border-box; } html, body { margin: 0; padding: 0; color: #000; font-family: Arial, sans-serif; }
+    body { width: 100%; max-width: 190mm; margin: 0 auto; padding: 0; font-size: 9.5pt; font-weight: 600; }
     table { width: 100%; border: 0; border-collapse: collapse; margin: 0 0 2mm; table-layout: fixed; break-inside: auto; }
-    th, td { border: 0; padding: 1.2mm 1.8mm; text-align: left; vertical-align: top; overflow-wrap: anywhere; color: #111; }
+    th, td { border: 0; padding: 1.2mm 1.8mm; text-align: left; vertical-align: top; overflow-wrap: anywhere; color: #000; }
     th { background: transparent; font-weight: 600; }
-    .center { text-align: center; } h3 { margin: 1mm 0; font-size: 13pt; font-weight: 600; } h4 { margin: 0.5mm 0; font-size: 8.5pt; line-height: 1.1; font-weight: 500; color: #111; }
+    .center { text-align: center; } h3 { margin: 1mm 0; font-size: 13pt; font-weight: 600; } h4 { margin: 0.5mm 0; font-size: 8.5pt; line-height: 1.1; font-weight: 600; color: #000; }
     .receipt-header, .receipt-totals, .receipt-footer, .receipt-items tr { break-inside: avoid; page-break-inside: avoid; }
     .receipt-items thead { display: table-header-group; }
     @page { size: A4 portrait; margin: 6mm; }
-    @media print { html, body { color: #111 !important; } body { width: 100%; max-width: none; padding: 0; font-weight: 500; } th, td { padding: 1mm 1.5mm; } }
+    @media print { html, body { color: #000 !important; } body { width: 100%; max-width: none; padding: 0; font-weight: 600; } th, td { padding: 1mm 1.5mm; } }
   </style></head><body>${salesBillHtml(invoice)}</body></html>`;
 }
 
