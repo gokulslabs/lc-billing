@@ -15,6 +15,7 @@ import {
 } from "@/lib/stitching";
 import { pageRange, readPage } from "@/lib/paging";
 import type { TailoringBilling, TailoringListDetails } from "@/lib/tailoring-workflow";
+import { rangeProblem } from "@/lib/reports";
 import { shopToday } from "@/lib/sales";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
 import { readAll, readIn } from "@/server/read-all";
@@ -105,6 +106,11 @@ stitching.get("/", async (c) => {
   if (exactDate && !/^20\d{2}-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])$/.test(exactDate)) {
     return c.json({ error: "Choose a valid date." }, 400);
   }
+  const rangeStart = c.req.query("from") ?? "";
+  const rangeEnd = c.req.query("to") ?? "";
+  const range = Boolean(rangeStart || rangeEnd);
+  if (range && rangeProblem(rangeStart, rangeEnd))
+    return c.json({ error: "Choose a valid report period." }, 400);
   const dateColumn = c.req.query("dateBy") === "due" ? "delivery_on" : "ordered_on";
   const sortRelation =
     sort === "customer" ? "customers" : sort === "product" ? "stitching_products" : null;
@@ -146,13 +152,15 @@ stitching.get("/", async (c) => {
               : status
                 ? ranked.eq("status", status)
                 : ranked;
-    const filtered = exactDate
-      ? matched.eq(dateColumn, exactDate)
-      : month
-        ? matched
-            .gte(dateColumn, month + "-01")
-            .lt(dateColumn, plusDays(month + "-28", 4).slice(0, 7) + "-01")
-        : matched;
+    const filtered = range
+      ? matched.gte(dateColumn, rangeStart).lte(dateColumn, rangeEnd)
+      : exactDate
+        ? matched.eq(dateColumn, exactDate)
+        : month
+          ? matched
+              .gte(dateColumn, month + "-01")
+              .lt(dateColumn, plusDays(month + "-28", 4).slice(0, 7) + "-01")
+          : matched;
     const searched = !safe
       ? filtered
       : customerIds.length > 0
@@ -176,7 +184,8 @@ stitching.get("/", async (c) => {
     const loaded = await readAll<OrderRow>((from, to) =>
       ordersQuery().range(from, to).overrideTypes<OrderRow[], { merge: false }>(),
     );
-    if (!loaded) return c.json({ error: "Could not load orders." }, 500);
+    if (!loaded || loaded.truncated)
+      return c.json({ error: "Could not load all orders. Choose a shorter period." }, 500);
     const named = await withNames(loaded.rows);
     if (!named) return c.json({ error: "Could not load orders." }, 500);
     const measurements = new Map<string, StitchingMeasurement[]>();

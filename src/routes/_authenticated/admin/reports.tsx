@@ -5,7 +5,9 @@ import { apiFetch } from "@/lib/api";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { PrintTableButton } from "@/components/app/PrintTableButton";
 import { ListFooter } from "@/components/app/ListFooter";
-import { monthStart } from "@/lib/reports";
+import { expenseListEntry, type ExpenseRecord } from "@/lib/expenses";
+import type { StitchingOrder } from "@/lib/stitching";
+import { monthStart, rangeProblem } from "@/lib/reports";
 import { billStatusLabel, paymentModeLabel, shopToday } from "@/lib/sales";
 import { formatRupees } from "@/lib/products";
 import type { ReportAnalytics } from "@/lib/report-analytics";
@@ -45,14 +47,28 @@ export const Route = createFileRoute("/_authenticated/admin/reports")({
 });
 
 const REPORTS = [
-  { id: "invoices", label: "Invoice list (date)" },
-  { id: "items", label: "Invoice list (items)" },
+  {
+    id: "invoices",
+    label: "Sales (bills)",
+    description: "Customer, discounts, and invoice totals",
+  },
+  { id: "items", label: "Bill items", description: "Stock and service lines on invoices" },
+  {
+    id: "stitching",
+    label: "Tailoring orders",
+    description: "Orders placed, due dates, status, and charges",
+  },
+  { id: "expenses", label: "Expenses", description: "Recorded cash and GPay / cheque expenses" },
+  {
+    id: "returns",
+    label: "Cancelled invoices",
+    description: "Cancelled bills and their recorded amounts",
+  },
   { id: "extract", label: "Invoice list (extract)" },
   { id: "collections", label: "Collection list (date)" },
   { id: "showrooms", label: "Collection list (showroom)" },
   { id: "pending", label: "Payment pending" },
   { id: "mismatch", label: "Inventory mismatch" },
-  { id: "returns", label: "Invoice list (return)" },
 ] as const;
 
 type ReportId = (typeof REPORTS)[number]["id"];
@@ -64,6 +80,10 @@ const AnalyticsVisualizations = lazy(() =>
 );
 
 const REPORT_NOTES: Record<ReportId, string> = {
+  expenses:
+    "Expense amounts from the cash and GPay / cheque ledger columns. Opening balances and imported totals are excluded.",
+  stitching:
+    "Orders placed in the selected period. Due dates and current statuses are shown for each order.",
   invoices:
     "One row per bill in the dates, excluding drafts and cancelled bills. Gross, discount and net are on the bill. For legacy comparisons, use these bill-level discounts: the old site's date report was observed to show ₹0 discounts and gross as net; verify older totals against the bill details or this report.",
   items: "One row per line on those bills. This is the same list as Extract, without the customer.",
@@ -88,6 +108,10 @@ function ReportsRoute() {
 
 function ReportsPage() {
   const today = shopToday();
+  const [periodMode, setPeriodMode] = useState<"month" | "year" | "range">("month");
+  const [month, setMonth] = useState(today.slice(0, 7));
+  const [year, setYear] = useState(Number(today.slice(0, 4)));
+  const [periodError, setPeriodError] = useState<string | null>(null);
   const [report, setReport] = useState<ReportId>("invoices");
   const [showAnalytics, setShowAnalytics] = useState(false);
   const [from, setFrom] = useState(monthStart(today));
@@ -102,10 +126,23 @@ function ReportsPage() {
     books: "new" as "new" | "old",
   });
   function applyRange(start: string, end = today) {
+    setPeriodError(null);
     setFrom(start);
     setTo(end);
     setApplied((current) => ({ ...current, from: start, to: end }));
     setPage(1);
+  }
+  function chooseMonth(value: string) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) return;
+    setMonth(value);
+    setPeriodMode("month");
+    const end = dateOffset(`${value}-28`, 4).slice(0, 7);
+    applyRange(`${value}-01`, value === today.slice(0, 7) ? today : dateOffset(`${end}-01`, -1));
+  }
+  function chooseYear(value: number) {
+    setYear(value);
+    setPeriodMode("year");
+    applyRange(`${value}-01-01`, value === Number(today.slice(0, 4)) ? today : `${value}-12-31`);
   }
   const lastWeek = dateOffset(today, -6);
   const yesterday = dateOffset(today, -1);
@@ -129,30 +166,36 @@ function ReportsPage() {
   return (
     <div className="mx-auto w-full min-w-0 max-w-[100rem] space-y-6 p-4 md:p-8">
       <div>
-        <h1 className="text-4xl font-semibold">Reports</h1>
+        <h1 className="font-semibold">Reports</h1>
         <p className="mt-2 text-sm text-muted-foreground">
-          Bills, collections, pending payments, and stock.
+          Choose a report and period, then preview, print, or export.
         </p>
       </div>
-      <nav aria-label="Common reports" className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
-        {REPORTS.map(({ id, label }) => (
-          <Button
-            key={id}
-            type="button"
-            className="h-auto min-h-12 justify-start whitespace-normal px-3 py-2 text-left"
-            aria-pressed={report === id}
-            variant={report === id ? "secondary" : "outline"}
-            onClick={() => {
-              setReport(id);
-              setPage(1);
-            }}
-          >
-            {label}
-            {report === id ? (
-              <span className="ml-auto size-2 shrink-0 rounded-full bg-primary" aria-hidden />
-            ) : null}
-          </Button>
-        ))}
+      <nav aria-label="Common reports" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {REPORTS.map((item) => {
+          const { id, label } = item;
+          return (
+            <Button
+              key={id}
+              type="button"
+              className={`h-auto min-h-14 flex-col items-start justify-center gap-1 whitespace-normal rounded-xl px-4 py-3 text-left ${report === id ? "border border-primary bg-primary/10" : "bg-card"}`}
+              aria-pressed={report === id}
+              variant={report === id ? "secondary" : "outline"}
+              onClick={() => {
+                setReport(id);
+                setPage(1);
+                setPeriodError(null);
+              }}
+            >
+              <span className="font-semibold">{label}</span>
+              {"description" in item ? (
+                <span className="text-xs font-normal text-muted-foreground">
+                  {item.description}
+                </span>
+              ) : null}
+            </Button>
+          );
+        })}
         <Button
           asChild
           variant="outline"
@@ -172,8 +215,12 @@ function ReportsPage() {
             className="flex flex-wrap items-end gap-3"
             onSubmit={(event) => {
               event.preventDefault();
-              setApplied({ from, to, date, books });
-              setPage(1);
+              const problem = needsRange ? rangeProblem(from, to) : rangeProblem(date, date);
+              setPeriodError(problem);
+              if (!problem) {
+                setApplied({ from, to, date, books });
+                setPage(1);
+              }
             }}
           >
             {needsDate ? (
@@ -189,65 +236,131 @@ function ReportsPage() {
               </div>
             ) : (
               <>
-                <div className="flex flex-wrap gap-2">
-                  <Button
-                    type="button"
-                    variant={
-                      applied.from === yesterday && applied.to === yesterday ? "default" : "outline"
-                    }
-                    className="rounded-full"
-                    onClick={() => applyRange(yesterday, yesterday)}
-                  >
-                    Yesterday
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={
-                      applied.from === lastWeek && applied.to === today ? "default" : "outline"
-                    }
-                    className="rounded-full"
-                    onClick={() => applyRange(lastWeek)}
-                  >
-                    Last 7 days
-                  </Button>
-                  <Button
-                    type="button"
-                    variant={
-                      applied.from === lastMonth.from && applied.to === lastMonth.to
-                        ? "default"
-                        : "outline"
-                    }
-                    className="rounded-full"
-                    onClick={() => applyRange(lastMonth.from, lastMonth.to)}
-                  >
-                    Last month
-                  </Button>
+                <div className="space-y-1">
+                  <p className="text-sm font-medium">Period</p>
+                  <div className="flex flex-wrap gap-1 rounded-lg bg-muted p-1">
+                    {(
+                      [
+                        ["range", "Date range"],
+                        ["month", "Month"],
+                        ["year", "Year"],
+                      ] as const
+                    ).map(([mode, label]) => (
+                      <Button
+                        key={mode}
+                        size="sm"
+                        type="button"
+                        aria-pressed={periodMode === mode}
+                        variant={periodMode === mode ? "secondary" : "ghost"}
+                        onClick={() => {
+                          if (mode === "month") chooseMonth(month);
+                          else if (mode === "year") chooseYear(year);
+                          else setPeriodMode("range");
+                        }}
+                      >
+                        {label}
+                      </Button>
+                    ))}
+                  </div>
                 </div>
-                <div className="space-y-2">
-                  <Label htmlFor="report-from">From date</Label>
-                  <Input
-                    id="report-from"
-                    type="date"
-                    value={from}
-                    onChange={(event) => setFrom(event.target.value)}
-                    required
-                  />
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="report-to">To date</Label>
-                  <Input
-                    id="report-to"
-                    type="date"
-                    value={to}
-                    onChange={(event) => setTo(event.target.value)}
-                    required
-                  />
-                </div>
+                {periodMode === "month" ? (
+                  <div className="space-y-1">
+                    <Label htmlFor="report-month">Report month</Label>
+                    <Input
+                      id="report-month"
+                      type="month"
+                      value={month}
+                      onChange={(event) => chooseMonth(event.target.value)}
+                    />
+                  </div>
+                ) : periodMode === "year" ? (
+                  <div className="space-y-1">
+                    <Label htmlFor="report-year">Report year</Label>
+                    <select
+                      id="report-year"
+                      className="block h-9 rounded-md border bg-background px-2"
+                      value={year}
+                      onChange={(event) => chooseYear(Number(event.target.value))}
+                    >
+                      {Array.from(
+                        { length: Number(today.slice(0, 4)) - 1999 },
+                        (_, index) => Number(today.slice(0, 4)) - index,
+                      ).map((option) => (
+                        <option key={option} value={option}>
+                          {option}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                ) : (
+                  <>
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        type="button"
+                        variant={
+                          applied.from === yesterday && applied.to === yesterday
+                            ? "default"
+                            : "outline"
+                        }
+                        className="rounded-full"
+                        onClick={() => {
+                          setPeriodMode("range");
+                          applyRange(yesterday, yesterday);
+                        }}
+                      >
+                        Yesterday
+                      </Button>
+                      <Button
+                        type="button"
+                        variant={
+                          applied.from === lastWeek && applied.to === today ? "default" : "outline"
+                        }
+                        className="rounded-full"
+                        onClick={() => {
+                          setPeriodMode("range");
+                          applyRange(lastWeek);
+                        }}
+                      >
+                        Last 7 days
+                      </Button>
+                      <Button
+                        type="button"
+                        variant={
+                          applied.from === lastMonth.from && applied.to === lastMonth.to
+                            ? "default"
+                            : "outline"
+                        }
+                        className="rounded-full"
+                        onClick={() => chooseMonth(lastMonth.from.slice(0, 7))}
+                      >
+                        Last month
+                      </Button>
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="report-from">From date</Label>
+                      <Input
+                        id="report-from"
+                        type="date"
+                        value={from}
+                        onChange={(event) => setFrom(event.target.value)}
+                        required
+                      />
+                    </div>
+                    <div className="space-y-2">
+                      <Label htmlFor="report-to">To date</Label>
+                      <Input
+                        id="report-to"
+                        type="date"
+                        value={to}
+                        onChange={(event) => setTo(event.target.value)}
+                        required
+                      />
+                    </div>
+                  </>
+                )}
               </>
             )}
-            <Button type="submit" className="rounded-full">
-              Apply
-            </Button>
+            {needsDate || periodMode === "range" ? <Button type="submit">Apply</Button> : null}
           </form>
         ) : null}
         {report === "pending" ? (
@@ -271,6 +384,11 @@ function ReportsPage() {
             </Select>
           </div>
         ) : null}
+        {periodError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {periodError}
+          </p>
+        ) : null}
         {result.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
         {result.error instanceof Error ? (
           <p className="text-sm text-destructive">{result.error.message}</p>
@@ -289,12 +407,12 @@ function ReportsPage() {
                   ? `From date : ${legacyReportDate(applied.from)}\nTo date : ${legacyReportDate(applied.to)}`
                   : undefined
             }
-            {...(report === "pending"
-              ? { onExport: () => loadReport("pending", applied, 1, true) }
+            {...(report === "pending" || report === "stitching"
+              ? { onExport: () => loadReport(report, applied, 1, true) }
               : {})}
           />
         ) : null}
-        {report === "pending" && result.data ? (
+        {(report === "pending" || report === "stitching") && result.data ? (
           <ListFooter
             page={page}
             total={result.data.total ?? 0}
@@ -454,6 +572,8 @@ function DeferredAnalyticsVisualizations({
 }
 
 const MONEY = new Set([
+  "Cash",
+  "GPay / cheque",
   "Gross",
   "Disc.",
   "Net",
@@ -590,6 +710,60 @@ async function loadReport(
   full = false,
 ): Promise<Sheet> {
   const dates = `from=${range.from}&to=${range.to}`;
+  if (report === "expenses") {
+    const { records } = await apiFetch<{ records: ExpenseRecord[] }>(`/api/expenses?${dates}`);
+    const rows = records
+      .flatMap((record) => {
+        const row = expenseListEntry(record);
+        return row ? [row] : [];
+      })
+      .sort((a, b) => b.record.entryDate.localeCompare(a.record.entryDate));
+    return {
+      columns: ["Date", "Description", "Cash", "GPay / cheque", "Amount"],
+      rows: rows.map((row) => [
+        legacyReportDate(row.record.entryDate),
+        row.description,
+        row.cash,
+        row.gpayCheque,
+        row.total,
+      ]),
+      totalRow: [
+        "Total",
+        "",
+        sumRupees(rows.map(({ cash }) => cash)),
+        sumRupees(rows.map(({ gpayCheque }) => gpayCheque)),
+        sumRupees(rows.map(({ total }) => total)),
+      ],
+    };
+  }
+  if (report === "stitching") {
+    const { orders, total } = await apiFetch<{ orders: StitchingOrder[]; total: number }>(
+      `/api/stitching-orders?${dates}&dateBy=ordered&page=${page}${full ? "&export=1" : ""}`,
+    );
+    return {
+      columns: [
+        "Order no.",
+        "Order date",
+        "Customer",
+        "Garment",
+        "Bag no.",
+        "Due date",
+        "Status",
+        "Amount",
+      ],
+      rows: orders.map((order) => [
+        order.orderNo,
+        legacyReportDate(order.orderedOn),
+        order.customerName,
+        order.productName,
+        order.bagNo ?? "—",
+        order.deliveryOn ? legacyReportDate(order.deliveryOn) : "—",
+        order.status,
+        order.amount,
+      ]),
+      total,
+    };
+  }
   if (report === "invoices") {
     const data = await apiFetch<{
       invoices: {

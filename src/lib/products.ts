@@ -11,6 +11,12 @@ export type ProductGroup = {
   productCount: number;
 };
 
+export type CategoryStock = {
+  availableProducts: number;
+  pieces: number;
+  metres: number;
+};
+
 export type Product = {
   id: string;
   groupId: string;

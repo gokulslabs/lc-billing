@@ -391,7 +391,9 @@ inventory.get("/", async (c) => {
   const q = (c.req.query("q") ?? "").trim().slice(0, 80);
   const groupId = c.req.query("groupId") ?? "";
   const productId = c.req.query("productId") ?? "";
-  const availableOnly = c.req.query("available") === "1";
+  const filter = c.req.query("status");
+  const availableOnly = c.req.query("available") === "1" || filter === "available";
+  const soldOnly = filter === "sold";
   const sort = c.req.query("sort") ?? "latest";
   const page = readPage(c.req.query("page"));
   const catalogue = await loadCatalogue();
@@ -415,7 +417,11 @@ inventory.get("/", async (c) => {
         "id, inventory_no, product_id, quantity, status, stock_verified_at, stock_verified_quantity",
         { count: "exact" },
       );
-    const statused = availableOnly ? selected.eq("status", "available") : selected;
+    const statused = availableOnly
+      ? selected.eq("status", "available")
+      : soldOnly
+        ? selected.eq("status", "sold")
+        : selected;
     const scoped = allowed ? statused.in("product_id", allowed) : statused;
     const searched = !safe
       ? scoped

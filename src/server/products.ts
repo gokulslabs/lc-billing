@@ -7,6 +7,7 @@ import {
   productSchema,
   productSort,
   zodMessage,
+  type CategoryStock,
   type Product,
   type ProductGroup,
   type Unit,
@@ -63,6 +64,45 @@ groups.get("/", async (c) => {
   const loaded = await loadGroups();
   if ("error" in loaded) return c.json({ error: loaded.error }, 500);
   return c.json({ groups: loaded.groups });
+});
+
+groups.get("/stock-summary", async (c) => {
+  const [catalogue, stock] = await Promise.all([
+    getCatalogue(),
+    readAll<{ product_id: string; quantity: number }>((from, to) =>
+      supabaseAdmin
+        .from("inventory_items")
+        .select("product_id,quantity")
+        .eq("status", "available")
+        .gt("quantity", 0)
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+  if (!catalogue || !stock || stock.truncated)
+    return c.json({ error: "Could not load category stock totals." }, 500);
+  const byProduct = new Map<string, number>();
+  for (const item of stock.rows)
+    byProduct.set(
+      item.product_id,
+      (byProduct.get(item.product_id) ?? 0) + Math.round(Number(item.quantity) * 1000),
+    );
+  const summaries: Record<string, CategoryStock> = Object.fromEntries(
+    catalogue.groups.map(({ id }) => [id, { availableProducts: 0, pieces: 0, metres: 0 }]),
+  );
+  for (const product of catalogue.products) {
+    const amount = byProduct.get(product.id) ?? 0;
+    const group = summaries[product.groupId];
+    if (!group || amount <= 0) continue;
+    group.availableProducts += 1;
+    if (product.unit === "MT") group.metres += amount;
+    else group.pieces += amount;
+  }
+  for (const group of Object.values(summaries)) {
+    group.pieces /= 1000;
+    group.metres /= 1000;
+  }
+  return c.json({ summaries });
 });
 
 const groupDiscountChanges = z
