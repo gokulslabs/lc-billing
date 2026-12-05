@@ -1022,9 +1022,12 @@ function OrderScreen({
   const [deliveryOn, setDeliveryOn] = useState("");
   const [status, setStatus] = useState<StitchingStatus>("PENDING");
   const [amount, setAmount] = useState("0");
-  const [measurements, setMeasurements] = useState<StitchingMeasurement[]>([
-    { label: "", value: "" },
-  ]);
+  const [measurements, setMeasurements] = useState<StitchingMeasurement[]>([]);
+  const garment = products.data?.products.find((item) => item.id === productId);
+  const { configured, additional } = orderMeasurementFields(
+    garment?.measurements ?? [],
+    measurements,
+  );
   const preselected = useQuery({
     queryKey: ["customer-history", initialCustomerId, 1, 1],
     enabled: !id && Boolean(initialCustomerId),
@@ -1065,9 +1068,7 @@ function OrderScreen({
     if (!printStitchingSlipInSameTab(body)) toast.error("Could not prepare the printout.");
   }
   const [seen, setSeen] = useState<string | null>(null);
-  const savedMeasurements = order?.measurements.length
-    ? order.measurements
-    : [{ label: "", value: "" }];
+  const savedMeasurements = order?.measurements ?? [];
   const orderDirty = order
     ? customerId !== order.customerId ||
       productId !== order.productId ||
@@ -1126,7 +1127,7 @@ function OrderScreen({
     setAmount(String(order.amount));
     setDescription(order.description ?? "");
     setProcesses(order.processes ?? []);
-    setMeasurements(order.measurements.length ? order.measurements : [{ label: "", value: "" }]);
+    setMeasurements(order.measurements);
   }
   const customers = useQuery({
     queryKey: ["customers", "stitching", mobileQuery, customerQuery],
@@ -1179,6 +1180,7 @@ function OrderScreen({
     mutationFn: () => {
       const value = Number(amount);
       if (!customerId) throw new Error("Choose a customer.");
+      if (!productId) throw new Error("Choose a stitching type.");
       if (!id && !deliveryOn) throw new Error("Choose a due date.");
       if (!Number.isFinite(value)) throw new Error("Enter an amount.");
       const body = JSON.stringify({
@@ -1191,7 +1193,9 @@ function OrderScreen({
         amount: value,
         description: description || null,
         processes,
-        measurements: measurements.filter(({ label, value }) => !label || value.trim()),
+        measurements: [...configured, ...additional]
+          .filter(({ label, value }) => !label || value.trim())
+          .map(({ label, value }) => ({ label, value })),
         ...specification,
         ...(assignmentOverride !== undefined ? { tailorId: assignmentOverride } : {}),
       });
@@ -1245,13 +1249,7 @@ function OrderScreen({
       !window.confirm("Replace the measurement values entered on this order?")
     )
       return false;
-    const key = (label: string) => label.trim().toLowerCase();
-    const prior = new Map(previous.map(({ label, value }) => [key(label), value]));
-    const currentFields = new Set(measurements.map(({ label }) => key(label)));
-    setMeasurements([
-      ...measurements.map(({ label }) => ({ label, value: prior.get(key(label)) ?? "" })),
-      ...previous.filter(({ label }) => !currentFields.has(key(label))),
-    ]);
+    setMeasurements(previous);
     return true;
   }
 
@@ -1265,12 +1263,7 @@ function OrderScreen({
     )
       return;
     setProductId(nextId);
-    const product = products.data?.products.find((item) => item.id === nextId);
-    setMeasurements(
-      product?.measurements.length
-        ? product.measurements.map((field) => ({ label: field.label, value: "" }))
-        : [{ label: "", value: "" }],
-    );
+    setMeasurements([]);
   }
 
   if (existing.error) {
@@ -1556,9 +1549,15 @@ function OrderScreen({
             </div>
           ) : (
             <Field label="Stitching type" id="stitch-product">
-              <Select {...(productId ? { value: productId } : {})} onValueChange={chooseProduct}>
+              <Select
+                value={productId}
+                onValueChange={chooseProduct}
+                disabled={!products.data?.products.length}
+              >
                 <SelectTrigger id="stitch-product">
-                  <SelectValue placeholder="Choose" />
+                  <SelectValue
+                    placeholder={products.isPending ? "Loading stitching types…" : "Choose"}
+                  />
                 </SelectTrigger>
                 <SelectContent>
                   {(products.data?.products ?? []).map((product) => (
@@ -1568,6 +1567,11 @@ function OrderScreen({
                   ))}
                 </SelectContent>
               </Select>
+              {products.isSuccess && products.data.products.length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  Add a garment in Tailoring settings.
+                </p>
+              ) : null}
             </Field>
           )}
           <Field label="Design / details (optional)" id="stitch-design">
@@ -1582,6 +1586,11 @@ function OrderScreen({
             />
           </Field>
         </div>
+        {products.error ? (
+          <p role="alert" className="text-sm text-destructive">
+            {products.error.message}
+          </p>
+        ) : null}
         {productId ? (
           <div className="space-y-3">
             {availableProfiles.length ? (
@@ -1622,7 +1631,9 @@ function OrderScreen({
               </div>
             ) : null}
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-lg font-semibold">Measurements</h2>
+              <h2 className="text-lg font-semibold">
+                {garment?.name ? `${garment.name} measurements` : "Measurements"}
+              </h2>
               <div className="flex flex-wrap gap-2">
                 <Button
                   type="button"
@@ -1660,44 +1671,67 @@ function OrderScreen({
                 </Button>
               </div>
             </div>
-            <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-              {measurements.map((row, index) => {
-                const template = products.data?.products
-                  .find((product) => product.id === productId)
-                  ?.measurements.some(
-                    ({ label }) => label.toLowerCase() === row.label.toLowerCase(),
-                  );
-                return (
-                  <div key={index} className="min-w-0 space-y-1 rounded-md bg-muted/40 p-2">
-                    {template ? (
-                      <Label htmlFor={`stitch-value-${index}`} className="block text-xs">
-                        {row.label}
-                      </Label>
-                    ) : (
+            {products.isPending ? (
+              <p role="status" className="text-sm">
+                Loading measurement fields…
+              </p>
+            ) : null}
+            {garment && configured.length === 0 ? (
+              <p className="text-sm text-muted-foreground">
+                This stitching type has no measurement fields in Settings.
+              </p>
+            ) : null}
+            {configured.length ? (
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                {configured.map(({ id: fieldId, index, label, value }) => (
+                  <div key={fieldId} className="min-w-0 space-y-1 rounded-md bg-muted/40 p-2">
+                    <Label htmlFor={`stitch-field-${fieldId}`} className="block text-xs">
+                      {label}
+                    </Label>
+                    <Input
+                      id={`stitch-field-${fieldId}`}
+                      value={value}
+                      maxLength={40}
+                      onChange={(event) => {
+                        const next = event.target.value;
+                        if (index === -1)
+                          setMeasurements((current) => [...current, { label, value: next }]);
+                        else updateRow(setMeasurements, index, { value: next });
+                      }}
+                    />
+                  </div>
+                ))}
+              </div>
+            ) : null}
+            {additional.length ? (
+              <section className="space-y-2" aria-label="Additional measurements">
+                <h3 className="text-sm font-semibold">Additional measurements</h3>
+                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                  {additional.map(({ index, label, value }, row) => (
+                    <div key={index} className="min-w-0 space-y-1 rounded-md bg-muted/40 p-2">
                       <Input
-                        aria-label={`Measurement ${index + 1} name`}
-                        value={row.label}
+                        aria-label={`Additional measurement ${row + 1} name`}
+                        value={label}
                         placeholder="Measurement name"
                         maxLength={40}
                         onChange={(event) =>
                           updateRow(setMeasurements, index, { label: event.target.value })
                         }
                       />
-                    )}
-                    <Input
-                      id={`stitch-value-${index}`}
-                      aria-label={`Measurement ${index + 1} value`}
-                      value={row.value}
-                      placeholder="Value"
-                      maxLength={40}
-                      onChange={(event) =>
-                        updateRow(setMeasurements, index, { value: event.target.value })
-                      }
-                    />
-                  </div>
-                );
-              })}
-            </div>
+                      <Input
+                        aria-label={`Additional measurement ${row + 1} value`}
+                        value={value}
+                        placeholder="Value"
+                        maxLength={40}
+                        onChange={(event) =>
+                          updateRow(setMeasurements, index, { value: event.target.value })
+                        }
+                      />
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ) : null}
             <Field label="Other measurements (optional)" id="stitch-other-measurements">
               <Textarea
                 id="stitch-other-measurements"
@@ -2019,6 +2053,25 @@ function officeCopyHtml(order: StitchingOrder): string {
     )
     .join("");
   return `<table><tbody>${shopHeading(false)}<tr><th class="center" colspan="2"><h4>${order.customerRecord ? "CUSTOMER TAILORING RECORD" : "STITCHING ORDER COPY"}</h4></th></tr>${slipRow("ORDER NO.", order.orderNo)}${slipRow("DATE", legacyDate(order.orderedOn))}${slipRow("EXPECTED DATE", order.deliveryOn ? legacyDate(order.deliveryOn) : "")}${slipRow("NAME", order.customerName)}${slipRow("PRODUCT", garmentName(order.productName))}${slipRow("DESCRIPTION", order.description ?? "")}</tbody></table><table><thead><tr><th colspan="2"><h4>PROCESS DETAILS</h4></th></tr><tr><th><h4>SL.NO.</h4></th><th><h4>PROCESS</h4></th></tr></thead><tbody>${processes}</tbody></table><table><thead><tr><th colspan="3"><h4>MEASUREMENT DETAILS</h4></th></tr><tr><th><h4>SL.NO.</h4></th><th><h4>TITLE</h4></th><th><h4>MEASUREMENT</h4></th></tr></thead><tbody>${measurements}</tbody></table>`;
+}
+
+function orderMeasurementFields(
+  fields: StitchingProduct["measurements"],
+  measurements: StitchingMeasurement[],
+) {
+  const key = (label: string) => label.trim().toLowerCase();
+  const used = new Set<number>();
+  const configured = fields.map(({ id, label }) => {
+    const index = measurements.findIndex(
+      (row, position) => !used.has(position) && key(row.label) === key(label),
+    );
+    if (index !== -1) used.add(index);
+    return { id, label, index, value: measurements[index]?.value ?? "" };
+  });
+  const additional = measurements.flatMap((row, index) =>
+    used.has(index) ? [] : [{ ...row, index }],
+  );
+  return { configured, additional };
 }
 
 function updateRow(

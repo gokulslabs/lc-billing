@@ -10,6 +10,7 @@ import {
 } from "@/lib/settings";
 import { zodMessage } from "@/lib/stitching";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
+import { readAll } from "@/server/read-all";
 
 type Env = { Variables: { userId: string } };
 
@@ -149,35 +150,46 @@ async function loadSettings(): Promise<{
   garments: StitchingGarment[];
   processes: StitchingProcess[];
 } | null> {
-  const [garments, fields, processes] = await Promise.all([
-    supabaseAdmin
-      .from("stitching_products")
-      .select("id, name, sort_order")
-      .order("sort_order")
-      .order("name"),
-    supabaseAdmin
-      .from("stitching_measurement_fields")
-      .select("id, stitching_product_id, label, sort_order")
-      .order("sort_order"),
+  const [garments, processes] = await Promise.all([
+    loadGarmentSettings(),
     supabaseAdmin
       .from("stitching_processes")
       .select("id, name, sort_order")
       .order("sort_order")
       .order("name"),
   ]);
-  if (garments.error || fields.error || processes.error) return null;
+  if (!garments || processes.error) return null;
+  return { garments, processes: (processes.data ?? []).map(toProcess) };
+}
+
+export async function loadGarmentSettings(): Promise<StitchingGarment[] | null> {
+  const [garments, fields] = await Promise.all([
+    readAll<GarmentRow>((from, to) =>
+      supabaseAdmin
+        .from("stitching_products")
+        .select("id, name, sort_order")
+        .order("sort_order")
+        .order("name")
+        .order("id")
+        .range(from, to),
+    ),
+    readAll<HeadRow>((from, to) =>
+      supabaseAdmin
+        .from("stitching_measurement_fields")
+        .select("id, stitching_product_id, label, sort_order")
+        .order("sort_order")
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+  if (!garments || !fields || garments.truncated || fields.truncated) return null;
   const grouped = new Map<string, StitchingHead[]>();
-  for (const field of (fields.data ?? []) as HeadRow[]) {
+  for (const field of fields.rows) {
     const list = grouped.get(field.stitching_product_id) ?? [];
     list.push(toHead(field));
     grouped.set(field.stitching_product_id, list);
   }
-  return {
-    garments: ((garments.data ?? []) as GarmentRow[]).map((row) =>
-      toGarment(row, grouped.get(row.id) ?? []),
-    ),
-    processes: ((processes.data ?? []) as ProcessRow[]).map(toProcess),
-  };
+  return garments.rows.map((row) => toGarment(row, grouped.get(row.id) ?? []));
 }
 
 async function nextOrder(

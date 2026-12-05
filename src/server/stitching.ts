@@ -12,7 +12,6 @@ import {
   zodMessage,
   type StitchingMeasurement,
   type StitchingOrder,
-  type StitchingProduct,
   type StitchingStatus,
 } from "@/lib/stitching";
 import { pageRange, readPage } from "@/lib/paging";
@@ -21,6 +20,7 @@ import { rangeProblem } from "@/lib/reports";
 import { shopToday } from "@/lib/sales";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
 import { readAll, readIn } from "@/server/read-all";
+import { loadGarmentSettings } from "@/server/settings";
 
 type Env = { Variables: { userId: string } };
 
@@ -77,9 +77,11 @@ stitching.get("/board", async (c) => {
 });
 
 stitching.get("/products", async (c) => {
-  const products = await loadProducts();
-  if (!products) return c.json({ error: "Could not load garments." }, 500);
-  return c.json({ products });
+  const garments = await loadGarmentSettings();
+  if (!garments) return c.json({ error: "Could not load stitching types from Settings." }, 500);
+  return c.json({
+    products: garments.map(({ id, name, measurements }) => ({ id, name, measurements })),
+  });
 });
 
 stitching.get("/tailors", async (c) => {
@@ -433,35 +435,6 @@ async function loadOrder(id: string): Promise<StitchingOrder | null> {
   const measurements = await loadMeasurements([row.id]);
   if (!measurements) return null;
   return toOrder(row, named.customers, named.products, measurements);
-}
-
-async function loadProducts(): Promise<StitchingProduct[] | null> {
-  const { data, error } = await supabaseAdmin
-    .from("stitching_products")
-    .select("id, name, sort_order")
-    .order("sort_order")
-    .order("name");
-  if (error) return null;
-  const ids = (data ?? []).map((row) => row.id);
-  const fields = ids.length
-    ? await supabaseAdmin
-        .from("stitching_measurement_fields")
-        .select("id, stitching_product_id, label, sort_order")
-        .in("stitching_product_id", ids)
-        .order("sort_order")
-    : { data: [], error: null };
-  if (fields.error) return null;
-  const grouped = new Map<string, StitchingProduct["measurements"]>();
-  for (const field of fields.data ?? []) {
-    const list = grouped.get(field.stitching_product_id) ?? [];
-    list.push({ id: field.id, label: field.label, sortOrder: field.sort_order });
-    grouped.set(field.stitching_product_id, list);
-  }
-  return (data ?? []).map((row) => ({
-    id: row.id,
-    name: row.name,
-    measurements: grouped.get(row.id) ?? [],
-  }));
 }
 
 function plusDays(iso: string, days: number): string {
