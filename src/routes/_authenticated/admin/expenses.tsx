@@ -59,7 +59,10 @@ function ExpensesPage() {
           {viewMode === "day" ? `Entries for ${viewDate}` : `All entries for ${month}`}
         </p>
       </div>
-      <div className="flex min-w-0 flex-nowrap items-end gap-2 overflow-x-auto rounded-2xl border border-border bg-card p-3 sm:p-4 [&>*]:shrink-0">
+      <div
+        aria-label="Expense dates"
+        className="flex min-w-0 flex-wrap items-end gap-2 rounded-xl border bg-card p-3 sm:p-4"
+      >
         <Button variant="outline" onClick={() => showDay(shiftDay(viewDate, -1))}>
           Previous day
         </Button>
@@ -84,6 +87,11 @@ function ExpensesPage() {
         <Button variant={viewMode === "month" ? "default" : "outline"} onClick={showMonth}>
           All month
         </Button>
+      </div>
+      <div
+        aria-label="Export and share expenses"
+        className="flex min-w-0 flex-wrap items-end gap-2"
+      >
         <label className="w-40 text-sm">
           Export from
           <Input

@@ -5,7 +5,12 @@ import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { useUnsavedWork } from "@/hooks/use-unsaved-work";
-import type { Customer } from "@/lib/customers";
+import {
+  isUnrecordedName,
+  type Customer,
+  type CustomerHistory,
+  type CustomerMeasurementCard,
+} from "@/lib/customers";
 import type { StitchingProcess } from "@/lib/settings";
 import { NEW_COUNTER_FROM } from "@/lib/sales";
 import {
@@ -61,15 +66,36 @@ function StitchingPage() {
   const [orderId, setOrderId] = useState<string | "new" | null>(() =>
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("order") : null,
   );
-  if (orderId)
-    return (
-      <OrderScreen
-        id={orderId === "new" ? null : orderId}
-        onBack={() => setOrderId(null)}
-        onCreated={setOrderId}
-      />
-    );
-  return <OrderList onOpen={setOrderId} />;
+  const [initialCustomerId] = useState(() =>
+    new URLSearchParams(window.location.search).get("customer"),
+  );
+  return (
+    <>
+      <div hidden={Boolean(orderId)}>
+        <OrderList onOpen={setOrderId} />
+      </div>
+      {orderId ? (
+        <OrderScreen
+          id={orderId === "new" ? null : orderId}
+          initialCustomerId={orderId === "new" ? initialCustomerId : null}
+          onBack={() => {
+            const search = new URLSearchParams(window.location.search);
+            if (search.has("order")) {
+              search.delete("order");
+              search.delete("customer");
+              window.history.replaceState(
+                window.history.state,
+                "",
+                search.size ? `?${search}` : "/admin/stitching",
+              );
+            }
+            setOrderId(null);
+          }}
+          onCreated={setOrderId}
+        />
+      ) : null}
+    </>
+  );
 }
 
 function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
@@ -89,11 +115,9 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
   const [status, setStatus] = useState(
     opening === "ready"
       ? "READY"
-      : opening === "today"
-        ? "today"
-        : opening === "overdue"
-          ? "overdue"
-          : "",
+      : opening === "today" || opening === "week" || opening === "overdue"
+        ? opening
+        : "",
   );
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState<{ column: string; direction: "asc" | "desc" } | null>(null);
@@ -233,6 +257,7 @@ function OrderList({ onOpen }: { onOpen: (id: string | "new") => void }) {
           [
             ["", "All orders"],
             ["today", "Due today"],
+            ["week", "Due this week"],
             ["READY", "Ready for pickup"],
             ["overdue", "Overdue"],
             ["board", "Board"],
@@ -542,10 +567,12 @@ function confirmOldOrder(deliveryOn: string | null): boolean {
 
 function OrderScreen({
   id,
+  initialCustomerId,
   onBack,
   onCreated,
 }: {
   id: string | null;
+  initialCustomerId: string | null;
   onBack: () => void;
   onCreated: (id: string) => void;
 }) {
@@ -576,6 +603,7 @@ function OrderScreen({
   const [customerId, setCustomerId] = useState("");
   const [customerName, setCustomerName] = useState("");
   const [customerPhone, setCustomerPhone] = useState("");
+  const [initialCustomerUsed, setInitialCustomerUsed] = useState(false);
   const [productId, setProductId] = useState("");
   const [bagNo, setBagNo] = useState("");
   const [orderedOn, setOrderedOn] = useState(localToday());
@@ -585,6 +613,33 @@ function OrderScreen({
   const [measurements, setMeasurements] = useState<StitchingMeasurement[]>([
     { label: "", value: "" },
   ]);
+  const preselected = useQuery({
+    queryKey: ["customer-history", initialCustomerId, 1, 1],
+    enabled: !id && Boolean(initialCustomerId),
+    queryFn: () =>
+      apiFetch<CustomerHistory>(
+        `/api/customers/${initialCustomerId}/history?billsPage=1&ordersPage=1`,
+      ),
+  });
+  const suggestedCustomer = preselected.data?.customer;
+  if (!initialCustomerUsed && suggestedCustomer) {
+    setInitialCustomerUsed(true);
+    if (!customerId && !isUnrecordedName(suggestedCustomer.name)) selectCustomer(suggestedCustomer);
+  }
+  function selectCustomer(customer: Customer) {
+    setCustomerId(customer.id);
+    setCustomerName(customer.name);
+    setCustomerPhone(customer.phone ?? "");
+  }
+  const cards = useQuery({
+    queryKey: ["customer-measurement-cards", customerId],
+    enabled: !id && Boolean(customerId && productId),
+    queryFn: () =>
+      apiFetch<{ cards: CustomerMeasurementCard[] }>(
+        `/api/customers/${customerId}/measurement-cards`,
+      ),
+  });
+  const reusable = cards.data?.cards.find((card) => card.productId === productId);
   function printCopy(next: "customer" | "office") {
     if (!order) return;
     const body = next === "customer" ? customerCopyHtml(order) : officeCopyHtml(order);
@@ -710,6 +765,9 @@ function OrderScreen({
           <h1 className="text-4xl font-semibold">
             {order ? `Order ${order.orderNo}` : "New order"}
           </h1>
+          <Button type="button" variant="outline" onClick={onBack}>
+            Order list
+          </Button>
         </div>
         {order ? (
           <div className="mt-4 flex flex-wrap items-center gap-3">
@@ -775,20 +833,47 @@ function OrderScreen({
                 placeholder="Name, phone or book no."
               />
             </Field>
+            {customerId ? (
+              <p className="text-sm font-medium">Selected customer · {customerName}</p>
+            ) : null}
+            {preselected.isError ? (
+              <p className="text-sm text-destructive">
+                Could not load the linked customer. Use search to choose a card.
+              </p>
+            ) : null}
             <div className="max-h-40 space-y-1 overflow-auto">
               {(customers.data?.customers ?? []).map((customer) => (
                 <button
                   key={customer.id}
                   type="button"
                   className={`block w-full rounded-lg px-3 py-2 text-left text-sm ${customerId === customer.id ? "bg-accent" : "hover:bg-muted"}`}
+                  aria-pressed={customerId === customer.id}
                   onClick={() => {
-                    setCustomerId(customer.id);
-                    setCustomerName(customer.name);
-                    setCustomerPhone(customer.phone ?? "");
+                    if (
+                      customer.id !== customerId &&
+                      measurements.some((row) => row.value.trim())
+                    ) {
+                      if (
+                        !window.confirm(
+                          "Changing the customer will clear the measurement values. Continue?",
+                        )
+                      )
+                        return;
+                      setMeasurements((current) =>
+                        current.map(({ label }) => ({ label, value: "" })),
+                      );
+                    }
+                    selectCustomer(customer);
                   }}
                 >
-                  {customer.name}
-                  {customer.phone ? ` · ${customer.phone}` : ""}
+                  {[
+                    customer.name,
+                    customer.phone,
+                    customer.bookNo && `Book ${customer.bookNo}`,
+                    customer.address,
+                  ]
+                    .filter(Boolean)
+                    .join(" · ")}
                 </button>
               ))}
             </div>
@@ -908,6 +993,45 @@ function OrderScreen({
           ))}
         </fieldset>
         <div className="space-y-3">
+          {reusable ? (
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3">
+              <p className="text-sm">Previous measurements from order {reusable.orderNo}</p>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={() => {
+                  if (
+                    measurements.some((row) => row.value.trim()) &&
+                    !window.confirm("Replace the measurement values entered on this order?")
+                  )
+                    return;
+                  const prior = new Map(
+                    reusable.measurements.map(({ label, value }) => [
+                      label.trim().toLowerCase(),
+                      value,
+                    ]),
+                  );
+                  const currentFields = new Set(
+                    measurements.map(({ label }) => label.trim().toLowerCase()),
+                  );
+                  setMeasurements([
+                    ...measurements
+                      .filter(({ label }) => label.trim())
+                      .map(({ label }) => ({
+                        label,
+                        value: prior.get(label.trim().toLowerCase()) ?? "",
+                      })),
+                    ...reusable.measurements.filter(
+                      ({ label }) => !currentFields.has(label.trim().toLowerCase()),
+                    ),
+                  ]);
+                }}
+              >
+                Use previous measurements
+              </Button>
+            </div>
+          ) : null}
           <div className="flex flex-wrap items-center justify-between gap-3">
             <h2 className="text-lg font-semibold">Measurements</h2>
             <div className="flex flex-wrap gap-2">

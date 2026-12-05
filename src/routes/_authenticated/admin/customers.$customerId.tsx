@@ -3,9 +3,13 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery } from "@tanstack/react-query";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
-import { isUnrecordedName, type CustomerHistory } from "@/lib/customers";
+import {
+  isUnrecordedName,
+  type CustomerHistory,
+  type CustomerMeasurementCard,
+} from "@/lib/customers";
 import { formatRupees } from "@/lib/products";
-import { billStatusLabel } from "@/lib/sales";
+import { billStatusLabel, newInvoiceUrl } from "@/lib/sales";
 import { ListFooter } from "@/components/app/ListFooter";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { DeskTable, PhoneCard, PhoneCards } from "@/components/app/PhoneList";
@@ -44,15 +48,9 @@ function CustomerHistoryPage() {
     queryKey: ["customer-measurement-cards", customerId],
     enabled: !!history.data,
     queryFn: () =>
-      apiFetch<{
-        cards: {
-          id: string;
-          orderNo: string;
-          orderedOn: string;
-          garment: string;
-          measurements: { label: string; value: string }[];
-        }[];
-      }>(`/api/customers/${customerId}/measurement-cards`),
+      apiFetch<{ cards: CustomerMeasurementCard[] }>(
+        `/api/customers/${customerId}/measurement-cards`,
+      ),
   });
   const data = history.data;
   const customer = data?.customer;
@@ -63,7 +61,7 @@ function CustomerHistoryPage() {
         body: JSON.stringify({ customerId }),
       }),
     onSuccess: (result) => {
-      window.location.assign(`/admin/sales?bill=${result.invoice.id}`);
+      window.location.assign(newInvoiceUrl(result.invoice.id));
     },
     onError: (error: Error) => toast.error(error.message),
   });
@@ -77,13 +75,20 @@ function CustomerHistoryPage() {
         <div className="flex flex-wrap items-center gap-3">
           <h1 className="text-3xl font-semibold md:text-4xl">{customer?.name ?? "Customer"}</h1>
           {customer && !isUnrecordedName(customer.name) ? (
-            <Button
-              className="rounded-full"
-              disabled={startBill.isPending}
-              onClick={() => startBill.mutate()}
-            >
-              {startBill.isPending ? "Opening…" : "New bill"}
-            </Button>
+            <>
+              <Button
+                className="rounded-full"
+                disabled={startBill.isPending}
+                onClick={() => startBill.mutate()}
+              >
+                {startBill.isPending ? "Opening…" : "New bill"}
+              </Button>
+              <Button asChild variant="outline" className="rounded-full">
+                <a href={`/admin/stitching?order=new&customer=${encodeURIComponent(customer.id)}`}>
+                  New tailoring order
+                </a>
+              </Button>
+            </>
           ) : null}
           {customer ? (
             <ExportExcelButton

@@ -9,6 +9,7 @@ import { formatRupees } from "@/lib/products";
 import type { InvoiceDetail, InvoiceItem, InvoiceSummary } from "@/lib/sales";
 import {
   billStatusLabel,
+  newInvoiceUrl,
   lineAmount,
   PAYMENT_MODES,
   paymentModeLabel,
@@ -66,54 +67,33 @@ export const Route = createFileRoute("/_authenticated/admin/sales")({
   component: SalesPage,
 });
 
+const invoiceWorkspace = "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_minmax(18rem,24rem)]";
+
 function SalesPage() {
   const search = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : null;
   const opening = search?.get("view") ?? null;
   const books = search?.get("books") === "old" ? "old" : "new";
   const [billId, setBillId] = useState<string | null>(search?.get("bill") ?? null);
-  const [newEntry, setNewEntry] = useState(false);
+  const [newEntry, setNewEntry] = useState(opening === "new");
   const [list, setList] = useState(opening !== "new");
   function openBill(id: string, entry = false) {
+    if (entry) window.history.replaceState(window.history.state, "", newInvoiceUrl(id));
     setNewEntry(entry);
     setBillId(id);
   }
-  if (billId) {
+  if (billId || !list) {
     return (
       <BillScreen
         id={billId}
-        newEntry={newEntry}
+        newEntry={!billId || newEntry}
+        onCreated={(id) => openBill(id, true)}
         onBack={() => {
           setBillId(null);
           setList(true);
           if (window.location.search.includes("bill=") || opening === "new")
-            window.history.replaceState(null, "", "/admin/sales");
+            window.history.replaceState(window.history.state, "", "/admin/sales");
         }}
       />
-    );
-  }
-  if (!list) {
-    return (
-      <div className="mx-auto w-full min-w-0 max-w-5xl space-y-6 p-6 md:p-10">
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div>
-            <h1 className="text-4xl font-semibold">New invoice</h1>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Find the customer or add a new card to start the invoice.
-            </p>
-          </div>
-          <Button
-            variant="outline"
-            className="rounded-full"
-            onClick={() => {
-              if (opening === "new") window.history.replaceState(null, "", "/admin/sales");
-              setList(true);
-            }}
-          >
-            Bill list
-          </Button>
-        </div>
-        <NewBillForm onCreated={(id) => openBill(id, true)} />
-      </div>
     );
   }
   return (
@@ -633,10 +613,12 @@ function SalesHome({
 function BillScreen({
   id,
   newEntry,
+  onCreated,
   onBack,
 }: {
-  id: string;
+  id: string | null;
   newEntry: boolean;
+  onCreated: (id: string) => void;
   onBack: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -646,6 +628,7 @@ function BillScreen({
   const receiptFrame = useRef<HTMLIFrameElement>(null);
   const bill = useQuery({
     queryKey: ["invoice", id],
+    enabled: Boolean(id),
     queryFn: () => apiFetch<{ invoice: InvoiceDetail }>(`/api/invoices/${id}`),
   });
   const invoice = bill.data?.invoice;
@@ -657,6 +640,61 @@ function BillScreen({
     void queryClient.invalidateQueries({ queryKey: ["invoice-pending-promises"] });
   };
 
+  const invoiceLines = invoice ? (
+    <div className="rounded-2xl border border-border bg-card">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            {newEntry ? <TableHead>No.</TableHead> : null}
+            <TableHead>Inventory no.</TableHead>
+            <TableHead>Code</TableHead>
+            <TableHead>Group</TableHead>
+            <TableHead>Product</TableHead>
+            <TableHead>Qty</TableHead>
+            <TableHead>Rate</TableHead>
+            <TableHead>Discount</TableHead>
+            <TableHead>Status</TableHead>
+            <TableHead>Amount</TableHead>
+            <TableHead />
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {invoice.lines.length === 0 ? (
+            <TableRow>
+              <TableCell colSpan={newEntry ? 11 : 10} className="text-muted-foreground">
+                No lines yet.
+              </TableCell>
+            </TableRow>
+          ) : null}
+          {invoice.lines.map((line, index) => (
+            <TableRow key={line.id}>
+              {newEntry ? <TableCell>{index + 1}</TableCell> : null}
+              <TableCell className="font-medium">{line.inventoryNo}</TableCell>
+              <TableCell>{line.productCode}</TableCell>
+              <TableCell>{line.groupName}</TableCell>
+              <TableCell>{line.productName}</TableCell>
+              <TableCell>{line.quantity}</TableCell>
+              <TableCell>{formatRupees(line.rate)}</TableCell>
+              <TableCell>{formatRupees(line.discount)}</TableCell>
+              <TableCell className="capitalize">{line.status}</TableCell>
+              <TableCell>{formatRupees(line.amount)}</TableCell>
+              <TableCell className="text-right">
+                {invoice.status !== "cancelled" ? (
+                  <ReturnLine
+                    line={line}
+                    invoiceId={invoice.id}
+                    onSaved={refresh}
+                    removeFromBill={newEntry && invoice.collected === 0}
+                  />
+                ) : null}
+              </TableCell>
+            </TableRow>
+          ))}
+        </TableBody>
+      </Table>
+    </div>
+  ) : null;
+
   return (
     <div className="mx-auto w-full min-w-0 max-w-[100rem] space-y-8 p-6 md:p-10">
       <div className="space-y-6">
@@ -664,7 +702,7 @@ function BillScreen({
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-3">
               <h1 className="text-4xl font-semibold">
-                {invoice ? `Bill ${invoice.billNo}` : "Bill"}
+                {newEntry ? "New invoice" : invoice ? `Bill ${invoice.billNo}` : "Bill"}
               </h1>
               {invoice ? (
                 <ExportExcelButton
@@ -705,7 +743,8 @@ function BillScreen({
                 >
                   {invoice.customerName}
                 </Link>{" "}
-                · {invoice.billedOn} · {billStatusLabel(invoice.status)}
+                · {newEntry ? `Bill ${invoice.billNo} · ` : ""}
+                {invoice.billedOn} · {billStatusLabel(invoice.status)}
               </p>
             ) : null}
             {invoice && invoice.status !== "cancelled" ? (
@@ -713,7 +752,7 @@ function BillScreen({
             ) : null}
           </div>
           <Button variant="outline" className="shrink-0 rounded-full" onClick={onBack}>
-            Back
+            {newEntry ? "Bill list" : "Back"}
           </Button>
         </div>
         {invoice && !newEntry ? (
@@ -745,6 +784,20 @@ function BillScreen({
           </section>
         ) : null}
       </div>
+      {!id ? (
+        <div className={invoiceWorkspace}>
+          <section className="min-w-0 rounded-xl border bg-card p-4">
+            <h2 className="mb-4 font-semibold">Customer</h2>
+            <NewBillForm onCreated={onCreated} />
+          </section>
+          <aside className="rounded-xl border bg-card p-4" aria-label="Invoice summary">
+            <h2 className="font-semibold">Summary</h2>
+            <p className="mt-2 text-sm text-muted-foreground">
+              Select a customer to start scanning items.
+            </p>
+          </aside>
+        </div>
+      ) : null}
       {bill.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
       {bill.error instanceof Error ? (
         <p className="text-sm text-destructive">{bill.error.message}</p>
@@ -753,13 +806,14 @@ function BillScreen({
         <p className="text-sm text-muted-foreground">Reason: {invoice.remarks}</p>
       ) : null}
       {invoice && invoice.status !== "cancelled" ? (
-        <div
-          className={newEntry ? "grid items-start gap-4 xl:grid-cols-[minmax(0,1fr)_19rem]" : ""}
-        >
-          <section className="rounded-xl border bg-card p-4">
-            <h2 className="mb-3 font-semibold">Items</h2>
-            <LineForm invoiceId={invoice.id} onSaved={refresh} newEntry={newEntry} />
-          </section>
+        <div className={newEntry ? invoiceWorkspace : undefined}>
+          <div className="min-w-0 space-y-4">
+            <section className="rounded-xl border bg-card p-4">
+              <h2 className="mb-3 font-semibold">Items</h2>
+              <LineForm invoiceId={invoice.id} onSaved={refresh} newEntry={newEntry} />
+            </section>
+            {newEntry ? invoiceLines : null}
+          </div>
           {newEntry ? (
             <aside className="space-y-3 rounded-xl border bg-card p-4" aria-label="Invoice summary">
               <h2 className="font-semibold">Summary</h2>
@@ -788,8 +842,12 @@ function BillScreen({
               {invoice.lines.length > 0 ? (
                 <div className="flex flex-wrap gap-2">
                   {invoice.balance > 0 ? (
-                    <Button type="button" onClick={() => setPaymentOpen(true)}>
-                      Add payment
+                    <Button
+                      type="button"
+                      aria-expanded={paymentOpen}
+                      onClick={() => setPaymentOpen(!paymentOpen)}
+                    >
+                      {paymentOpen ? "Close payment" : "Add payment"}
                     </Button>
                   ) : null}
                   <Button
@@ -813,6 +871,21 @@ function BillScreen({
                   }}
                 />
               ) : null}
+              {paymentOpen && invoice.balance > 0 ? (
+                <div className="border-t pt-3">
+                  <CollectForm
+                    key={invoice.balance}
+                    invoiceId={invoice.id}
+                    billNo={invoice.billNo}
+                    balance={invoice.balance}
+                    onSaved={() => {
+                      setPaymentOpen(false);
+                      refresh();
+                    }}
+                    newEntry
+                  />
+                </div>
+              ) : null}
             </aside>
           ) : null}
         </div>
@@ -820,88 +893,7 @@ function BillScreen({
       {invoice && invoice.status !== "cancelled" && !newEntry ? (
         <InvoiceDiscountForm invoice={invoice} onSaved={refresh} />
       ) : null}
-      {invoice ? (
-        <div className="rounded-2xl border border-border bg-card">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                {newEntry ? <TableHead>No.</TableHead> : null}
-                <TableHead>Inventory no.</TableHead>
-                <TableHead>Code</TableHead>
-                <TableHead>Group</TableHead>
-                <TableHead>Product</TableHead>
-                <TableHead>Qty</TableHead>
-                <TableHead>Rate</TableHead>
-                <TableHead>Discount</TableHead>
-                <TableHead>Status</TableHead>
-                <TableHead>Amount</TableHead>
-                <TableHead />
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {invoice.lines.length === 0 ? (
-                <TableRow>
-                  <TableCell colSpan={newEntry ? 11 : 10} className="text-muted-foreground">
-                    No lines yet.
-                  </TableCell>
-                </TableRow>
-              ) : null}
-              {invoice.lines.map((line, index) => (
-                <TableRow key={line.id}>
-                  {newEntry ? <TableCell>{index + 1}</TableCell> : null}
-                  <TableCell className="font-medium">{line.inventoryNo}</TableCell>
-                  <TableCell>{line.productCode}</TableCell>
-                  <TableCell>{line.groupName}</TableCell>
-                  <TableCell>{line.productName}</TableCell>
-                  <TableCell>{line.quantity}</TableCell>
-                  <TableCell>{formatRupees(line.rate)}</TableCell>
-                  <TableCell>{formatRupees(line.discount)}</TableCell>
-                  <TableCell className="capitalize">{line.status}</TableCell>
-                  <TableCell>{formatRupees(line.amount)}</TableCell>
-                  <TableCell className="text-right">
-                    {invoice.status !== "cancelled" ? (
-                      <ReturnLine
-                        line={line}
-                        invoiceId={invoice.id}
-                        onSaved={refresh}
-                        removeFromBill={newEntry && invoice.collected === 0}
-                      />
-                    ) : null}
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      ) : null}
-      {invoice && newEntry ? (
-        <>
-          <Dialog open={paymentOpen} onOpenChange={setPaymentOpen}>
-            <DialogContent className="max-h-[90vh] overflow-y-auto">
-              <DialogHeader>
-                <DialogTitle>Add payment</DialogTitle>
-                <DialogDescription>
-                  Bill {invoice.billNo} · {invoice.customerName} · Balance{" "}
-                  {formatRupees(invoice.balance)}
-                </DialogDescription>
-              </DialogHeader>
-              {invoice.balance > 0 ? (
-                <CollectForm
-                  key={invoice.balance}
-                  invoiceId={invoice.id}
-                  billNo={invoice.billNo}
-                  balance={invoice.balance}
-                  onSaved={() => {
-                    setPaymentOpen(false);
-                    refresh();
-                  }}
-                  newEntry
-                />
-              ) : null}
-            </DialogContent>
-          </Dialog>
-        </>
-      ) : null}
+      {!newEntry ? invoiceLines : null}
       {invoice ? (
         <div className="grid gap-6 md:grid-cols-2">
           <section className="space-y-3">
@@ -1715,9 +1707,16 @@ function NewBillForm({ onCreated }: { onCreated: (id: string) => void }) {
   const [page, setPage] = useState(1);
   const [walkIn, setWalkIn] = useState("");
   const [phone, setPhone] = useState("");
+  const [address, setAddress] = useState("");
+  const [newCard, setNewCard] = useState(false);
+  const opening = useRef(false);
+  const savedCustomer = useRef<{ input: string; id: string } | null>(null);
   useUnsavedWork(
     "new-bill",
-    q.trim().length > 0 || walkIn.trim().length > 0 || phone.trim().length > 0,
+    q.trim().length > 0 ||
+      walkIn.trim().length > 0 ||
+      phone.trim().length > 0 ||
+      address.trim().length > 0,
   );
   const search = useDeferredValue(q.trim());
   const customers = useQuery({
@@ -1734,33 +1733,28 @@ function NewBillForm({ onCreated }: { onCreated: (id: string) => void }) {
   );
   const searching = q.trim() !== search || customers.isPending;
   const singleMatch = search && !searching && customers.data?.total === 1 ? matches[0] : undefined;
-  const canAddCustomer = !q.trim() || (!searching && customers.isSuccess && matches.length === 0);
   const create = useMutation({
     mutationFn: async (selectedId: string | undefined) => {
       let id = selectedId;
       if (!id) {
-        if (!walkIn.trim()) throw new Error("Choose a customer, or type a name.");
-        const typedName = walkIn.trim().toLowerCase();
-        if (phone.trim()) {
-          const params = new URLSearchParams({ q: phone.trim(), picker: "1" });
-          const found = await apiFetch<{ customers: Customer[] }>(`/api/customers?${params}`);
-          const samePerson = found.customers.find(
-            (customer) => customer.name.trim().toLowerCase() === typedName,
-          );
-          if (samePerson) id = samePerson.id;
-        }
-        if (!id) {
+        if (!walkIn.trim()) throw new Error("Enter the customer’s name.");
+        const customer = {
+          name: walkIn.trim(),
+          address: address.trim(),
+          phone: phone.trim(),
+          bookNo: "",
+          confirmDuplicate: true,
+        };
+        const input = JSON.stringify(customer);
+        if (savedCustomer.current?.input === input) {
+          id = savedCustomer.current.id;
+        } else {
           const saved = await apiFetch<{ customer: Customer }>("/api/customers", {
             method: "POST",
-            body: JSON.stringify({
-              name: walkIn.trim(),
-              address: "",
-              phone: phone.trim(),
-              bookNo: "",
-              confirmDuplicate: true,
-            }),
+            body: input,
           });
           id = saved.customer.id;
+          savedCustomer.current = { input, id };
         }
       }
       return apiFetch<{ invoice: InvoiceDetail }>("/api/invoices", {
@@ -1769,16 +1763,23 @@ function NewBillForm({ onCreated }: { onCreated: (id: string) => void }) {
       });
     },
     onSuccess: (result) => onCreated(result.invoice.id),
+    onSettled: () => {
+      opening.current = false;
+    },
   });
+  function begin(customerId?: string) {
+    if (opening.current) return;
+    opening.current = true;
+    create.mutate(customerId);
+  }
 
   return (
     <form
       className="space-y-4"
       onSubmit={(event) => {
         event.preventDefault();
-        if (create.isPending) return;
-        if (singleMatch) create.mutate(singleMatch.id);
-        else if (canAddCustomer && walkIn.trim()) create.mutate(undefined);
+        if (newCard && walkIn.trim()) begin();
+        else if (!newCard && singleMatch) begin(singleMatch.id);
       }}
     >
       <Field label="Find customer" id="bill-customer-search">
@@ -1831,7 +1832,7 @@ function NewBillForm({ onCreated }: { onCreated: (id: string) => void }) {
                       size="sm"
                       aria-label={`Open bill for ${customerMatchLabel(customer)}`}
                       disabled={create.isPending}
-                      onClick={() => create.mutate(customer.id)}
+                      onClick={() => begin(customer.id)}
                     >
                       Open bill
                     </Button>
@@ -1855,32 +1856,58 @@ function NewBillForm({ onCreated }: { onCreated: (id: string) => void }) {
           }}
         />
       ) : null}
-      <p className="text-sm text-muted-foreground">
-        Name and phone, only when the search has no match.
-      </p>
-      <Field label="First visit" id="bill-walk-in">
-        <Input
-          id="bill-walk-in"
-          value={walkIn}
-          onChange={(event) => {
-            setWalkIn(event.target.value);
-            create.reset();
-          }}
-          placeholder="Name"
-          maxLength={120}
-          disabled={!canAddCustomer || create.isPending}
-        />
-      </Field>
-      <Field label="Phone" id="bill-walk-in-phone">
-        <Input
-          id="bill-walk-in-phone"
-          value={phone}
-          onChange={(event) => setPhone(event.target.value)}
-          placeholder="Optional"
-          maxLength={20}
-          disabled={!canAddCustomer || create.isPending}
-        />
-      </Field>
+      <Button
+        type="button"
+        variant="outline"
+        aria-expanded={newCard}
+        disabled={create.isPending}
+        onClick={() => {
+          if (!newCard && !phone && /^[+\d][\d ()-]{6,19}$/.test(q.trim())) setPhone(q.trim());
+          setNewCard(!newCard);
+          create.reset();
+        }}
+      >
+        {newCard ? "Close new customer card" : "Add a separate customer card"}
+      </Button>
+      {newCard ? (
+        <div className="space-y-3 rounded-lg border p-3">
+          <Field label="Customer name" id="bill-walk-in">
+            <Input
+              id="bill-walk-in"
+              value={walkIn}
+              onChange={(event) => setWalkIn(event.target.value)}
+              maxLength={120}
+              disabled={create.isPending}
+              autoFocus
+              required
+            />
+          </Field>
+          <div className="grid gap-3 sm:grid-cols-2">
+            <Field label="Phone (optional)" id="bill-walk-in-phone">
+              <Input
+                id="bill-walk-in-phone"
+                value={phone}
+                onChange={(event) => setPhone(event.target.value)}
+                type="tel"
+                maxLength={20}
+                disabled={create.isPending}
+              />
+            </Field>
+            <Field label="Address (optional)" id="bill-walk-in-address">
+              <Input
+                id="bill-walk-in-address"
+                value={address}
+                onChange={(event) => setAddress(event.target.value)}
+                maxLength={300}
+                disabled={create.isPending}
+              />
+            </Field>
+          </div>
+          <p className="text-xs text-muted-foreground">
+            Use a separate card when two people share a phone number.
+          </p>
+        </div>
+      ) : null}
       {create.isPending ? (
         <p role="status" className="text-sm text-muted-foreground">
           Opening bill…
@@ -1894,9 +1921,9 @@ function NewBillForm({ onCreated }: { onCreated: (id: string) => void }) {
       <Button
         type="submit"
         className="rounded-full"
-        disabled={create.isPending || (!singleMatch && (!canAddCustomer || !walkIn.trim()))}
+        disabled={create.isPending || (newCard ? !walkIn.trim() : !singleMatch)}
       >
-        {create.isPending ? "Opening…" : "Open bill"}
+        {create.isPending ? "Opening…" : newCard ? "Create card and start bill" : "Open bill"}
       </Button>
     </form>
   );

@@ -140,6 +140,7 @@ customers.get("/:id/measurement-cards", async (c) => {
         orderNo: order.order_no,
         orderedOn: order.ordered_on,
         garment: names.get(garment) ?? "Other tailoring",
+        productId: garment,
         measurements,
       },
     ];

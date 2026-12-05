@@ -115,7 +115,9 @@ function InventoryPage() {
 
 function StockPanel() {
   const queryClient = useQueryClient();
-  const [q, setQ] = useState("");
+  const [q, setQ] = useState(() =>
+    (new URLSearchParams(window.location.search).get("q") ?? "").slice(0, 80),
+  );
   const deferred = useDeferredValue(q);
   const [groupId, setGroupId] = useState("");
   const [productId, setProductId] = useState("");
@@ -217,7 +219,8 @@ function StockPanel() {
             setQ(event.target.value);
             setPage(1);
           }}
-          placeholder="Number, code or name"
+          aria-label="Find stock"
+          placeholder="Inventory no., product code or name"
         />
         <Select
           value={groupId || "all"}

@@ -44,6 +44,15 @@ export type CustomerOrder = {
   amount: number;
 };
 
+export type CustomerMeasurementCard = {
+  id: string;
+  orderNo: string;
+  orderedOn: string;
+  garment: string;
+  productId: string;
+  measurements: { label: string; value: string }[];
+};
+
 export type CustomerHistory = {
   customer: Customer;
   bills: CustomerBill[];

@@ -512,7 +512,12 @@ function Dashboard() {
                   className="flex items-center justify-between gap-3 py-2.5 text-sm"
                 >
                   <span className="min-w-0">
-                    <span className="block truncate font-medium">{product.name}</span>
+                    <a
+                      className="block truncate font-medium hover:text-primary hover:underline"
+                      href={`/admin/inventory?q=${encodeURIComponent(product.code)}`}
+                    >
+                      {product.name}
+                    </a>
                     <span className="text-xs text-muted-foreground">{product.code}</span>
                   </span>
                   <span className="shrink-0 rounded-full bg-primary/10 px-2 py-1 text-xs font-medium text-primary">

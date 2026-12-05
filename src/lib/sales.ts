@@ -322,3 +322,7 @@ export function shopGreeting(date = new Date()): string {
 export function zodMessage(error: z.ZodError): string {
   return error.issues[0]?.message ?? "Check the form and try again.";
 }
+
+export function newInvoiceUrl(id: string): string {
+  return `/admin/sales?view=new&bill=${encodeURIComponent(id)}`;
+}

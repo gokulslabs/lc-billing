@@ -89,6 +89,7 @@ function ReportsRoute() {
 function ReportsPage() {
   const today = shopToday();
   const [report, setReport] = useState<ReportId>("invoices");
+  const [showAnalytics, setShowAnalytics] = useState(false);
   const [from, setFrom] = useState(monthStart(today));
   const [to, setTo] = useState(today);
   const [date, setDate] = useState(today);
@@ -106,7 +107,7 @@ function ReportsPage() {
     setApplied((current) => ({ ...current, from: start, to: end }));
     setPage(1);
   }
-  const lastWeek = dateOffset(today, -7);
+  const lastWeek = dateOffset(today, -6);
   const yesterday = dateOffset(today, -1);
   const lastMonth = previousMonth(today);
   const needsRange = report !== "collections" && report !== "pending" && report !== "mismatch";
@@ -118,6 +119,7 @@ function ReportsPage() {
   });
   const analytics = useQuery({
     queryKey: ["report-analytics", applied.from, applied.to],
+    enabled: showAnalytics,
     queryFn: () =>
       apiFetch<ReportAnalytics>(
         `/api/reports/analytics?from=${encodeURIComponent(applied.from)}&to=${encodeURIComponent(applied.to)}`,
@@ -125,7 +127,7 @@ function ReportsPage() {
   });
 
   return (
-    <div className="mx-auto max-w-[100rem] space-y-8 p-6 md:p-10">
+    <div className="mx-auto w-full min-w-0 max-w-[100rem] space-y-6 p-4 md:p-8">
       <div>
         <h1 className="text-4xl font-semibold">Reports</h1>
         <p className="mt-2 text-sm text-muted-foreground">
@@ -137,13 +139,12 @@ function ReportsPage() {
           <Button
             key={id}
             type="button"
-            className="h-auto min-h-12 justify-start whitespace-normal border bg-card px-3 py-2 text-left"
+            className="h-auto min-h-12 justify-start whitespace-normal px-3 py-2 text-left"
             aria-pressed={report === id}
-            variant="outline"
+            variant={report === id ? "secondary" : "outline"}
             onClick={() => {
               setReport(id);
               setPage(1);
-              document.getElementById("report-filters")?.scrollIntoView({ block: "start" });
             }}
           >
             {label}
@@ -160,231 +161,233 @@ function ReportsPage() {
           <Link to="/admin/reports/advanced-analytics">Advanced Analytics</Link>
         </Button>
       </nav>
-      <section className="space-y-4 rounded-2xl border border-border bg-card p-4 md:p-6">
-        <div>
-          <h2 className="text-xl font-semibold">Store overview</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Sales and collections use the selected dates. Product sales and customer lifetime
-            payments cover all available history; draft and cancelled bills are excluded. Stock
-            value uses current selling prices.
-          </p>
-        </div>
-        {analytics.isLoading ? (
-          <p className="text-sm text-muted-foreground">Loading analytics…</p>
-        ) : analytics.error instanceof Error ? (
-          <p className="text-sm text-destructive">{analytics.error.message}</p>
-        ) : analytics.data ? (
-          <Tabs defaultValue="overview" className="space-y-4">
-            <TabsList className="h-auto flex-wrap justify-start">
-              <TabsTrigger value="overview">Overview</TabsTrigger>
-              <TabsTrigger value="products">Products &amp; inventory</TabsTrigger>
-              <TabsTrigger value="customers">Customers</TabsTrigger>
-            </TabsList>
-            <TabsContent value="overview" className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <AnalyticsMetric
-                  label="Bills in range"
-                  value={String(analytics.data.summary.bill_count)}
-                />
-                <AnalyticsMetric
-                  label="Net sales in range"
-                  value={formatRupees(analytics.data.summary.net_sales)}
-                />
-                <AnalyticsMetric
-                  label="Collected in range"
-                  value={formatRupees(analytics.data.summary.collected)}
-                />
-                <AnalyticsMetric
-                  label="Paying customers · lifetime"
-                  value={String(analytics.data.summary.paying_customers)}
-                />
-                <AnalyticsMetric
-                  label="Styles in stock"
-                  value={`${analytics.data.summary.stocked_styles} / ${analytics.data.summary.catalogue_styles}`}
-                />
-                <AnalyticsMetric
-                  label="Stock value at retail price"
-                  value={formatRupees(analytics.data.summary.retail_stock_value)}
-                />
-                <AnalyticsMetric
-                  label="Customers in database"
-                  value={String(analytics.data.summary.customer_count)}
-                />
-              </div>
-              <DeferredAnalyticsVisualizations data={analytics.data} view="overview" />
-            </TabsContent>
-            <TabsContent value="products" className="space-y-4">
-              <DeferredAnalyticsVisualizations data={analytics.data} view="products" />
-            </TabsContent>
-            <TabsContent value="customers" className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <AnalyticsMetric
-                  label="Paying customers · lifetime"
-                  value={String(analytics.data.summary.paying_customers)}
-                />
-                <AnalyticsMetric
-                  label="Customers in database"
-                  value={String(analytics.data.summary.customer_count)}
-                />
-              </div>
-              <DeferredAnalyticsVisualizations data={analytics.data} view="customers" />
-            </TabsContent>
-          </Tabs>
-        ) : null}
-      </section>
-      <div id="report-filters" />
-      <Select
-        value={report}
-        onValueChange={(value) => {
-          setReport(value as ReportId);
-          setPage(1);
-        }}
+      <section
+        aria-label="Report filters and preview"
+        className="min-w-0 space-y-4 rounded-2xl border bg-card p-4 md:p-6"
       >
-        <SelectTrigger className="w-full max-w-sm">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {REPORTS.map((item) => (
-            <SelectItem key={item.id} value={item.id}>
-              {item.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <p className="text-sm text-muted-foreground">{REPORT_NOTES[report]}</p>
-      {needsRange || needsDate ? (
-        <form
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setApplied({ from, to, date, books });
-          }}
-        >
-          {needsDate ? (
-            <div className="space-y-2">
-              <Label htmlFor="report-date">Date</Label>
-              <Input
-                id="report-date"
-                type="date"
-                value={date}
-                onChange={(event) => setDate(event.target.value)}
-                required
-              />
-            </div>
-          ) : (
-            <>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant={
-                    applied.from === yesterday && applied.to === yesterday ? "default" : "outline"
-                  }
-                  className="rounded-full"
-                  onClick={() => applyRange(yesterday, yesterday)}
-                >
-                  Yesterday
-                </Button>
-                <Button
-                  type="button"
-                  variant={
-                    applied.from === lastWeek && applied.to === today ? "default" : "outline"
-                  }
-                  className="rounded-full"
-                  onClick={() => applyRange(lastWeek)}
-                >
-                  Last 7 days
-                </Button>
-                <Button
-                  type="button"
-                  variant={
-                    applied.from === lastMonth.from && applied.to === lastMonth.to
-                      ? "default"
-                      : "outline"
-                  }
-                  className="rounded-full"
-                  onClick={() => applyRange(lastMonth.from, lastMonth.to)}
-                >
-                  Last month
-                </Button>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="report-from">From date</Label>
-                <Input
-                  id="report-from"
-                  type="date"
-                  value={from}
-                  onChange={(event) => setFrom(event.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="report-to">To date</Label>
-                <Input
-                  id="report-to"
-                  type="date"
-                  value={to}
-                  onChange={(event) => setTo(event.target.value)}
-                  required
-                />
-              </div>
-            </>
-          )}
-          <Button type="submit" className="rounded-full">
-            Get
-          </Button>
-        </form>
-      ) : null}
-      {report === "pending" ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <Select
-            value={books}
-            onValueChange={(value) => {
-              const next = value === "old" ? "old" : "new";
-              setBooks(next);
+        <h2 className="text-lg font-semibold">{REPORTS.find(({ id }) => id === report)?.label}</h2>
+        <p className="text-sm text-muted-foreground">{REPORT_NOTES[report]}</p>
+        {needsRange || needsDate ? (
+          <form
+            className="flex flex-wrap items-end gap-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setApplied({ from, to, date, books });
               setPage(1);
-              setApplied((current) => ({ ...current, books: next }));
             }}
           >
-            <SelectTrigger className="w-64" aria-label="Which books">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="new">Live book</SelectItem>
-              <SelectItem value="old">Old book — copied balances</SelectItem>
-            </SelectContent>
-          </Select>
-        </div>
-      ) : null}
-      {result.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
-      {result.error instanceof Error ? (
-        <p className="text-sm text-destructive">{result.error.message}</p>
-      ) : null}
-      {result.data?.note ? (
-        <p className="text-sm text-muted-foreground">{result.data.note}</p>
-      ) : null}
-      {result.data ? (
-        <ReportTable
-          sheet={result.data}
-          report={report}
-          period={
-            needsDate
-              ? `Date : ${legacyReportDate(applied.date)}`
-              : needsRange
-                ? `From date : ${legacyReportDate(applied.from)}\nTo date : ${legacyReportDate(applied.to)}`
-                : undefined
-          }
-          {...(report === "pending"
-            ? { onExport: () => loadReport("pending", applied, 1, true) }
-            : {})}
-        />
-      ) : null}
-      {report === "pending" && result.data ? (
-        <ListFooter
-          page={page}
-          total={result.data.total ?? 0}
-          shown={result.data.rows.length}
-          onPage={setPage}
-        />
+            {needsDate ? (
+              <div className="space-y-2">
+                <Label htmlFor="report-date">Date</Label>
+                <Input
+                  id="report-date"
+                  type="date"
+                  value={date}
+                  onChange={(event) => setDate(event.target.value)}
+                  required
+                />
+              </div>
+            ) : (
+              <>
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant={
+                      applied.from === yesterday && applied.to === yesterday ? "default" : "outline"
+                    }
+                    className="rounded-full"
+                    onClick={() => applyRange(yesterday, yesterday)}
+                  >
+                    Yesterday
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={
+                      applied.from === lastWeek && applied.to === today ? "default" : "outline"
+                    }
+                    className="rounded-full"
+                    onClick={() => applyRange(lastWeek)}
+                  >
+                    Last 7 days
+                  </Button>
+                  <Button
+                    type="button"
+                    variant={
+                      applied.from === lastMonth.from && applied.to === lastMonth.to
+                        ? "default"
+                        : "outline"
+                    }
+                    className="rounded-full"
+                    onClick={() => applyRange(lastMonth.from, lastMonth.to)}
+                  >
+                    Last month
+                  </Button>
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="report-from">From date</Label>
+                  <Input
+                    id="report-from"
+                    type="date"
+                    value={from}
+                    onChange={(event) => setFrom(event.target.value)}
+                    required
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="report-to">To date</Label>
+                  <Input
+                    id="report-to"
+                    type="date"
+                    value={to}
+                    onChange={(event) => setTo(event.target.value)}
+                    required
+                  />
+                </div>
+              </>
+            )}
+            <Button type="submit" className="rounded-full">
+              Apply
+            </Button>
+          </form>
+        ) : null}
+        {report === "pending" ? (
+          <div className="flex flex-wrap items-center gap-3">
+            <Select
+              value={books}
+              onValueChange={(value) => {
+                const next = value === "old" ? "old" : "new";
+                setBooks(next);
+                setPage(1);
+                setApplied((current) => ({ ...current, books: next }));
+              }}
+            >
+              <SelectTrigger className="w-64" aria-label="Which books">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="new">Live book</SelectItem>
+                <SelectItem value="old">Old book — copied balances</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        ) : null}
+        {result.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
+        {result.error instanceof Error ? (
+          <p className="text-sm text-destructive">{result.error.message}</p>
+        ) : null}
+        {result.data?.note ? (
+          <p className="text-sm text-muted-foreground">{result.data.note}</p>
+        ) : null}
+        {result.data ? (
+          <ReportTable
+            sheet={result.data}
+            report={report}
+            period={
+              needsDate
+                ? `Date : ${legacyReportDate(applied.date)}`
+                : needsRange
+                  ? `From date : ${legacyReportDate(applied.from)}\nTo date : ${legacyReportDate(applied.to)}`
+                  : undefined
+            }
+            {...(report === "pending"
+              ? { onExport: () => loadReport("pending", applied, 1, true) }
+              : {})}
+          />
+        ) : null}
+        {report === "pending" && result.data ? (
+          <ListFooter
+            page={page}
+            total={result.data.total ?? 0}
+            shown={result.data.rows.length}
+            onPage={setPage}
+          />
+        ) : null}
+      </section>
+      <Button
+        type="button"
+        variant="outline"
+        aria-expanded={showAnalytics}
+        aria-controls="report-overview"
+        onClick={() => setShowAnalytics(!showAnalytics)}
+      >
+        {showAnalytics ? "Hide store overview" : "Show store overview"}
+      </Button>
+      {showAnalytics ? (
+        <section
+          id="report-overview"
+          className="space-y-4 rounded-2xl border border-border bg-card p-4 md:p-6"
+        >
+          <div>
+            <h2 className="text-xl font-semibold">Store overview</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Sales and collections use the selected dates. Product sales and customer lifetime
+              payments cover all available history; draft and cancelled bills are excluded. Stock
+              value uses current selling prices.
+            </p>
+          </div>
+          {analytics.isLoading ? (
+            <p className="text-sm text-muted-foreground">Loading analytics…</p>
+          ) : analytics.error instanceof Error ? (
+            <p className="text-sm text-destructive">{analytics.error.message}</p>
+          ) : analytics.data ? (
+            <Tabs defaultValue="overview" className="space-y-4">
+              <TabsList className="h-auto flex-wrap justify-start">
+                <TabsTrigger value="overview">Overview</TabsTrigger>
+                <TabsTrigger value="products">Products &amp; inventory</TabsTrigger>
+                <TabsTrigger value="customers">Customers</TabsTrigger>
+              </TabsList>
+              <TabsContent value="overview" className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  <AnalyticsMetric
+                    label="Bills in range"
+                    value={String(analytics.data.summary.bill_count)}
+                  />
+                  <AnalyticsMetric
+                    label="Net sales in range"
+                    value={formatRupees(analytics.data.summary.net_sales)}
+                  />
+                  <AnalyticsMetric
+                    label="Collected in range"
+                    value={formatRupees(analytics.data.summary.collected)}
+                  />
+                  <AnalyticsMetric
+                    label="Paying customers · lifetime"
+                    value={String(analytics.data.summary.paying_customers)}
+                  />
+                  <AnalyticsMetric
+                    label="Styles in stock"
+                    value={`${analytics.data.summary.stocked_styles} / ${analytics.data.summary.catalogue_styles}`}
+                  />
+                  <AnalyticsMetric
+                    label="Stock value at retail price"
+                    value={formatRupees(analytics.data.summary.retail_stock_value)}
+                  />
+                  <AnalyticsMetric
+                    label="Customers in database"
+                    value={String(analytics.data.summary.customer_count)}
+                  />
+                </div>
+                <DeferredAnalyticsVisualizations data={analytics.data} view="overview" />
+              </TabsContent>
+              <TabsContent value="products" className="space-y-4">
+                <DeferredAnalyticsVisualizations data={analytics.data} view="products" />
+              </TabsContent>
+              <TabsContent value="customers" className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <AnalyticsMetric
+                    label="Paying customers · lifetime"
+                    value={String(analytics.data.summary.paying_customers)}
+                  />
+                  <AnalyticsMetric
+                    label="Customers in database"
+                    value={String(analytics.data.summary.customer_count)}
+                  />
+                </div>
+                <DeferredAnalyticsVisualizations data={analytics.data} view="customers" />
+              </TabsContent>
+            </Tabs>
+          ) : null}
+        </section>
       ) : null}
     </div>
   );
