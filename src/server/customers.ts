@@ -98,7 +98,10 @@ customers.get("/", async (c) => {
   return c.json({ customers: rows, total: count ?? 0, page, activity });
 });
 
-async function customerActivity(ids: string[]): Promise<Record<string, CustomerActivity> | null> {
+async function customerActivity(
+  ids: string[],
+  includeBilled = true,
+): Promise<Record<string, CustomerActivity> | null> {
   const hasRecords = await tailoringRecordsAvailable();
   const [bills, orders] = await Promise.all([
     readIn<{ id: string; customer_id: string; billed_on: string }>(ids, (chunk, from, to) =>
@@ -123,10 +126,13 @@ async function customerActivity(ids: string[]): Promise<Record<string, CustomerA
       : [],
   ]);
   if (!bills || !orders) return null;
-  const amounts = await readIn(
-    bills.map(({ id }) => id),
-    (chunk, from, to) => supabaseAdmin.rpc("shop_bill_amounts", { p_ids: chunk }).range(from, to),
-  );
+  const amounts = includeBilled
+    ? await readIn(
+        bills.map(({ id }) => id),
+        (chunk, from, to) =>
+          supabaseAdmin.rpc("shop_bill_amounts", { p_ids: chunk }).range(from, to),
+      )
+    : [];
   if (!amounts) return null;
   const totals = new Map(
     amounts.map(({ invoice_id, net }) => [invoice_id, Math.round(Number(net) * 100)]),
@@ -134,7 +140,14 @@ async function customerActivity(ids: string[]): Promise<Record<string, CustomerA
   const result: Record<string, CustomerActivity> = Object.fromEntries(
     ids.map((id) => [
       id,
-      { purchaseDays: 0, billed: 0, lastPurchase: null, orderCount: 0, openOrders: 0 },
+      {
+        purchaseDays: 0,
+        billed: 0,
+        firstPurchase: null,
+        lastPurchase: null,
+        orderCount: 0,
+        openOrders: 0,
+      },
     ]),
   );
   const purchaseDays = new Map<string, Set<string>>();
@@ -146,6 +159,8 @@ async function customerActivity(ids: string[]): Promise<Record<string, CustomerA
     purchaseDays.set(bill.customer_id, days);
     entry.purchaseDays = days.size;
     entry.billed += totals.get(bill.id) ?? 0;
+    if (!entry.firstPurchase || bill.billed_on < entry.firstPurchase)
+      entry.firstPurchase = bill.billed_on;
     if (!entry.lastPurchase || bill.billed_on > entry.lastPurchase)
       entry.lastPurchase = bill.billed_on;
   }
@@ -372,7 +387,7 @@ customers.get("/:id/history", async (c) => {
 
   const billsRange = pageRange(billPage);
   const ordersRange = pageRange(orderPage);
-  const [bills, orders, totals] = await Promise.all([
+  const [bills, orders, totals, activityById] = await Promise.all([
     supabaseAdmin
       .from("invoices")
       .select("id, bill_no, billed_on, status", { count: "exact" })
@@ -388,6 +403,7 @@ customers.get("/:id/history", async (c) => {
       .order("id", { ascending: false })
       .range(ordersRange.from, ordersRange.to),
     customerTotals(id),
+    customerActivity([id], false),
   ]);
   if (bills.error || orders.error || !totals)
     return c.json({ error: "Could not load this customer's history." }, 500);
@@ -399,6 +415,7 @@ customers.get("/:id/history", async (c) => {
   if (!detailed || !garments)
     return c.json({ error: "Could not load this customer's history." }, 500);
 
+  const activity = activityById?.[id];
   return c.json({
     customer: toCustomer(data as CustomerRow),
     bills: billRows.map((row) => detailed.get(row.id) ?? emptyBill(row)),
@@ -411,6 +428,16 @@ customers.get("/:id/history", async (c) => {
     ),
     orderTotal: orders.count ?? orderRows.length,
     orderPage,
+    activity: activity
+      ? {
+          purchaseDays: activity.purchaseDays,
+          firstPurchase: activity.firstPurchase,
+          lastPurchase: activity.lastPurchase,
+          tailoringOrders: hasRecords
+            ? { total: activity.orderCount, open: activity.openOrders }
+            : null,
+        }
+      : null,
   });
 });
 

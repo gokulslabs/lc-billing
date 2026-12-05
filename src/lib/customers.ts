@@ -11,6 +11,7 @@ export type Customer = {
 export type CustomerActivity = {
   purchaseDays: number;
   billed: number;
+  firstPurchase: string | null;
   lastPurchase: string | null;
   orderCount: number;
   openOrders: number;
@@ -63,6 +64,13 @@ export type CustomerMeasurementCard = {
   measurements: { label: string; value: string }[];
 };
 
+export type CustomerProfileActivity = Pick<
+  CustomerActivity,
+  "purchaseDays" | "firstPurchase" | "lastPurchase"
+> & {
+  tailoringOrders: { total: number; open: number } | null;
+};
+
 export type CustomerHistory = {
   customer: Customer;
   bills: CustomerBill[];
@@ -73,6 +81,7 @@ export type CustomerHistory = {
   orders: CustomerOrder[];
   orderTotal: number;
   orderPage: number;
+  activity?: CustomerProfileActivity | null;
 };
 
 const optionalText = (max: number) => z.string().trim().max(max);

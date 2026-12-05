@@ -209,7 +209,26 @@ function CustomerHistoryPage() {
               <Summary label="Bills" value={String(data.billTotal)} />
               <Summary label="Billed" value={formatRupees(data.billed)} />
               <Summary label="Collected" value={formatRupees(data.collected)} />
-              <Summary label="Tailoring records and orders" value={String(data.orderTotal)} />
+              <Summary
+                label="Billed visit days"
+                value={data.activity ? String(data.activity.purchaseDays) : "—"}
+              />
+              <Summary
+                label="First purchase"
+                value={data.activity?.firstPurchase?.split("-").reverse().join("-") ?? "—"}
+              />
+              <Summary
+                label="Last purchase"
+                value={data.activity?.lastPurchase?.split("-").reverse().join("-") ?? "—"}
+              />
+              {data.activity?.tailoringOrders ? (
+                <Summary
+                  label="Tailoring orders"
+                  value={`${data.activity.tailoringOrders.total} · ${data.activity.tailoringOrders.open} open`}
+                />
+              ) : (
+                <Summary label="Tailoring records and orders" value={String(data.orderTotal)} />
+              )}
             </div>
           </div>
           <FamilyMeasurements key={customerId} customerId={customerId} />
