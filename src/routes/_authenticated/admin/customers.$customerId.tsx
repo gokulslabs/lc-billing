@@ -1,7 +1,6 @@
 import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
-import { useMutation, useQuery } from "@tanstack/react-query";
-import { toast } from "sonner";
+import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
 import {
   isUnrecordedName,
@@ -9,7 +8,7 @@ import {
   type CustomerMeasurementCard,
 } from "@/lib/customers";
 import { formatRupees } from "@/lib/products";
-import { billStatusLabel, newInvoiceUrl } from "@/lib/sales";
+import { billStatusLabel } from "@/lib/sales";
 import { ListFooter } from "@/components/app/ListFooter";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { DeskTable, PhoneCard, PhoneCards } from "@/components/app/PhoneList";
@@ -54,17 +53,6 @@ function CustomerHistoryPage() {
   });
   const data = history.data;
   const customer = data?.customer;
-  const startBill = useMutation({
-    mutationFn: () =>
-      apiFetch<{ invoice: { id: string } }>("/api/invoices", {
-        method: "POST",
-        body: JSON.stringify({ customerId }),
-      }),
-    onSuccess: (result) => {
-      window.location.assign(newInvoiceUrl(result.invoice.id));
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
 
   return (
     <div className="mx-auto max-w-[100rem] space-y-8 p-4 md:p-10">
@@ -76,12 +64,10 @@ function CustomerHistoryPage() {
           <h1 className="text-3xl font-semibold md:text-4xl">{customer?.name ?? "Customer"}</h1>
           {customer && !isUnrecordedName(customer.name) ? (
             <>
-              <Button
-                className="rounded-full"
-                disabled={startBill.isPending}
-                onClick={() => startBill.mutate()}
-              >
-                {startBill.isPending ? "Opening…" : "New bill"}
+              <Button asChild className="rounded-full">
+                <a href={`/admin/sales?view=new&customer=${encodeURIComponent(customer.id)}`}>
+                  New bill
+                </a>
               </Button>
               <Button asChild variant="outline" className="rounded-full">
                 <a href={`/admin/stitching?order=new&customer=${encodeURIComponent(customer.id)}`}>

@@ -6,6 +6,7 @@ import {
   UNRECORDED_BILL_ERROR,
   UNRECORDED_NAME,
 } from "@/lib/customers";
+import { checkoutSchema } from "@/lib/checkout";
 import { quantityForUnit } from "@/lib/inventory";
 import type { Unit } from "@/lib/products";
 import {
@@ -206,6 +207,7 @@ sales.get("/preview", async (c) => {
   return c.json({
     preview: {
       inventoryNo: stock.inventory_no,
+      productId: stock.product_id,
       productCode: product.code,
       groupName: product.groupName,
       productName: product.name,
@@ -348,6 +350,28 @@ sales.get("/", async (c) => {
   }
   const start = (page - 1) * PAGE_SIZE;
   return c.json({ invoices: chosen.slice(start, start + PAGE_SIZE), total: chosen.length, page });
+});
+
+sales.post("/checkout", async (c) => {
+  const parsed = checkoutSchema.safeParse(await readJson(c));
+  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
+  const { idempotencyKey, ...checkout } = parsed.data;
+  const { data: invoiceId, error } = await supabaseAdmin.rpc("shop_checkout_invoice", {
+    p_key: idempotencyKey,
+    p_hash: requestHash([JSON.stringify(checkout)]),
+    p_actor: c.get("userId"),
+    p_day: shopToday(),
+    p_checkout: checkout,
+  });
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
+  if (missingOperation(error))
+    return c.json(
+      { error: "Checkout is unavailable on this database. Your draft is still saved." },
+      503,
+    );
+  if (error || !invoiceId)
+    return c.json({ error: "Could not confirm the sale. Retry the same draft." }, 500);
+  return c.json({ invoiceId }, 201);
 });
 
 sales.post("/", async (c) => {

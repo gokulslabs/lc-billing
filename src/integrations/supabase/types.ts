@@ -133,6 +133,7 @@ export type Database = {
           book_no: string | null;
           created_at: string;
           id: string;
+          is_walk_in: boolean;
           name: string;
           phone: string | null;
         };
@@ -141,6 +142,7 @@ export type Database = {
           book_no?: string | null;
           created_at?: string;
           id?: string;
+          is_walk_in?: boolean;
           name: string;
           phone?: string | null;
         };
@@ -149,6 +151,7 @@ export type Database = {
           book_no?: string | null;
           created_at?: string;
           id?: string;
+          is_walk_in?: boolean;
           name?: string;
           phone?: string | null;
         };
@@ -584,6 +587,10 @@ export type Database = {
           p_amount: number;
           p_is_piece: boolean;
         };
+        Returns: string;
+      };
+      shop_checkout_invoice: {
+        Args: { p_key: string; p_hash: string; p_actor: string; p_day: string; p_checkout: Json };
         Returns: string;
       };
       shop_add_invoice_line_once: {

@@ -9,7 +9,6 @@ import { formatRupees } from "@/lib/products";
 import type { InvoiceDetail, InvoiceItem, InvoiceSummary } from "@/lib/sales";
 import {
   billStatusLabel,
-  newInvoiceUrl,
   lineAmount,
   PAYMENT_MODES,
   paymentModeLabel,
@@ -18,6 +17,7 @@ import {
   type BillSort,
 } from "@/lib/sales";
 import { useUnsavedWork } from "@/hooks/use-unsaved-work";
+import { InvoiceCheckout } from "@/components/app/InvoiceCheckout";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { PrintTableButton } from "@/components/app/PrintTableButton";
 import {
@@ -76,22 +76,30 @@ function SalesPage() {
   const [billId, setBillId] = useState<string | null>(search?.get("bill") ?? null);
   const [newEntry, setNewEntry] = useState(opening === "new");
   const [list, setList] = useState(opening !== "new");
-  function openBill(id: string, entry = false) {
-    if (entry) window.history.replaceState(window.history.state, "", newInvoiceUrl(id));
-    setNewEntry(entry);
+  function openBill(id: string) {
+    setNewEntry(false);
     setBillId(id);
   }
-  if (billId || !list) {
+  function backToList() {
+    setBillId(null);
+    setList(true);
+    if (window.location.search.includes("bill=") || window.location.search.includes("view=new")) {
+      window.history.replaceState(window.history.state, "", "/admin/sales");
+    }
+  }
+  if (billId) return <BillScreen id={billId} newEntry={newEntry} onBack={backToList} />;
+  if (!list) {
     return (
-      <BillScreen
-        id={billId}
-        newEntry={!billId || newEntry}
-        onCreated={(id) => openBill(id, true)}
-        onBack={() => {
-          setBillId(null);
-          setList(true);
-          if (window.location.search.includes("bill=") || opening === "new")
-            window.history.replaceState(window.history.state, "", "/admin/sales");
+      <InvoiceCheckout
+        customerId={search?.get("customer") ?? null}
+        onBack={backToList}
+        onCreated={(id) => {
+          window.history.replaceState(
+            window.history.state,
+            "",
+            `/admin/sales?bill=${encodeURIComponent(id)}`,
+          );
+          openBill(id);
         }}
       />
     );
@@ -99,7 +107,10 @@ function SalesPage() {
   return (
     <SalesHome
       onOpen={openBill}
-      onNew={() => setList(false)}
+      onNew={() => {
+        window.history.replaceState(window.history.state, "", "/admin/sales?view=new");
+        setList(false);
+      }}
       startTab={
         opening === "due"
           ? "due"
@@ -613,12 +624,10 @@ function SalesHome({
 function BillScreen({
   id,
   newEntry,
-  onCreated,
   onBack,
 }: {
-  id: string | null;
+  id: string;
   newEntry: boolean;
-  onCreated: (id: string) => void;
   onBack: () => void;
 }) {
   const queryClient = useQueryClient();
@@ -628,7 +637,6 @@ function BillScreen({
   const receiptFrame = useRef<HTMLIFrameElement>(null);
   const bill = useQuery({
     queryKey: ["invoice", id],
-    enabled: Boolean(id),
     queryFn: () => apiFetch<{ invoice: InvoiceDetail }>(`/api/invoices/${id}`),
   });
   const invoice = bill.data?.invoice;
@@ -784,20 +792,6 @@ function BillScreen({
           </section>
         ) : null}
       </div>
-      {!id ? (
-        <div className={invoiceWorkspace}>
-          <section className="min-w-0 rounded-xl border bg-card p-4">
-            <h2 className="mb-4 font-semibold">Customer</h2>
-            <NewBillForm onCreated={onCreated} />
-          </section>
-          <aside className="rounded-xl border bg-card p-4" aria-label="Invoice summary">
-            <h2 className="font-semibold">Summary</h2>
-            <p className="mt-2 text-sm text-muted-foreground">
-              Select a customer to start scanning items.
-            </p>
-          </aside>
-        </div>
-      ) : null}
       {bill.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
       {bill.error instanceof Error ? (
         <p className="text-sm text-destructive">{bill.error.message}</p>
@@ -1699,233 +1693,6 @@ function CancelForm({
         </form>
       )}
     </section>
-  );
-}
-
-function NewBillForm({ onCreated }: { onCreated: (id: string) => void }) {
-  const [q, setQ] = useState("");
-  const [page, setPage] = useState(1);
-  const [walkIn, setWalkIn] = useState("");
-  const [phone, setPhone] = useState("");
-  const [address, setAddress] = useState("");
-  const [newCard, setNewCard] = useState(false);
-  const opening = useRef(false);
-  const savedCustomer = useRef<{ input: string; id: string } | null>(null);
-  useUnsavedWork(
-    "new-bill",
-    q.trim().length > 0 ||
-      walkIn.trim().length > 0 ||
-      phone.trim().length > 0 ||
-      address.trim().length > 0,
-  );
-  const search = useDeferredValue(q.trim());
-  const customers = useQuery({
-    queryKey: ["customers", "bill", search, page],
-    queryFn: () => {
-      const params = new URLSearchParams({ q: search, page: String(page) });
-      return apiFetch<{ customers: Customer[]; total: number }>(
-        `/api/customers?${params.toString()}`,
-      );
-    },
-  });
-  const matches = (customers.data?.customers ?? []).filter(
-    (customer) => !isUnrecordedName(customer.name),
-  );
-  const searching = q.trim() !== search || customers.isPending;
-  const singleMatch = search && !searching && customers.data?.total === 1 ? matches[0] : undefined;
-  const create = useMutation({
-    mutationFn: async (selectedId: string | undefined) => {
-      let id = selectedId;
-      if (!id) {
-        if (!walkIn.trim()) throw new Error("Enter the customer’s name.");
-        const customer = {
-          name: walkIn.trim(),
-          address: address.trim(),
-          phone: phone.trim(),
-          bookNo: "",
-          confirmDuplicate: true,
-        };
-        const input = JSON.stringify(customer);
-        if (savedCustomer.current?.input === input) {
-          id = savedCustomer.current.id;
-        } else {
-          const saved = await apiFetch<{ customer: Customer }>("/api/customers", {
-            method: "POST",
-            body: input,
-          });
-          id = saved.customer.id;
-          savedCustomer.current = { input, id };
-        }
-      }
-      return apiFetch<{ invoice: InvoiceDetail }>("/api/invoices", {
-        method: "POST",
-        body: JSON.stringify({ customerId: id }),
-      });
-    },
-    onSuccess: (result) => onCreated(result.invoice.id),
-    onSettled: () => {
-      opening.current = false;
-    },
-  });
-  function begin(customerId?: string) {
-    if (opening.current) return;
-    opening.current = true;
-    create.mutate(customerId);
-  }
-
-  return (
-    <form
-      className="space-y-4"
-      onSubmit={(event) => {
-        event.preventDefault();
-        if (newCard && walkIn.trim()) begin();
-        else if (!newCard && singleMatch) begin(singleMatch.id);
-      }}
-    >
-      <Field label="Find customer" id="bill-customer-search">
-        <Input
-          id="bill-customer-search"
-          value={q}
-          onChange={(event) => {
-            setQ(event.target.value);
-            setPage(1);
-            create.reset();
-          }}
-          placeholder="Name, phone, address or book no."
-          autoFocus
-          disabled={create.isPending}
-        />
-      </Field>
-      {searching ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          Searching customers…
-        </p>
-      ) : null}
-      {customers.error instanceof Error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {customers.error.message}
-        </p>
-      ) : null}
-      {!searching && matches.length > 0 ? (
-        <div className="max-h-96 overflow-auto rounded-xl border border-border bg-card">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                <TableHead>Name</TableHead>
-                <TableHead>Address</TableHead>
-                <TableHead>Phone no.</TableHead>
-                <TableHead>Book no.</TableHead>
-                <TableHead className="text-right">Action</TableHead>
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {matches.map((customer) => (
-                <TableRow key={customer.id}>
-                  <TableCell className="font-medium">{customer.name}</TableCell>
-                  <TableCell>{customer.address}</TableCell>
-                  <TableCell>{customer.phone}</TableCell>
-                  <TableCell>{customer.bookNo}</TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      aria-label={`Open bill for ${customerMatchLabel(customer)}`}
-                      disabled={create.isPending}
-                      onClick={() => begin(customer.id)}
-                    >
-                      Open bill
-                    </Button>
-                  </TableCell>
-                </TableRow>
-              ))}
-            </TableBody>
-          </Table>
-        </div>
-      ) : null}
-      {!searching && customers.isSuccess && matches.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No matching customers.</p>
-      ) : null}
-      {!searching && customers.data ? (
-        <ListFooter
-          page={page}
-          total={customers.data.total}
-          shown={matches.length}
-          onPage={(nextPage) => {
-            if (!create.isPending) setPage(nextPage);
-          }}
-        />
-      ) : null}
-      <Button
-        type="button"
-        variant="outline"
-        aria-expanded={newCard}
-        disabled={create.isPending}
-        onClick={() => {
-          if (!newCard && !phone && /^[+\d][\d ()-]{6,19}$/.test(q.trim())) setPhone(q.trim());
-          setNewCard(!newCard);
-          create.reset();
-        }}
-      >
-        {newCard ? "Close new customer card" : "Add a separate customer card"}
-      </Button>
-      {newCard ? (
-        <div className="space-y-3 rounded-lg border p-3">
-          <Field label="Customer name" id="bill-walk-in">
-            <Input
-              id="bill-walk-in"
-              value={walkIn}
-              onChange={(event) => setWalkIn(event.target.value)}
-              maxLength={120}
-              disabled={create.isPending}
-              autoFocus
-              required
-            />
-          </Field>
-          <div className="grid gap-3 sm:grid-cols-2">
-            <Field label="Phone (optional)" id="bill-walk-in-phone">
-              <Input
-                id="bill-walk-in-phone"
-                value={phone}
-                onChange={(event) => setPhone(event.target.value)}
-                type="tel"
-                maxLength={20}
-                disabled={create.isPending}
-              />
-            </Field>
-            <Field label="Address (optional)" id="bill-walk-in-address">
-              <Input
-                id="bill-walk-in-address"
-                value={address}
-                onChange={(event) => setAddress(event.target.value)}
-                maxLength={300}
-                disabled={create.isPending}
-              />
-            </Field>
-          </div>
-          <p className="text-xs text-muted-foreground">
-            Use a separate card when two people share a phone number.
-          </p>
-        </div>
-      ) : null}
-      {create.isPending ? (
-        <p role="status" className="text-sm text-muted-foreground">
-          Opening bill…
-        </p>
-      ) : null}
-      {create.error instanceof Error ? (
-        <p role="alert" className="text-sm text-destructive">
-          {create.error.message}
-        </p>
-      ) : null}
-      <Button
-        type="submit"
-        className="rounded-full"
-        disabled={create.isPending || (newCard ? !walkIn.trim() : !singleMatch)}
-      >
-        {create.isPending ? "Opening…" : newCard ? "Create card and start bill" : "Open bill"}
-      </Button>
-    </form>
   );
 }
 

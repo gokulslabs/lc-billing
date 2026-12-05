@@ -45,6 +45,129 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     await sql.end();
   });
 
+  it("posts checkout and payment once, and rolls back a sale when another cashier takes stock", async () => {
+    const [group] = await sql<{ id: string }[]>`
+      insert into product_groups (code, name) values ('CO', 'Checkout test') returning id
+    `;
+    const [product] = await sql<{ id: string }[]>`
+      insert into products (code, name, group_id, unit, price)
+      values ('CO-1', 'Test piece', ${group!.id}, 'NO', 100) returning id
+    `;
+    await sql`
+      insert into inventory_items (product_id, inventory_no, quantity, status)
+      values (${product!.id}, 'IN9330001', 1, 'available'),
+        (${product!.id}, 'IN9330002', 1, 'available'), (${product!.id}, 'IN9330003', 1, 'available')
+    `;
+    const item = (inventoryNo: string) => ({
+      inventoryNo,
+      productId: product!.id,
+      quantity: 1,
+      rate: 100,
+    });
+    const checkout = {
+      customer: { kind: "walk-in" },
+      lines: [item("IN9330002")],
+      discount: 10,
+      total: 90,
+      paymentMode: "UPI",
+      received: 60,
+    };
+    const post = (
+      key: string,
+      data: {
+        customer: Record<string, string>;
+        lines: ReturnType<typeof item>[];
+        discount: number;
+        total: number;
+        paymentMode: string;
+        received: number;
+      },
+      client = sql,
+    ) => client<{ id: string }[]>`
+      select shop_checkout_invoice(${key}, ${JSON.stringify(data)}, null, current_date, ${client.json(data)}) id
+    `;
+    await sql.unsafe(`
+      alter role service_role bypassrls;
+      grant usage on schema public to service_role;
+      grant select, insert, update on customers, invoices, invoice_lines,
+        inventory_items, products, product_groups, payments to service_role;
+    `);
+    const [access] = await sql<{ allowed: boolean }[]>`
+      select has_function_privilege('authenticated', 'shop_checkout_invoice(text,text,uuid,date,jsonb)', 'execute') allowed
+    `;
+    expect(access?.allowed).toBe(false);
+    const other = postgres(url, { max: 1 });
+    try {
+      const winner = await sql.begin(async (tx) => {
+        await tx`set local role service_role`;
+        return tx<{ id: string }[]>`
+          select shop_checkout_invoice('checkout-test-first', ${JSON.stringify(checkout)}, null,
+            current_date, ${tx.json(checkout)}) id
+        `;
+      });
+      const replay = await post("checkout-test-first", checkout, other);
+      expect(replay[0]?.id).toBe(winner[0]?.id);
+      await expect(
+        post("checkout-test-first", { ...checkout, received: 55 }, other),
+      ).rejects.toThrow(/different sale/);
+      const billId = winner[0]!.id;
+      const [saved] = await sql`
+        select b.status, l.amount::text net, p.amount::text paid, l.product_name,
+          i.quantity::text on_hand
+        from invoices b join invoice_lines l on l.invoice_id = b.id
+        join payments p on p.invoice_id = b.id
+        join inventory_items i on i.id = l.inventory_item_id
+        where b.id = ${billId}
+      `;
+      expect(saved).toMatchObject({
+        status: "partial",
+        net: "90.00",
+        paid: "60.00",
+        product_name: "Test piece",
+        on_hand: "0.000",
+      });
+      await expect(
+        post(
+          "checkout-test-failed",
+          {
+            ...checkout,
+            customer: { kind: "new", name: "Rollback buyer", phone: "", address: "" },
+            lines: [item("IN9330001"), item("IN9330002")],
+            discount: 0,
+            total: 200,
+            received: 200,
+          },
+          other,
+        ),
+      ).rejects.toThrow(/Stock changed for IN9330002/);
+      const [rollback] = await sql`
+        select quantity::text, status from inventory_items where inventory_no = 'IN9330001'
+      `;
+      expect(rollback).toEqual({ quantity: "1.000", status: "available" });
+      expect(await sql`select id from customers where name = 'Rollback buyer'`).toHaveLength(0);
+      expect(await sql`select id from payments where invoice_id = ${billId}`).toHaveLength(1);
+      expect(
+        await sql`select id from shop_audit where action = 'checkout' and record_id = ${billId}`,
+      ).toHaveLength(1);
+
+      const due = { ...checkout, lines: [item("IN9330003")], received: 0, paymentMode: "DUE" };
+      const results = await Promise.allSettled([
+        post("checkout-test-due-a", due),
+        post("checkout-test-due-b", due, other),
+      ]);
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+      const walkInBills = await sql`
+        select b.status, b.customer_id from invoices b join customers c on c.id = b.customer_id
+        where c.is_walk_in order by b.status
+      `;
+      expect(walkInBills.map(({ status }) => status)).toEqual(["open", "partial"]);
+      expect(new Set(walkInBills.map(({ customer_id }) => customer_id)).size).toBe(1);
+    } finally {
+      await other.end();
+    }
+  });
+
   it("keeps one sale, one payment, and one return when the same operation repeats", async () => {
     const [group] = await sql<{ id: string }[]>`
       insert into product_groups (code, name, discount_percent)
