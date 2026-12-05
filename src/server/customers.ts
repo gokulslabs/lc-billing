@@ -11,7 +11,7 @@ import {
   type CustomerBill,
   type CustomerOrder,
 } from "@/lib/customers";
-import { familyMeasurementSchema } from "@/lib/tailoring-workflow";
+import { familyMeasurementSchema, TAILORING_SERVICE_PRODUCT } from "@/lib/tailoring-workflow";
 import { cleanMeasurements } from "@/lib/stitching";
 import { pageRange, readPage } from "@/lib/paging";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
@@ -387,7 +387,7 @@ customers.get("/:id/history", async (c) => {
 
   const billsRange = pageRange(billPage);
   const ordersRange = pageRange(orderPage);
-  const [bills, orders, totals, activityById] = await Promise.all([
+  const [bills, orders, totals, activityById, purchases] = await Promise.all([
     supabaseAdmin
       .from("invoices")
       .select("id, bill_no, billed_on, status", { count: "exact" })
@@ -404,6 +404,7 @@ customers.get("/:id/history", async (c) => {
       .range(ordersRange.from, ordersRange.to),
     customerTotals(id),
     customerActivity([id], false),
+    customerPurchases(id),
   ]);
   if (bills.error || orders.error || !totals)
     return c.json({ error: "Could not load this customer's history." }, 500);
@@ -433,6 +434,7 @@ customers.get("/:id/history", async (c) => {
           purchaseDays: activity.purchaseDays,
           firstPurchase: activity.firstPurchase,
           lastPurchase: activity.lastPurchase,
+          ...purchases,
           tailoringOrders: hasRecords
             ? { total: activity.orderCount, open: activity.openOrders }
             : null,
@@ -571,6 +573,43 @@ async function customerTotals(
   return {
     billed: round2(Number(data[0].billed)),
     collected: round2(Number(data[0].collected)),
+  };
+}
+
+async function customerPurchases(customerId: string) {
+  const [products, returns] = await Promise.all([
+    readAll<{ product_id: string }>((from, to) =>
+      supabaseAdmin
+        .from("invoice_lines")
+        .select("product_id,invoices!inner()")
+        .eq("invoices.customer_id", customerId)
+        .not("invoices.status", "in", "(draft,cancelled)")
+        .neq("product_id", TAILORING_SERVICE_PRODUCT)
+        .gt("quantity", 0)
+        .order("id")
+        .range(from, to),
+    ),
+    readAll<{ amount: number }>((from, to) =>
+      supabaseAdmin
+        .from("payments")
+        .select("amount,invoices!inner()")
+        .eq("invoices.customer_id", customerId)
+        .not("invoices.status", "in", "(draft,cancelled)")
+        .eq("mode", "SALES RETURN")
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+  return {
+    productsBought:
+      products && !products.truncated
+        ? new Set(products.rows.map((line) => line.product_id)).size
+        : null,
+    recordedReturns:
+      returns && !returns.truncated
+        ? returns.rows.reduce((sum, payment) => sum + Math.round(Number(payment.amount) * 100), 0) /
+          100
+        : null,
   };
 }
 

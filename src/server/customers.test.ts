@@ -18,6 +18,8 @@ function query(data: unknown, count?: number) {
     select: vi.fn(() => builder),
     eq: vi.fn(() => builder),
     not: vi.fn(() => builder),
+    neq: vi.fn(() => builder),
+    gt: vi.fn(() => builder),
     in: vi.fn(() => builder),
     order: vi.fn(() => builder),
     range: vi.fn(() => builder),
@@ -42,8 +44,14 @@ it("counts distinct eligible bill dates and excludes measurement records from li
     ["PENDING", "READY", "DELIVERED"].map((status) => ({ status, customer_id: customer.id })),
   );
 
+  const products = query(
+    ["product-1", "product-1", "product-2"].map((product_id) => ({ product_id })),
+  );
+  const returns = query([{ amount: 130 }, { amount: 20.5 }]);
   from.mockImplementation((table: string) => {
     if (table === "customers") return query(customer);
+    if (table === "invoice_lines") return products;
+    if (table === "payments") return returns;
     if (table === "invoices") {
       return {
         select: (columns: string) =>
@@ -63,12 +71,17 @@ it("counts distinct eligible bill dates and excludes measurement records from li
   const response = await customerRoutes.request("/customer-1/history");
   expect(response.status).toBe(200);
   expect(eligibleBills.not).toHaveBeenCalledWith("status", "in", "(draft,cancelled)");
+  expect(products.not).toHaveBeenCalledWith("invoices.status", "in", "(draft,cancelled)");
+  expect(products.neq).toHaveBeenCalledWith("product_id", expect.any(String));
+  expect(returns.eq).toHaveBeenCalledWith("mode", "SALES RETURN");
   expect(liveOrders.eq).toHaveBeenCalledWith("customer_record", false);
   await expect(response.json()).resolves.toMatchObject({
     billTotal: 3,
     orderTotal: 24,
     activity: {
       purchaseDays: 2,
+      productsBought: 2,
+      recordedReturns: 150.5,
       firstPurchase: "2026-11-25",
       lastPurchase: "2026-12-06",
       tailoringOrders: { total: 3, open: 2 },

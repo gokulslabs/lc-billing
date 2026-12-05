@@ -221,6 +221,18 @@ function CustomerHistoryPage() {
                 label="Last purchase"
                 value={data.activity?.lastPurchase?.split("-").reverse().join("-") ?? "—"}
               />
+              <Summary
+                label="Distinct products bought"
+                value={data.activity?.productsBought?.toString() ?? "—"}
+              />
+              <Summary
+                label="Recorded returns"
+                value={
+                  data.activity?.recordedReturns != null
+                    ? formatRupees(data.activity.recordedReturns)
+                    : "—"
+                }
+              />
               {data.activity?.tailoringOrders ? (
                 <Summary
                   label="Tailoring orders"

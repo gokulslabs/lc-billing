@@ -69,6 +69,8 @@ export type CustomerProfileActivity = Pick<
   "purchaseDays" | "firstPurchase" | "lastPurchase"
 > & {
   tailoringOrders: { total: number; open: number } | null;
+  productsBought: number | null;
+  recordedReturns: number | null;
 };
 
 export type CustomerHistory = {
