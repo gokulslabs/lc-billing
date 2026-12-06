@@ -8,6 +8,8 @@ import {
 } from "@/lib/customers";
 import { TAILORING_SERVICE_PRODUCT } from "@/lib/tailoring-workflow";
 import { checkoutSchema } from "@/lib/checkout";
+import { cleanMeasurements } from "@/lib/stitching";
+import { tailoringOrderValues } from "@/server/tailoring-order-values";
 import { quantityForUnit } from "@/lib/inventory";
 import type { Unit } from "@/lib/products";
 import {
@@ -360,15 +362,38 @@ sales.get("/", async (c) => {
 sales.post("/checkout", async (c) => {
   const parsed = checkoutSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
-  const { idempotencyKey, tailoring, ...regularCheckout } = parsed.data;
-  const checkout = tailoring?.length ? { ...regularCheckout, tailoring } : regularCheckout;
-  const { data: invoiceId, error } = await supabaseAdmin.rpc("shop_checkout_invoice", {
-    p_key: idempotencyKey,
-    p_hash: requestHash([JSON.stringify(checkout)]),
-    p_actor: c.get("userId"),
-    p_day: shopToday(),
-    p_checkout: checkout,
-  });
+  const { idempotencyKey, tailoring, newTailoring, ...regularCheckout } = parsed.data;
+  const day = shopToday();
+  const orders = [];
+  for (const details of newTailoring ?? []) {
+    const measurements = cleanMeasurements(details.measurements);
+    if (typeof measurements === "string") return c.json({ error: measurements }, 400);
+    orders.push({
+      order: tailoringOrderValues({ ...details, orderedOn: day, status: "PENDING" }),
+      measurements,
+    });
+  }
+  const checkout = {
+    ...regularCheckout,
+    ...(tailoring?.length ? { tailoring } : {}),
+    ...(orders.length ? { newTailoring: orders } : {}),
+  };
+  const { data: invoiceId, error } = await supabaseAdmin.rpc(
+    orders.length ? "shop_checkout_invoice_with_tailoring" : "shop_checkout_invoice",
+    {
+      p_key: idempotencyKey,
+      p_hash: requestHash([
+        JSON.stringify({
+          ...regularCheckout,
+          ...(tailoring?.length ? { tailoring } : {}),
+          ...(newTailoring?.length ? { newTailoring } : {}),
+        }),
+      ]),
+      p_actor: c.get("userId"),
+      p_day: day,
+      p_checkout: checkout,
+    },
+  );
   if (error?.code === "PT409") return c.json({ error: error.message }, 409);
   if (missingOperation(error))
     return c.json(

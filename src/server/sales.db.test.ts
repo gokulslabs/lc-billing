@@ -292,6 +292,118 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     }
   });
 
+  it("creates invoice tailoring and measurements atomically, including retries and stock rollback", async () => {
+    const [garment] = await sql<{ id: string }[]>`
+      insert into stitching_products(name) values ('Checkout tailoring garment') returning id
+    `;
+    const [group] = await sql<{ id: string }[]>`
+      insert into product_groups (code, name) values ('COJOB', 'Checkout job fabric') returning id
+    `;
+    const [product] = await sql<{ id: string }[]>`
+      insert into products (code, name, group_id, unit, price)
+      values ('COJOB-1', 'Checkout job piece', ${group!.id}, 'NO', 100) returning id
+    `;
+    await sql`
+      insert into inventory_items (product_id, inventory_no, quantity, status)
+      values (${product!.id}, 'IN9330051', 1, 'available')
+    `;
+    const checkout = {
+      customer: { kind: "new", name: "Checkout job customer", phone: "", address: "" },
+      lines: [],
+      discount: 0,
+      total: 250,
+      received: 250,
+      paymentMode: "UPI",
+      newTailoring: [
+        {
+          order: {
+            stitching_product_id: garment!.id,
+            amount: 250,
+            delivery_on: "2026-12-18",
+            wearer: "Family member",
+            garment_category: "Women",
+            design_details: "Contrast piping",
+            garment_size: "M",
+            tailoring_notes: "Confirm fitting",
+          },
+          measurements: [{ label: "WAIST", value: "30" }],
+        },
+      ],
+    };
+    const run = (key: string, data: Parameters<typeof sql.json>[0]) => sql<{ id: string }[]>`
+      select shop_checkout_invoice_with_tailoring(
+        ${key}, ${JSON.stringify(data)}, null, '2026-12-06', ${sql.json(data)}
+      ) as id
+    `;
+    await expect(
+      run("new-tailoring-rollback", {
+        ...checkout,
+        customer: { ...checkout.customer, name: "Rolled back job customer" },
+        lines: [{ inventoryNo: "IN9330051", productId: product!.id, quantity: 1, rate: 100 }],
+        total: 349,
+      }),
+    ).rejects.toThrow(/invoice total changed/);
+    const [afterFailure] = await sql`
+      select
+        (select count(*)::int from customers where name = 'Rolled back job customer') as customers,
+        (select count(*)::int from stitching_orders where stitching_product_id = ${garment!.id}) as jobs,
+        (select quantity::int from inventory_items where inventory_no = 'IN9330051') as stock
+    `;
+    expect(afterFailure).toEqual({ customers: 0, jobs: 0, stock: 1 });
+
+    const [posted] = await run("new-tailoring-mixed", {
+      ...checkout,
+      lines: [{ inventoryNo: "IN9330051", productId: product!.id, quantity: 1, rate: 100 }],
+      total: 350,
+    });
+    expect(
+      await run("new-tailoring-mixed", {
+        ...checkout,
+        lines: [{ inventoryNo: "IN9330051", productId: product!.id, quantity: 1, rate: 100 }],
+        total: 350,
+      }),
+    ).toEqual([posted]);
+    const jobs = await sql`
+      select c.name, o.wearer, o.status, l.amount::int as amount, m.value,
+        o.customer_id = i.customer_id as same_customer
+      from stitching_orders o
+      join customers c on c.id = o.customer_id
+      join invoice_lines l on l.stitching_order_id = o.id
+      join invoices i on i.id = l.invoice_id
+      join stitching_order_measurements m on m.order_id = o.id
+      where i.id = ${posted!.id}
+    `;
+    expect(jobs).toEqual([
+      {
+        name: "Checkout job customer",
+        wearer: "Family member",
+        status: "PENDING",
+        amount: 250,
+        value: "30",
+        same_customer: true,
+      },
+    ]);
+
+    const [free] = await run("free-tailoring-job", {
+      ...checkout,
+      customer: { kind: "walk-in" },
+      total: 0,
+      received: 0,
+      newTailoring: checkout.newTailoring.map((job) => ({
+        ...job,
+        order: { ...job.order, amount: 0 },
+      })),
+    });
+    const freeJobs = await sql`
+      select c.is_walk_in, l.amount::int as amount
+      from invoice_lines l
+      join stitching_orders o on l.stitching_order_id = o.id
+      join customers c on c.id = o.customer_id
+      where l.invoice_id = ${free!.id}
+    `;
+    expect(freeJobs).toEqual([{ is_walk_in: true, amount: 0 }]);
+  });
+
   it("links a tailoring-only or mixed invoice once and preserves earlier measurement snapshots", async () => {
     const [buyer] = await sql<
       { id: string }[]
