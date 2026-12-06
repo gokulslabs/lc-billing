@@ -52,34 +52,16 @@ customers.get("/", async (c) => {
   const pattern = `"%${escaped.replace(/[\\"]/g, "\\$&")}%"`;
   const page = readPage(c.req.query("page"));
   const sort = c.req.query("sort");
+  const activitySort = sort === "bill_count" || sort === "visit_days" || sort === "net_billed";
   const column = sort === "address" || sort === "phone" || sort === "book_no" ? sort : "name";
   const ascending = c.req.query("dir") !== "desc";
   const picker = c.req.query("picker") === "1" && Boolean(q);
   const exporting = c.req.query("export") === "1";
   const notRecorded = c.req.query("filter") === "not-recorded";
-  const activityFilterRequested = [
-    "minVisitDays",
-    "maxVisitDays",
-    "minNetBilled",
-    "maxNetBilled",
-  ].some((key) => c.req.query(key) !== undefined);
-  if (activityFilterRequested && !picker) {
+  if (activitySort && !picker) {
     if (exporting) {
       const denied = await denyUnlessAdmin(c);
       if (denied) return denied;
-    }
-    const minDays = parseRangeValue(c.req.query("minVisitDays"), true);
-    const maxDays = parseRangeValue(c.req.query("maxVisitDays"), true);
-    const minBilled = parseRangeValue(c.req.query("minNetBilled"), false);
-    const maxBilled = parseRangeValue(c.req.query("maxNetBilled"), false);
-    if ([minDays, maxDays, minBilled, maxBilled].includes("invalid")) {
-      return c.json({ error: "Enter valid non-negative filter values." }, 400);
-    }
-    if (
-      (typeof minDays === "number" && typeof maxDays === "number" && minDays > maxDays) ||
-      (typeof minBilled === "number" && typeof maxBilled === "number" && minBilled > maxBilled)
-    ) {
-      return c.json({ error: "Each minimum must be less than or equal to its maximum." }, 400);
     }
     const loaded = await readAll<CustomerRow>((from, to) => {
       const ranked = supabaseAdmin
@@ -101,23 +83,26 @@ customers.get("/", async (c) => {
     const allActivity = await customerActivity(allRows.map((row) => row.id));
     if (!allActivity)
       return c.json({ error: "Could not calculate customer purchase activity." }, 500);
-    const matched = allRows.filter((row) => {
+    const metric = (row: Customer) => {
       const entry = allActivity[row.id];
-      const billedCents = Math.round((entry?.billed ?? 0) * 100);
+      if (sort === "bill_count") return entry?.billCount ?? 0;
+      if (sort === "visit_days") return entry?.purchaseDays ?? 0;
+      return entry?.billed ?? 0;
+    };
+    allRows.sort((a, b) => {
+      const difference = metric(a) - metric(b);
+      if (difference !== 0) return ascending ? difference : -difference;
       return (
-        (typeof minDays !== "number" || (entry?.purchaseDays ?? 0) >= minDays) &&
-        (typeof maxDays !== "number" || (entry?.purchaseDays ?? 0) <= maxDays) &&
-        (typeof minBilled !== "number" || billedCents >= Math.round(minBilled * 100)) &&
-        (typeof maxBilled !== "number" || billedCents <= Math.round(maxBilled * 100))
+        a.name.localeCompare(b.name, "en", { sensitivity: "base" }) || a.id.localeCompare(b.id)
       );
     });
     const selected = exporting
-      ? matched
-      : matched.slice(pageRange(page).from, pageRange(page).to + 1);
+      ? allRows
+      : allRows.slice(pageRange(page).from, pageRange(page).to + 1);
     const activity = Object.fromEntries(selected.map((row) => [row.id, allActivity[row.id]]));
     return c.json({
       customers: selected,
-      total: matched.length,
+      total: allRows.length,
       page: exporting ? 1 : page,
       activity,
     });
@@ -207,6 +192,7 @@ async function customerActivity(
       id,
       {
         purchaseDays: 0,
+        billCount: 0,
         billed: 0,
         firstPurchase: null,
         lastPurchase: null,
@@ -219,6 +205,7 @@ async function customerActivity(
   for (const bill of bills) {
     const entry = result[bill.customer_id];
     if (!entry) continue;
+    entry.billCount += 1;
     const days = purchaseDays.get(bill.customer_id) ?? new Set<string>();
     days.add(bill.billed_on);
     purchaseDays.set(bill.customer_id, days);
@@ -237,14 +224,6 @@ async function customerActivity(
   }
   for (const entry of Object.values(result)) entry.billed /= 100;
   return result;
-}
-
-function parseRangeValue(value: string | undefined, integer: boolean): number | null | "invalid" {
-  if (value === undefined || value.trim() === "") return null;
-  const parsed = Number(value);
-  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1_000_000_000) return "invalid";
-  if (integer && !Number.isInteger(parsed)) return "invalid";
-  return parsed;
 }
 
 customers.get("/:id/measurement-cards", async (c) => {

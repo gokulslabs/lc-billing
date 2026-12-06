@@ -10,6 +10,7 @@ export type Customer = {
 
 export type CustomerActivity = {
   purchaseDays: number;
+  billCount: number;
   billed: number;
   firstPurchase: string | null;
   lastPurchase: string | null;

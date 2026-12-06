@@ -47,10 +47,6 @@ function CustomersPage() {
   const [q, setQ] = useState("");
   const deferred = useDeferredValue(q);
   const [filter, setFilter] = useState("all");
-  const [minVisitDays, setMinVisitDays] = useState("");
-  const [maxVisitDays, setMaxVisitDays] = useState("");
-  const [minNetBilled, setMinNetBilled] = useState("");
-  const [maxNetBilled, setMaxNetBilled] = useState("");
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState<{ column: string; direction: "asc" | "desc" }>({
     column: "name",
@@ -62,26 +58,11 @@ function CustomersPage() {
     const params = new URLSearchParams({ sort: sort.column, dir: sort.direction });
     if (deferred.trim()) params.set("q", deferred.trim());
     if (filter === "not-recorded") params.set("filter", filter);
-    if (minVisitDays !== "") params.set("minVisitDays", minVisitDays);
-    if (maxVisitDays !== "") params.set("maxVisitDays", maxVisitDays);
-    if (minNetBilled !== "") params.set("minNetBilled", minNetBilled);
-    if (maxNetBilled !== "") params.set("maxNetBilled", maxNetBilled);
     return params;
   }
-  const hasActivityFilters = Boolean(minVisitDays || maxVisitDays || minNetBilled || maxNetBilled);
-  const hasFilters = filter !== "all" || hasActivityFilters;
+  const hasFilters = filter !== "all";
   const customers = useQuery({
-    queryKey: [
-      "customers",
-      deferred,
-      page,
-      sort,
-      filter,
-      minVisitDays,
-      maxVisitDays,
-      minNetBilled,
-      maxNetBilled,
-    ],
+    queryKey: ["customers", deferred, page, sort, filter],
     queryFn: () => {
       const params = listParams();
       params.set("page", String(page));
@@ -197,70 +178,6 @@ function CustomersPage() {
                 <SelectItem value="not-recorded">Not recorded</SelectItem>
               </SelectContent>
             </Select>
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Billed visit days</span>
-              <div className="flex items-center gap-2">
-                <Input
-                  type="number"
-                  min="0"
-                  step="1"
-                  aria-label="Minimum billed visit days"
-                  placeholder="Min"
-                  value={minVisitDays}
-                  className="w-24"
-                  onChange={(event) => {
-                    setMinVisitDays(event.target.value);
-                    setPage(1);
-                  }}
-                />
-                <span className="text-muted-foreground">to</span>
-                <Input
-                  type="number"
-                  min="0"
-                  step="1"
-                  aria-label="Maximum billed visit days"
-                  placeholder="Max"
-                  value={maxVisitDays}
-                  className="w-24"
-                  onChange={(event) => {
-                    setMaxVisitDays(event.target.value);
-                    setPage(1);
-                  }}
-                />
-              </div>
-            </div>
-            <div className="flex flex-col gap-1">
-              <span className="text-xs text-muted-foreground">Net billed (₹)</span>
-              <div className="flex items-center gap-2">
-                <Input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  aria-label="Minimum net billed rupees"
-                  placeholder="Min ₹"
-                  value={minNetBilled}
-                  className="w-28"
-                  onChange={(event) => {
-                    setMinNetBilled(event.target.value);
-                    setPage(1);
-                  }}
-                />
-                <span className="text-muted-foreground">to</span>
-                <Input
-                  type="number"
-                  min="0"
-                  step="0.01"
-                  aria-label="Maximum net billed rupees"
-                  placeholder="Max ₹"
-                  value={maxNetBilled}
-                  className="w-28"
-                  onChange={(event) => {
-                    setMaxNetBilled(event.target.value);
-                    setPage(1);
-                  }}
-                />
-              </div>
-            </div>
             {hasFilters ? (
               <Button
                 type="button"
@@ -268,10 +185,6 @@ function CustomersPage() {
                 variant="ghost"
                 onClick={() => {
                   setFilter("all");
-                  setMinVisitDays("");
-                  setMaxVisitDays("");
-                  setMinNetBilled("");
-                  setMaxNetBilled("");
                   setPage(1);
                 }}
               >
@@ -281,7 +194,12 @@ function CustomersPage() {
             <Select
               value={sort.column}
               onValueChange={(column) => {
-                setSort({ column, direction: "asc" });
+                setSort({
+                  column,
+                  direction: ["bill_count", "visit_days", "net_billed"].includes(column)
+                    ? "desc"
+                    : "asc",
+                });
                 setPage(1);
               }}
             >
@@ -294,6 +212,9 @@ function CustomersPage() {
                   ["phone", "Phone"],
                   ["book_no", "Book no."],
                   ["address", "Address"],
+                  ["bill_count", "Highest number of bills"],
+                  ["visit_days", "Most billed visit days"],
+                  ["net_billed", "Highest net billed"],
                 ].map(([id, label]) => (
                   <SelectItem key={id} value={id!}>
                     {label}
@@ -351,6 +272,7 @@ function CustomersPage() {
                 >
                   {activity?.[customer.id] ? (
                     <p className="w-full text-xs text-muted-foreground">
+                      {activity[customer.id]?.billCount} bills ·{" "}
                       {activity[customer.id]?.purchaseDays} billed visit days ·{" "}
                       {formatRupees(activity[customer.id]?.billed ?? 0)} net billed
                     </p>
@@ -408,6 +330,7 @@ function CustomersPage() {
                         </button>
                       </TableHead>
                     ))}
+                    <TableHead>Bills</TableHead>
                     <TableHead>Billed visit days</TableHead>
                     <TableHead>Net billed</TableHead>
                     <TableHead>Tailoring orders</TableHead>
@@ -459,6 +382,7 @@ function CustomersPage() {
                             </div>
                           </div>
                         </TableCell>
+                        <TableCell className="tabular-nums">{entry?.billCount ?? "—"}</TableCell>
                         <TableCell className="tabular-nums">{entry?.purchaseDays ?? "—"}</TableCell>
                         <TableCell className="whitespace-nowrap font-medium tabular-nums">
                           {entry ? formatRupees(entry.billed) : "—"}
