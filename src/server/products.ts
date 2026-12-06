@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
+  categoryGroupIds,
   nextProductCode,
   productGroupSchema,
   productSchema,
@@ -22,6 +23,7 @@ import { getCatalogue, invalidateCatalogueCache } from "@/server/catalogue-cache
 type Env = { Variables: { userId: string } };
 
 type GroupRow = {
+  parent_id: string | null;
   id: string;
   name: string;
   code: string;
@@ -98,6 +100,14 @@ groups.get("/stock-summary", async (c) => {
     if (product.unit === "MT") group.metres += amount;
     else group.pieces += amount;
   }
+  for (const { id, parentId } of catalogue.groups) {
+    const child = summaries[id];
+    const parent = parentId ? summaries[parentId] : undefined;
+    if (!child || !parent) continue;
+    parent.availableProducts += child.availableProducts;
+    parent.pieces += child.pieces;
+    parent.metres += child.metres;
+  }
   for (const group of Object.values(summaries)) {
     group.pieces /= 1000;
     group.metres /= 1000;
@@ -140,9 +150,13 @@ groups.post("/", async (c) => {
       name: correctedSpelling(parsed.data.name),
       code: parsed.data.code,
       discount_percent: parsed.data.discountPercent,
+      ...(parsed.data.parentId !== undefined ? { parent_id: parsed.data.parentId } : {}),
     })
-    .select("id, name, code, discount_percent")
+    .select("id, name, code, discount_percent, parent_id")
     .single();
+  if (error?.code === "23503" || error?.code === "23514") {
+    return c.json({ error: "Choose an existing main category as the parent." }, 400);
+  }
   if (error || !data) return c.json({ error: "Could not save the group." }, 500);
   invalidateCatalogueCache();
   return c.json({ group: toGroup(data as GroupRow, 0) }, 201);
@@ -163,10 +177,20 @@ groups.patch("/:id", async (c) => {
       name: correctedSpelling(parsed.data.name),
       code: parsed.data.code,
       discount_percent: parsed.data.discountPercent,
+      ...(parsed.data.parentId !== undefined ? { parent_id: parsed.data.parentId } : {}),
     })
     .eq("id", id)
-    .select("id, name, code, discount_percent")
+    .select("id, name, code, discount_percent, parent_id")
     .maybeSingle();
+  if (error?.code === "23503" || error?.code === "23514") {
+    return c.json(
+      {
+        error:
+          "Choose an existing main category. A category with subcategories must stay a main category.",
+      },
+      400,
+    );
+  }
   if (error) return c.json({ error: "Could not update the group." }, 500);
   if (!data) return c.json({ error: "Group not found." }, 404);
   invalidateCatalogueCache();
@@ -186,6 +210,9 @@ groups.delete("/:id", async (c) => {
   if ((count ?? 0) > 0)
     return c.json({ error: "Move or remove the products in this group first." }, 400);
   const { error } = await supabaseAdmin.from("product_groups").delete().eq("id", id);
+  if (error?.code === "23503") {
+    return c.json({ error: "Move or remove the subcategories and products first." }, 400);
+  }
   if (error) return c.json({ error: "Could not remove the group." }, 500);
   invalidateCatalogueCache();
   return c.json({ ok: true });
@@ -202,6 +229,7 @@ products.get("/", async (c) => {
   if ("error" in groups) return c.json({ error: groups.error }, 500);
   const byId = new Map(groups.groups.map((group) => [group.id, group]));
 
+  const scope = groupId ? categoryGroupIds(groups.groups, groupId) : null;
   const safe = q.replace(/[%_,]/g, "");
   const picker = c.req.query("picker") === "1";
   const sort = c.req.query("sort");
@@ -217,7 +245,7 @@ products.get("/", async (c) => {
         picker ? undefined : { count: "exact" },
       )
       .neq("id", TAILORING_SERVICE_PRODUCT);
-    if (groupId) query = query.eq("group_id", groupId);
+    if (scope) query = query.in("group_id", scope);
     if (productId) query = query.eq("id", productId);
 
     const filters = safe ? [`name.ilike.%${safe}%`, `code.ilike.%${safe}%`] : [];
@@ -324,15 +352,7 @@ async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<u
 async function loadGroups(): Promise<{ groups: ProductGroup[] } | { error: string }> {
   const catalogue = await getCatalogue();
   if (!catalogue) return { error: "Could not load groups." };
-  return {
-    groups: catalogue.groups.map((group) => ({
-      id: group.id,
-      name: group.name,
-      code: group.code,
-      discountPercent: group.discountPercent,
-      productCount: group.productCount,
-    })),
-  };
+  return { groups: catalogue.groups };
 }
 
 async function groupCodeTaken(code: string, exceptId?: string): Promise<boolean | "error"> {
@@ -344,7 +364,7 @@ async function groupCodeTaken(code: string, exceptId?: string): Promise<boolean 
 async function findGroup(id: string): Promise<ProductGroup | null> {
   const { data, error } = await supabaseAdmin
     .from("product_groups")
-    .select("id, name, code, discount_percent")
+    .select("id, name, code, discount_percent, parent_id")
     .eq("id", id)
     .maybeSingle();
   if (error || !data) return null;
@@ -397,6 +417,7 @@ function toGroup(row: GroupRow, productCount: number): ProductGroup {
     code: row.code,
     discountPercent: money(row.discount_percent),
     productCount,
+    parentId: row.parent_id,
   };
 }
 

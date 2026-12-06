@@ -86,6 +86,7 @@ export type Database = {
           discount_percent: number;
           id: string;
           name: string;
+          parent_id: string | null;
         };
         Insert: {
           code: string;
@@ -93,6 +94,7 @@ export type Database = {
           discount_percent?: number;
           id?: string;
           name: string;
+          parent_id?: string | null;
         };
         Update: {
           code?: string;
@@ -100,6 +102,7 @@ export type Database = {
           discount_percent?: number;
           id?: string;
           name?: string;
+          parent_id?: string | null;
         };
         Relationships: [];
       };

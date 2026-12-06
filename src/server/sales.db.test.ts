@@ -54,6 +54,44 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     await sql.end();
   });
 
+  it("supports one subcategory level and protects existing parent and product links", async () => {
+    const [main] = await sql<{ id: string }[]>`
+      insert into product_groups (name, code) values ('Main catalogue', 'CATMAIN') returning id
+    `;
+    const [other] = await sql<{ id: string }[]>`
+      insert into product_groups (name, code) values ('Other catalogue', 'CATOTHER') returning id
+    `;
+    const [child] = await sql<{ id: string }[]>`
+      insert into product_groups (name, code, parent_id)
+      values ('Child catalogue', 'CATCHILD', ${main!.id}) returning id
+    `;
+    const [product] = await sql<{ id: string }[]>`
+      insert into products (name, code, group_id, unit, price)
+      values ('Categorized product', 'CATCHILD-1', ${child!.id}, 'NO', 100) returning id
+    `;
+
+    await expect(sql`
+      insert into product_groups (name, code, parent_id)
+      values ('Third level', 'CATTHIRD', ${child!.id})
+    `).rejects.toMatchObject({ code: "23503" });
+    await expect(sql`
+      update product_groups set parent_id = ${other!.id} where id = ${main!.id}
+    `).rejects.toMatchObject({ code: "23503" });
+    await expect(sql`
+      update product_groups set parent_id = id where id = ${other!.id}
+    `).rejects.toMatchObject({ code: "23503" });
+    await expect(sql`
+      delete from product_groups where id = ${main!.id}
+    `).rejects.toMatchObject({ code: "23503" });
+
+    await sql`update product_groups set parent_id = ${other!.id} where id = ${child!.id}`;
+    const [moved] = await sql<{ group_id: string; parent_id: string }[]>`
+      select p.group_id, g.parent_id from products p join product_groups g on g.id = p.group_id
+      where p.id = ${product!.id}
+    `;
+    expect(moved).toEqual({ group_id: child!.id, parent_id: other!.id });
+  });
+
   it("posts checkout and payment once, and rolls back a sale when another cashier takes stock", async () => {
     const [group] = await sql<{ id: string }[]>`
       insert into product_groups (code, name) values ('CO', 'Checkout test') returning id

@@ -9,7 +9,18 @@ export type ProductGroup = {
   code: string;
   discountPercent: number;
   productCount: number;
+  parentId?: string | null;
 };
+
+export function categoryGroupIds(
+  groups: readonly Pick<ProductGroup, "id" | "parentId">[],
+  categoryId: string,
+): string[] {
+  return [
+    categoryId,
+    ...groups.filter((group) => group.parentId === categoryId).map(({ id }) => id),
+  ];
+}
 
 export type CategoryStock = {
   availableProducts: number;
@@ -39,6 +50,7 @@ const groupCode = z
 export const productGroupSchema = z.object({
   name: z.string().trim().min(1, "Enter a group name.").max(80, "Group name is too long."),
   code: groupCode,
+  parentId: z.string().uuid("Choose a main category.").nullable().optional(),
   discountPercent: z
     .number()
     .min(0, "Discount cannot be negative.")

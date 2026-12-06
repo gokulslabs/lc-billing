@@ -157,7 +157,9 @@ function StockPanel({
   const { q: initialSearch } = Route.useSearch();
   const [q, setQ] = useState(initialSearch ?? "");
   const deferred = useDeferredValue(q);
-  const [groupId, setGroupId] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [subcategoryId, setSubcategoryId] = useState("");
+  const groupId = subcategoryId || categoryId;
   const [productId, setProductId] = useState("");
   const [sort, setSort] = useState<InventorySort>("latest");
   const [page, setPage] = useState(1);
@@ -190,6 +192,8 @@ function StockPanel({
     queryKey: ["product-groups"],
     queryFn: () => apiFetch<{ groups: ProductGroup[] }>("/api/product-groups"),
   });
+  const categories = groups.data?.groups ?? [];
+  const subcategories = categories.filter((group) => group.parentId === categoryId);
   const products = useQuery({
     queryKey: ["products", "stock-filter", groupId],
     enabled: Boolean(groupId),
@@ -268,7 +272,7 @@ function StockPanel({
               ];
             }}
           />
-          <div className="grid items-center gap-2 md:grid-cols-2 2xl:grid-cols-[minmax(12rem,1fr)_10.5rem_12rem_11rem_auto]">
+          <div className="grid items-center gap-2 md:grid-cols-2 2xl:grid-cols-[minmax(10rem,1fr)_10rem_10rem_11rem_10rem_auto]">
             <Input
               value={q}
               onChange={(event) => {
@@ -279,19 +283,43 @@ function StockPanel({
               placeholder="Inventory no., product code or name"
             />
             <Select
-              value={groupId || "all"}
+              value={categoryId || "all"}
               onValueChange={(value) => {
-                setGroupId(value === "all" ? "" : value);
+                setCategoryId(value === "all" ? "" : value);
+                setSubcategoryId("");
                 setProductId("");
                 setPage(1);
               }}
             >
-              <SelectTrigger aria-label="Product group" className="w-full">
-                <SelectValue placeholder="All groups" />
+              <SelectTrigger aria-label="Category" className="w-full">
+                <SelectValue placeholder="All categories" />
               </SelectTrigger>
               <SelectContent>
-                <SelectItem value="all">All groups</SelectItem>
-                {(groups.data?.groups ?? []).map((group) => (
+                <SelectItem value="all">All categories</SelectItem>
+                {categories
+                  .filter((group) => !group.parentId)
+                  .map((group) => (
+                    <SelectItem key={group.id} value={group.id}>
+                      {group.name}
+                    </SelectItem>
+                  ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={subcategoryId || "all"}
+              disabled={!subcategories.length}
+              onValueChange={(value) => {
+                setSubcategoryId(value === "all" ? "" : value);
+                setProductId("");
+                setPage(1);
+              }}
+            >
+              <SelectTrigger aria-label="Subcategory" className="w-full">
+                <SelectValue placeholder="All subcategories" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All subcategories</SelectItem>
+                {subcategories.map((group) => (
                   <SelectItem key={group.id} value={group.id}>
                     {group.name}
                   </SelectItem>
@@ -885,7 +913,7 @@ function CurrentStockPanel() {
     enabled: Boolean(groupId),
     queryFn: () =>
       apiFetch<{ items: InventoryItem[]; total: number }>(
-        `/api/inventory?groupId=${groupId}&available=1&page=${page}`,
+        `/api/inventory?groupId=${groupId}&available=1&directGroup=1&page=${page}`,
       ),
   });
   const groups = summary.data?.groups ?? [];
@@ -916,7 +944,7 @@ function CurrentStockPanel() {
             filename="current-stock"
             load={async () => {
               const data = await apiFetch<{ items: InventoryItem[] }>(
-                `/api/inventory?groupId=${groupId}&available=1&export=1`,
+                `/api/inventory?groupId=${groupId}&available=1&directGroup=1&export=1`,
               );
               return [
                 {
