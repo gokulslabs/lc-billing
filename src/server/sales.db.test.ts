@@ -365,8 +365,19 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       await sql`select inventory_no from invoice_lines where invoice_id = ${invoice!.id}`,
     ).toEqual([{ inventory_no: "IN9850021" }]);
 
+    expect(
+      await sql`select id from invoice_item_returns where invoice_id = ${invoice!.id}`,
+    ).toHaveLength(0);
     const changed = await swap("safe-exchange", 120);
     expect(await swap("safe-exchange", 120)).toEqual(changed);
+    expect(
+      await sql`
+      select inventory_no, returned_quantity::text, line_value_removed::text
+      from invoice_item_returns where invoice_id = ${invoice!.id}
+    `,
+    ).toEqual([
+      { inventory_no: "IN9850021", returned_quantity: "1.000", line_value_removed: "100.00" },
+    ]);
     expect(
       await sql`select inventory_no, amount::int from invoice_lines where invoice_id = ${invoice!.id}`,
     ).toEqual([{ inventory_no: "IN9850022", amount: 120 }]);
@@ -746,16 +757,34 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
 
     const lineId = first[0]?.shop_add_invoice_line_once;
     if (!lineId) throw new Error("The sale did not return a line.");
-    await sql`select shop_return_invoice_line_once(
-      'op-return-0001', 'return-hash', null, ${bill!.id}, ${lineId}::uuid, 2, 200, 0, 0
+    const partialReturn = () => sql`select shop_return_invoice_line_once(
+      'op-return-0001', 'return-hash', null, ${bill!.id}, ${lineId}::uuid, 2, 200, 1.25, 125
     )`;
+    await partialReturn();
+    await partialReturn();
+    expect(
+      await sql`
+      select unit, returned_quantity::text, line_value_removed::text from invoice_item_returns
+      where invoice_id = ${bill!.id} and returned_on = (now() at time zone 'Asia/Kolkata')::date
+    `,
+    ).toEqual([{ unit: "MT", returned_quantity: "0.750", line_value_removed: "75.00" }]);
     await sql`select shop_return_invoice_line_once(
-      'op-return-0001', 'return-hash', null, ${bill!.id}, ${lineId}::uuid, 2, 200, 0, 0
+      'op-return-0002', 'return-rest', null, ${bill!.id}, ${lineId}::uuid, 1.25, 125, 0, 0
     )`;
     const [restored] = await sql<{ quantity: string }[]>`
       select quantity::text from inventory_items where id = ${stock!.id}
     `;
     expect(Number(restored?.quantity)).toBe(9);
+    expect(await sql`select id from invoice_lines where id = ${lineId}::uuid`).toHaveLength(0);
+    expect(
+      await sql`
+      select bill_no, inventory_no, returned_quantity::text from invoice_item_returns
+      where invoice_id = ${bill!.id} order by returned_quantity
+    `,
+    ).toEqual([
+      { bill_no: "9000001", inventory_no: "IN9000001", returned_quantity: "0.750" },
+      { bill_no: "9000001", inventory_no: "IN9000001", returned_quantity: "1.250" },
+    ]);
   });
 
   async function seedPiece(code: string, inventoryNo: string) {

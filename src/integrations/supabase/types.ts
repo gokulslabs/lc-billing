@@ -286,6 +286,51 @@ export type Database = {
         };
         Relationships: [];
       };
+      invoice_item_returns: {
+        Row: {
+          id: string;
+          returned_at: string;
+          returned_on: string;
+          invoice_id: string;
+          bill_no: string;
+          customer_name: string;
+          inventory_no: string;
+          product_code: string;
+          product_name: string;
+          unit: string;
+          returned_quantity: number;
+          line_value_removed: number;
+        };
+        Insert: {
+          id?: string;
+          returned_at?: string;
+          returned_on?: string;
+          invoice_id: string;
+          bill_no: string;
+          customer_name: string;
+          inventory_no: string;
+          product_code: string;
+          product_name: string;
+          unit: string;
+          returned_quantity: number;
+          line_value_removed: number;
+        };
+        Update: {
+          id?: string;
+          returned_at?: string;
+          returned_on?: string;
+          invoice_id?: string;
+          bill_no?: string;
+          customer_name?: string;
+          inventory_no?: string;
+          product_code?: string;
+          product_name?: string;
+          unit?: string;
+          returned_quantity?: number;
+          line_value_removed?: number;
+        };
+        Relationships: [];
+      };
       invoices: {
         Row: {
           bill_no: string;

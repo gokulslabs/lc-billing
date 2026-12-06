@@ -147,6 +147,36 @@ reports.get("/invoices", async (c) => {
   });
 });
 
+reports.get("/item-returns", async (c) => {
+  const range = readRange(c.req.query("from"), c.req.query("to"));
+  if ("error" in range) return c.json({ error: range.error }, 400);
+  const exporting = c.req.query("export") === "1";
+  if (exporting) {
+    const denied = await denyUnlessAdmin(c);
+    if (denied) return denied;
+  }
+  const pageSize = exporting ? 100 : PAGE_SIZE;
+  const start = (readPage(c.req.query("page"), 10000) - 1) * pageSize;
+  const { data, error, count } = await supabaseAdmin
+    .from("invoice_item_returns")
+    .select(
+      "returned_on, invoice_id, bill_no, customer_name, inventory_no, product_code, product_name, unit, returned_quantity, line_value_removed",
+      { count: "exact" },
+    )
+    .gte("returned_on", range.from)
+    .lte("returned_on", range.to)
+    .order("returned_on", { ascending: false })
+    .order("returned_at", { ascending: false })
+    .order("id", { ascending: false })
+    .range(start, start + pageSize - 1);
+  if (error || !data) {
+    if (error?.code === "PGRST205" || error?.code === "42P01")
+      return c.json({ error: "Item returns reporting needs the database update." }, 503);
+    return c.json({ error: "Could not load returned items." }, 500);
+  }
+  return c.json({ items: data, total: count ?? 0 });
+});
+
 reports.get("/item-sales", async (c) => {
   const range = readRange(c.req.query("from"), c.req.query("to"));
   if ("error" in range) return c.json({ error: range.error }, 400);

@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { createFileRoute, Link, Outlet, useMatch } from "@tanstack/react-router";
 import { useQuery } from "@tanstack/react-query";
+import type { Database } from "@/integrations/supabase/types";
 import { apiFetch } from "@/lib/api";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { PrintTableButton } from "@/components/app/PrintTableButton";
@@ -70,6 +71,11 @@ const REPORTS = [
     description: "Recorded expenses by category and payment method",
   },
   {
+    id: "itemReturns",
+    label: "Returned items",
+    description: "Returned quantities and their original invoices",
+  },
+  {
     id: "returnEntries",
     label: "Recorded sales returns",
     description: "Entries marked Sales return on bills",
@@ -116,6 +122,8 @@ const REPORT_NOTES: Record<ReportId, string> = {
     "Bills in the chosen book that still have a balance. The total is the whole book, not only this page.",
   mismatch:
     "Inventory numbers whose shelf quantity does not equal what was received minus what was billed. Matching numbers stay on the stock list.",
+  itemReturns:
+    "Shows merchandise returned from posted invoices, including exchanges, by return date. Line value removed shows the reduction on the original invoice line. For return payments, use Recorded sales returns. Coverage starts when item return tracking was enabled.",
   returns: "Cancelled bills in the dates, one row per bill.",
   returnEntries:
     "Shows recorded Sales return payment entries. Item-only returns and store credit balances are outside this report.",
@@ -192,7 +200,11 @@ function ReportsPage() {
     : needsRange
       ? [`From: ${legacyReportDate(applied.from)}`, `To: ${legacyReportDate(applied.to)}`]
       : [];
-  const paged = report === "pending" || report === "stitching" || report === "itemSales";
+  const paged =
+    report === "pending" ||
+    report === "stitching" ||
+    report === "itemSales" ||
+    report === "itemReturns";
   async function exportSheet() {
     const sheet = paged ? await loadReport(report, applied, 1, true) : result.data;
     if (!sheet) throw new Error("Load the report before exporting.");
@@ -576,6 +588,7 @@ type Sheet = {
   note?: string;
   totalRow?: SheetCell[];
   total?: number;
+  invoiceIds?: string[];
 };
 
 function AnalyticsMetric({ label, value }: { label: string; value: string }) {
@@ -633,6 +646,7 @@ const MONEY = new Set([
   "Net sales",
   "Recorded expenses",
   "Recorded returns",
+  "Line value removed",
   "Difference",
   "Cash",
   "GPay / cheque",
@@ -678,7 +692,16 @@ function ReportTable({ sheet }: { sheet: Sheet }) {
             <TableRow key={index}>
               {row.map((cell, cellIndex) => (
                 <TableCell key={cellIndex} className={cellIndex === 0 ? "font-medium" : undefined}>
-                  {showCell(sheet.columns[cellIndex] ?? "", cell)}
+                  {sheet.columns[cellIndex] === "Bill no." && sheet.invoiceIds?.[index] ? (
+                    <a
+                      href={`/admin/sales?bill=${encodeURIComponent(sheet.invoiceIds[index])}&action=view`}
+                      className="text-primary underline underline-offset-2"
+                    >
+                      {cell}
+                    </a>
+                  ) : (
+                    showCell(sheet.columns[cellIndex] ?? "", cell)
+                  )}
                 </TableCell>
               ))}
             </TableRow>
@@ -726,6 +749,49 @@ async function loadReport(
   full = false,
 ): Promise<Sheet> {
   const dates = `from=${range.from}&to=${range.to}`;
+  if (report === "itemReturns") {
+    type ReturnedItem = Omit<
+      Database["public"]["Tables"]["invoice_item_returns"]["Row"],
+      "id" | "returned_at"
+    >;
+    const load = (index: number) =>
+      apiFetch<{ items: ReturnedItem[]; total: number }>(
+        `/api/reports/item-returns?${dates}&page=${index}${full ? "&export=1" : ""}`,
+      );
+    const first = await load(full ? 1 : page);
+    const items = [...first.items];
+    if (full) {
+      for (let next = 2; next <= Math.ceil(first.total / 100); next += 1) {
+        items.push(...(await load(next)).items);
+      }
+    }
+    return {
+      columns: [
+        "Return date",
+        "Bill no.",
+        "Customer",
+        "Inventory no.",
+        "Code",
+        "Product",
+        "Quantity returned",
+        "Unit",
+        "Line value removed",
+      ],
+      rows: items.map((item) => [
+        legacyReportDate(item.returned_on),
+        item.bill_no,
+        item.customer_name,
+        item.inventory_no,
+        item.product_code,
+        item.product_name,
+        Number(item.returned_quantity),
+        item.unit === "MT" ? "Metres" : "Pieces",
+        Number(item.line_value_removed),
+      ]),
+      invoiceIds: items.map((item) => item.invoice_id),
+      total: first.total,
+    };
+  }
   if (report === "returnEntries") {
     const { payments } = await apiFetch<{
       payments: { paidOn: string; billNo: string; customerName: string; amount: number }[];
