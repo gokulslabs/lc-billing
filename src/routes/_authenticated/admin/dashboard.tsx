@@ -356,7 +356,7 @@ function Dashboard() {
               analytics.data?.summary.bill_count ? undefined : "No sales recorded for this period."
             }
           >
-            <div className="h-60 min-w-0">
+            <div className="h-60 min-w-0 overflow-clip">
               <ResponsiveContainer>
                 <AreaChart
                   data={salesTrend}
