@@ -87,3 +87,7 @@ export function stockGap(received: number, onHand: number, billed: number): numb
   const expected = Math.round((received - billed) * 1000) / 1000;
   return Math.round((onHand - expected) * 1000) / 1000;
 }
+
+export function profitAfterRefunds(sales: number, refunds: number, expenses: number): number {
+  return Math.round((sales - refunds - expenses) * 100) / 100;
+}

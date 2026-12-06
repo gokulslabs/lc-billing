@@ -10,7 +10,7 @@ import { ListFooter } from "@/components/app/ListFooter";
 import { PAGE_SIZE } from "@/lib/paging";
 import { EXPENSE_PAYMENT_LABELS, expenseListEntry, type ExpenseRecord } from "@/lib/expenses";
 import type { StitchingOrder } from "@/lib/stitching";
-import { monthStart, rangeProblem } from "@/lib/reports";
+import { monthStart, profitAfterRefunds, rangeProblem } from "@/lib/reports";
 import { billStatusLabel, paymentModeLabel, shopToday } from "@/lib/sales";
 import { formatRupees } from "@/lib/products";
 import type { ReportAnalytics } from "@/lib/report-analytics";
@@ -112,7 +112,7 @@ const REPORT_NOTES: Record<ReportId, string> = {
   itemSales:
     "Choose a bill date range. Sold adds tracked returns back to the remaining billed quantity. Returned includes tracked returns against those bills, even if they came back later. Use Returned items to filter by return date.",
   salesExpenses:
-    "Refunds use the date of the recorded Sales return payment. Difference is net billed sales minus recorded expenses. Refunds are displayed separately because returns can already reduce the billed amount.",
+    "Refunds use the date of the recorded Sales return payment. Profit is net billed sales minus recorded refunds and expenses.",
   items: "One row per line on those bills. This is the same list as Extract, without the customer.",
   extract: "The same lines as Items, with the customer name added.",
   collections: "Payments taken on the chosen date, one row per payment.",
@@ -668,6 +668,7 @@ const MONEY = new Set([
   "Refunds",
   "Line value removed",
   "Difference",
+  "Profit",
   "Cash",
   "GPay / cheque",
   "Gross",
@@ -914,26 +915,20 @@ async function loadReport(
       timeZone: "UTC",
     });
     return {
-      columns: [
-        monthly ? "Month" : "Date",
-        "Net sales",
-        "Refunds",
-        "Recorded expenses",
-        "Difference",
-      ],
+      columns: [monthly ? "Month" : "Date", "Net sales", "Refunds", "Recorded expenses", "Profit"],
       rows: entries.map(([period, row]) => [
         monthly ? monthLabel.format(new Date(`${period}T00:00:00Z`)) : legacyReportDate(period),
         row.sales,
         row.refunds,
         row.expenses,
-        sumRupees([row.sales, -row.expenses]),
+        profitAfterRefunds(row.sales, row.refunds, row.expenses),
       ]),
       totalRow: [
         "Total",
         totalSales,
         totalRefunds,
         totalExpenses,
-        sumRupees([totalSales, -totalExpenses]),
+        profitAfterRefunds(totalSales, totalRefunds, totalExpenses),
       ],
     };
   }

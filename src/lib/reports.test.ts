@@ -5,6 +5,7 @@ import {
   monthStart,
   pendingTotals,
   pricedBill,
+  profitAfterRefunds,
   rangeProblem,
   stockGap,
 } from "./reports";
@@ -48,5 +49,11 @@ describe("rangeProblem", () => {
   it("rejects a from date after the to date", () => {
     expect(rangeProblem("2026-10-25", "2026-10-01")).toBe("From date is after to date.");
     expect(monthStart("2026-10-25")).toBe("2026-10-01");
+  });
+});
+
+describe("profitAfterRefunds", () => {
+  it("subtracts recorded refunds and expenses from billed sales", () => {
+    expect(profitAfterRefunds(1000, 125.5, 300.25)).toBe(574.25);
   });
 });
