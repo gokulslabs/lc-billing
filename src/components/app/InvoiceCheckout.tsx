@@ -26,6 +26,7 @@ const draftSchema = z.object({
   key: z.string().uuid(),
   customer: checkoutSchema.shape.customer.nullable(),
   customerLabel: z.string(),
+  customerSearchPending: z.boolean().optional(),
   items: z.array(checkoutItem).max(100),
   tailoring: z
     .array(
@@ -48,6 +49,8 @@ type Stock = Omit<z.infer<typeof checkoutItem>, "quantity"> & {
   available: number;
   status: string;
 };
+const WALK_IN = { kind: "walk-in" } as const;
+const WALK_IN_LABEL = "Walk-in customer";
 const panelClass = "min-w-0 space-y-4 rounded-xl border bg-card p-4";
 
 function lookupStock(inventoryNo: string) {
@@ -61,6 +64,7 @@ function newDraft(): Draft {
     key: crypto.randomUUID(),
     customer: null,
     customerLabel: "",
+    customerSearchPending: false,
     items: [],
     tailoring: [],
     discountKind: "flat",
@@ -73,7 +77,15 @@ function newDraft(): Draft {
 function restoreDraft(storageKey: string) {
   try {
     const saved = draftSchema.safeParse(JSON.parse(localStorage.getItem(storageKey) ?? "null"));
-    if (saved.success) return saved.data;
+    if (saved.success) {
+      const restored = saved.data;
+      return {
+        ...restored,
+        // Drafts saved before walk-in became the default may have had an unfinished search.
+        customerSearchPending:
+          restored.customerSearchPending ?? (!restored.customer && restored.items.length > 0),
+      };
+    }
   } catch {
     // A missing or unreadable local draft can be replaced by a new one.
   }
@@ -165,10 +177,13 @@ function CheckoutForm({
   const stock =
     inventoryNo.trim() === code && !stockQuery.isError ? stockQuery.data?.preview : undefined;
 
-  const gross = roundMoney(
-    draft.items.reduce((sum, item) => sum + lineAmount(item.quantity, item.rate), 0) +
-      draft.tailoring.reduce((sum, order) => sum + order.amount, 0),
+  const productSubtotal = roundMoney(
+    draft.items.reduce((sum, item) => sum + lineAmount(item.quantity, item.rate), 0),
   );
+  const tailoringSubtotal = roundMoney(
+    draft.tailoring.reduce((sum, order) => sum + order.amount, 0),
+  );
+  const gross = roundMoney(productSubtotal + tailoringSubtotal);
   const discountInput = Number(draft.discount);
   const discount = roundMoney(
     draft.discountKind === "percent" ? (gross * discountInput) / 100 : discountInput,
@@ -188,6 +203,22 @@ function CheckoutForm({
       : readyCustomer
         ? suggested.data?.customer.name
         : "");
+
+  const defaultWalkIn =
+    !readyCustomer &&
+    !draft.customerSearchPending &&
+    !customerId &&
+    !stitchingNo &&
+    !draft.tailoring.length;
+  const invoiceCustomer = draft.customerSearchPending
+    ? null
+    : (readyCustomer ?? (defaultWalkIn ? WALK_IN : null));
+
+  const invoiceCustomerLabel = invoiceCustomer
+    ? invoiceCustomer.kind === "walk-in"
+      ? WALK_IN_LABEL
+      : customerLabel || "New customer"
+    : "Choose a customer";
 
   const billableCustomer = readyCustomer?.kind === "existing" ? readyCustomer.id : "";
   const tailoringQuery = useDeferredValue(stitchSearch.trim());
@@ -212,8 +243,10 @@ function CheckoutForm({
       ...current,
       customer,
       customerLabel: label,
+      customerSearchPending: false,
       tailoring: same ? current.tailoring : [],
     }));
+    setSearch("");
     return true;
   }
 
@@ -327,8 +360,12 @@ function CheckoutForm({
       setValidation("Check the invoice discount.");
       return;
     }
+    if (!invoiceCustomer) {
+      setValidation("Choose a customer card or select Walk-in.");
+      return;
+    }
     const parsed = checkoutSchema.safeParse({
-      customer: readyCustomer,
+      customer: invoiceCustomer,
       lines: draft.items,
       tailoring: draft.tailoring.map(({ id, amount }) => ({ orderId: id, rate: amount })),
       discount,
@@ -337,16 +374,16 @@ function CheckoutForm({
       paymentMode: draft.paymentMode,
       idempotencyKey: draft.key,
     });
-    if (!readyCustomer) {
-      setValidation("Choose a customer or walk-in.");
-      return;
-    }
     if (!parsed.success) {
       setValidation(parsed.error.issues[0]?.message ?? "Check the invoice.");
       return;
     }
     submitting.current = true;
-    persist({ ...draft, customer: readyCustomer, customerLabel: customerLabel ?? "" });
+    persist({
+      ...draft,
+      customer: invoiceCustomer,
+      customerLabel: invoiceCustomer.kind === "walk-in" ? WALK_IN_LABEL : (customerLabel ?? ""),
+    });
     setValidation("");
     confirm.mutate(parsed.data);
   }
@@ -379,15 +416,15 @@ function CheckoutForm({
           <section className={panelClass}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-semibold">Customer</h2>
-              {readyCustomer ? (
-                <span className="text-sm font-medium">{customerLabel || "New customer"}</span>
+              {invoiceCustomer ? (
+                <span className="text-sm font-medium">{invoiceCustomerLabel}</span>
               ) : null}
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
-                variant={readyCustomer?.kind === "walk-in" ? "secondary" : "outline"}
-                onClick={() => chooseCustomer({ kind: "walk-in" }, "Walk-in customer")}
+                variant={invoiceCustomer?.kind === "walk-in" ? "secondary" : "outline"}
+                onClick={() => chooseCustomer(WALK_IN, WALK_IN_LABEL)}
               >
                 Walk-in
               </Button>
@@ -466,8 +503,20 @@ function CheckoutForm({
                 id="checkout-customer"
                 value={search}
                 placeholder="Name, phone, or book no."
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setSearch(value);
+                  update((current) => ({
+                    ...current,
+                    customerSearchPending: Boolean(value.trim()),
+                  }));
+                }}
               />
+              <p className="text-xs text-muted-foreground">
+                {draft.customerSearchPending
+                  ? "Choose the right customer card to use it on the invoice."
+                  : "Leave the customer blank for a walk-in sale."}
+              </p>
             </div>
             {customerId && suggested.isError ? (
               <p role="alert" className="text-sm text-destructive">
@@ -492,7 +541,6 @@ function CheckoutForm({
                         onClick={() => {
                           if (!chooseCustomer({ kind: "existing", id: customer.id }, customer.name))
                             return;
-                          setSearch("");
                           inventoryInput.current?.focus();
                         }}
                       >
@@ -736,10 +784,32 @@ function CheckoutForm({
 
         <aside className={panelClass} aria-label="Invoice summary">
           <h2 className="font-semibold">Summary</h2>
-          <div className="flex justify-between gap-2 text-sm">
-            <span>Subtotal</span>
-            <span>{formatRupees(gross)}</span>
-          </div>
+          <dl className="space-y-2 text-sm">
+            <div className="flex justify-between gap-2">
+              <dt>Customer</dt>
+              <dd className="min-w-0 text-right break-words">{invoiceCustomerLabel}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt>Items</dt>
+              <dd>{draft.items.length + draft.tailoring.length}</dd>
+            </div>
+            {draft.tailoring.length > 0 && (
+              <>
+                <div className="flex justify-between gap-2">
+                  <dt>Products</dt>
+                  <dd>{formatRupees(productSubtotal)}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt>Stitching</dt>
+                  <dd>{formatRupees(tailoringSubtotal)}</dd>
+                </div>
+              </>
+            )}
+            <div className="flex justify-between gap-2">
+              <dt>Subtotal</dt>
+              <dd>{formatRupees(gross)}</dd>
+            </div>
+          </dl>
           <div className="space-y-2">
             <Label htmlFor="checkout-discount">Discount</Label>
             <div className="flex gap-2">
