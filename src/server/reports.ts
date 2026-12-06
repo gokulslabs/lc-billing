@@ -177,6 +177,28 @@ reports.get("/item-returns", async (c) => {
   return c.json({ items: data, total: count ?? 0 });
 });
 
+reports.get("/sales-expense-activity", async (c) => {
+  const range = readRange(c.req.query("from"), c.req.query("to"));
+  if ("error" in range) return c.json({ error: range.error }, 400);
+  const group = c.req.query("group") ?? "day";
+  if (group !== "day" && group !== "month")
+    return c.json({ error: "Choose a day or month view." }, 400);
+  const args = { p_from: range.from, p_to: range.to, p_monthly: group === "month" };
+  const first = await supabaseAdmin
+    .rpc("shop_sales_expense_activity", args)
+    .range(0, DATABASE_PAGE_SIZE - 1);
+  if (first.error?.code === "PGRST202")
+    return c.json({ error: "The day and month views need the reporting database update." }, 503);
+  const activity = await readAll((from, to) =>
+    from === 0
+      ? Promise.resolve(first)
+      : supabaseAdmin.rpc("shop_sales_expense_activity", args).range(from, to),
+  );
+  if (!activity || activity.truncated)
+    return c.json({ error: "Could not load sales and refunds for this period." }, 500);
+  return c.json({ activity: activity.rows });
+});
+
 reports.get("/item-sales", async (c) => {
   const range = readRange(c.req.query("from"), c.req.query("to"));
   if ("error" in range) return c.json({ error: range.error }, 400);
@@ -208,11 +230,13 @@ reports.get("/item-sales", async (c) => {
     products: unknown[];
     productTotal: number;
     includesTrackedReturns?: boolean;
+    unitTotals?: unknown[];
   };
   return c.json({
     products: data.products,
     productTotal: data.productTotal,
     includesTrackedReturns: data.includesTrackedReturns === true,
+    unitTotals: data.unitTotals ?? [],
   });
 });
 

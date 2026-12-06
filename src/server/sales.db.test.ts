@@ -324,6 +324,64 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     }
   });
 
+  it("keeps full-period unit totals and groups recorded refunds by the payment date", async () => {
+    const [parent] = await sql<{ id: string }[]>`
+      insert into product_groups (name, code) values ('Report garments', 'RPT-PARENT') returning id
+    `;
+    const [category] = await sql<{ id: string }[]>`
+      insert into product_groups (name, code, parent_id)
+      values ('Report category', 'RPT-CHILD', ${parent!.id}) returning id
+    `;
+    const [buyer] = await sql<{ id: string }[]>`
+      insert into customers (name) values ('History report buyer') returning id
+    `;
+    const [bill] = await sql<{ id: string }[]>`
+      insert into invoices (bill_no, billed_on, status, customer_id)
+      values ('RPT-PARITY', '2025-02-02', 'open', ${buyer!.id}) returning id
+    `;
+    await sql`
+      with items as (
+        insert into products (code, name, unit, price, group_id)
+        values ('RPT-PCS', 'Report pieces', 'NO', 100, ${category!.id}),
+          ('RPT-MT', 'Report fabric', 'MT', 100, ${category!.id})
+        returning id, code, unit
+      )
+      insert into invoice_lines (invoice_id, product_id, inventory_no, quantity, rate, amount)
+      select ${bill!.id}, id, code, case when unit = 'NO' then 2 else 1.5 end, 100,
+        case when unit = 'NO' then 200 else 150 end
+      from items
+    `;
+    await sql`
+      insert into payments (invoice_id, paid_on, mode, amount) values
+        (${bill!.id}, '2025-02-03', 'SALES RETURN', 30), (${bill!.id}, '2025-02-03', 'CASH', 10),
+        (${bill!.id}, '2025-03-01', 'SALES RETURN', 20)
+    `;
+    const [report] = await sql<{ data: unknown }[]>`
+      select shop_item_sales_report('2025-02-01', '2025-02-28', 1, 1) as data
+    `;
+    expect(report?.data).toMatchObject({
+      productTotal: 2,
+      products: [{ code: "RPT-PCS", category: "Report garments / Report category" }],
+      unitTotals: [
+        { unit: "MT", quantity_before_returns: 1.5, quantity_returned: 0, quantity_sold: 1.5 },
+        { unit: "NO", quantity_before_returns: 2, quantity_returned: 0, quantity_sold: 2 },
+      ],
+    });
+    const activity = (monthly: boolean) => sql`
+      select period::text, sales::int, refunds::int
+      from shop_sales_expense_activity('2025-02-01', '2025-03-31', ${monthly})
+    `;
+    expect(await activity(false)).toEqual([
+      { period: "2025-02-02", sales: 350, refunds: 0 },
+      { period: "2025-02-03", sales: 0, refunds: 30 },
+      { period: "2025-03-01", sales: 0, refunds: 20 },
+    ]);
+    expect(await activity(true)).toEqual([
+      { period: "2025-02-01", sales: 350, refunds: 30 },
+      { period: "2025-03-01", sales: 0, refunds: 20 },
+    ]);
+  });
+
   it("replaces stock in one transaction and rolls back a replacement below collected payments", async () => {
     const [group] = await sql<{ id: string }[]>`
       insert into product_groups (code, name) values ('SWAP', 'Replacement test') returning id

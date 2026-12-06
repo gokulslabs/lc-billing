@@ -922,6 +922,10 @@ export type Database = {
         Returns: string;
       };
       save_group_discounts: { Args: { changes: Json }; Returns: undefined };
+      shop_sales_expense_activity: {
+        Args: { p_from: string; p_to: string; p_monthly: boolean };
+        Returns: { period: string; sales: number; refunds: number }[];
+      };
       shop_item_sales_report: {
         Args: { p_from: string; p_to: string; p_page: number; p_page_size: number };
         Returns: Json;

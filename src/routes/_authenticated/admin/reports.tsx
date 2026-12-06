@@ -83,7 +83,7 @@ const REPORTS = [
   {
     id: "salesExpenses",
     label: "Sales less expenses",
-    description: "Daily net sales, recorded expenses and the difference",
+    description: "Net sales, refunds and expenses by day or month",
   },
   { id: "returns", label: "Cancelled invoices" },
   { id: "items", label: "Bill items" },
@@ -112,7 +112,7 @@ const REPORT_NOTES: Record<ReportId, string> = {
   itemSales:
     "Choose a bill date range. Sold adds tracked returns back to the remaining billed quantity. Returned includes tracked returns against those bills, even if they came back later. Use Returned items to filter by return date.",
   salesExpenses:
-    "Net billed sales minus recorded ledger expenses. Purchase costs are excluded from this calculation.",
+    "Refunds use the date of the recorded Sales return payment. Difference is net billed sales minus recorded expenses. Refunds are displayed separately because returns can already reduce the billed amount.",
   items: "One row per line on those bills. This is the same list as Extract, without the customer.",
   extract: "The same lines as Items, with the customer name added.",
   collections: "Payments taken on the chosen date, one row per payment.",
@@ -150,6 +150,7 @@ function ReportsPage() {
   const [date, setDate] = useState(today);
   const [books, setBooks] = useState<"new" | "old">("new");
   const [page, setPage] = useState(1);
+  const [salesExpenseGroup, setSalesExpenseGroup] = useState<"day" | "month">("day");
   const [applied, setApplied] = useState({
     from: monthStart(today),
     to: today,
@@ -182,8 +183,8 @@ function ReportsPage() {
   const needsDate = report === "collections";
 
   const result = useQuery({
-    queryKey: ["reports", report, applied, page],
-    queryFn: () => loadReport(report, applied, page),
+    queryKey: ["reports", report, applied, page, salesExpenseGroup],
+    queryFn: () => loadReport(report, applied, page, false, salesExpenseGroup),
   });
   const analytics = useQuery({
     queryKey: ["report-analytics", applied.from, applied.to],
@@ -210,7 +211,7 @@ function ReportsPage() {
     if (!sheet) throw new Error("Load the report before exporting.");
     return {
       columns: sheet.columns,
-      rows: [...sheet.rows, ...(sheet.totalRow ? [sheet.totalRow] : [])],
+      rows: [...sheet.rows, ...sheetFooters(sheet)],
     };
   }
 
@@ -436,7 +437,24 @@ function ReportsPage() {
               </Select>
             </div>
           ) : null}
-          {result.data && (result.data.rows.length > 0 || result.data.totalRow) ? (
+          {report === "salesExpenses" ? (
+            <label className="flex w-fit items-center gap-3 text-sm">
+              Group by
+              <Select
+                value={salesExpenseGroup}
+                onValueChange={(value: "day" | "month") => setSalesExpenseGroup(value)}
+              >
+                <SelectTrigger aria-label="Group sales and expenses by" className="w-32">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="day">Day</SelectItem>
+                  <SelectItem value="month">Month</SelectItem>
+                </SelectContent>
+              </Select>
+            </label>
+          ) : null}
+          {result.data && (result.data.rows.length > 0 || sheetFooters(result.data).length > 0) ? (
             <div className="flex flex-wrap gap-2">
               <PrintTableButton
                 title={reportLabel}
@@ -587,6 +605,7 @@ type Sheet = {
   rows: SheetCell[][];
   note?: string;
   totalRow?: SheetCell[];
+  totalRows?: SheetCell[][];
   total?: number;
   invoiceIds?: string[];
 };
@@ -646,6 +665,7 @@ const MONEY = new Set([
   "Net sales",
   "Recorded expenses",
   "Recorded returns",
+  "Refunds",
   "Line value removed",
   "Difference",
   "Cash",
@@ -673,8 +693,13 @@ function showCell(column: string, value: SheetCell): string {
   return MONEY.has(column) ? formatRupees(value) : String(value);
 }
 
+function sheetFooters(sheet: Sheet): SheetCell[][] {
+  return sheet.totalRows ?? (sheet.totalRow ? [sheet.totalRow] : []);
+}
+
 function ReportTable({ sheet }: { sheet: Sheet }) {
-  if (sheet.rows.length === 0 && !sheet.totalRow) {
+  const footers = sheetFooters(sheet);
+  if (sheet.rows.length === 0 && footers.length === 0) {
     return <p className="text-sm text-muted-foreground">Nothing in this report.</p>;
   }
   return (
@@ -707,15 +732,17 @@ function ReportTable({ sheet }: { sheet: Sheet }) {
             </TableRow>
           ))}
         </TableBody>
-        {sheet.totalRow ? (
+        {footers.length > 0 ? (
           <TableFooter>
-            <TableRow>
-              {sheet.totalRow.map((cell, cellIndex) => (
-                <TableCell key={cellIndex}>
-                  {showCell(sheet.columns[cellIndex] ?? "", cell)}
-                </TableCell>
-              ))}
-            </TableRow>
+            {footers.map((row, index) => (
+              <TableRow key={index}>
+                {row.map((cell, cellIndex) => (
+                  <TableCell key={cellIndex}>
+                    {showCell(sheet.columns[cellIndex] ?? "", cell)}
+                  </TableCell>
+                ))}
+              </TableRow>
+            ))}
           </TableFooter>
         ) : null}
       </Table>
@@ -747,6 +774,7 @@ async function loadReport(
   range: { from: string; to: string; date: string; books: "new" | "old" },
   page: number,
   full = false,
+  salesExpenseGroup: "day" | "month" = "day",
 ): Promise<Sheet> {
   const dates = `from=${range.from}&to=${range.to}`;
   if (report === "itemReturns") {
@@ -808,16 +836,16 @@ async function loadReport(
     };
   }
   if (report === "itemSales") {
+    type Quantities = {
+      unit: string;
+      quantity_before_returns?: number;
+      quantity_returned?: number;
+      quantity_sold: number;
+      net_sales: number;
+    };
     type Items = {
-      products: {
-        code: string;
-        name: string;
-        unit: string;
-        quantity_before_returns?: number;
-        quantity_returned?: number;
-        quantity_sold: number;
-        net_sales: number;
-      }[];
+      products: (Quantities & { code: string; name: string; category?: string | null })[];
+      unitTotals: Quantities[];
       productTotal: number;
       includesTrackedReturns: boolean;
     };
@@ -831,54 +859,81 @@ async function loadReport(
         products.push(...(await load(next)).products);
       }
     }
+    const quantityCells = (row: Quantities): SheetCell[] => [
+      row.unit === "NO" ? "Pieces" : row.unit === "MT" ? "Metres" : row.unit,
+      row.quantity_before_returns ?? "—",
+      row.quantity_returned ?? "—",
+      row.quantity_sold,
+      row.net_sales,
+    ];
     return {
       note: first.includesTrackedReturns
         ? "Returns are counted from when tracking was enabled. Earlier returns may already be reflected in Net Sold."
         : "Sold and Returned will appear after the reporting database update.",
-      columns: ["Product code", "Product", "Unit", "Sold", "Returned", "Net Sold", "Net sales"],
-      rows: products.map((row) => [
-        row.code,
-        row.name,
-        row.unit === "NO" ? "Pieces" : row.unit === "MT" ? "Metres" : row.unit,
-        row.quantity_before_returns ?? "—",
-        row.quantity_returned ?? "—",
-        row.quantity_sold,
-        row.net_sales,
-      ]),
+      columns: [
+        "Product code",
+        "Product",
+        "Category",
+        "Unit",
+        "Sold",
+        "Returned",
+        "Net Sold",
+        "Net sales",
+      ],
+      rows: products.map((row) => [row.code, row.name, row.category || "—", ...quantityCells(row)]),
+      totalRows: first.unitTotals.map((row) => ["Total", "", "", ...quantityCells(row)]),
       total: first.productTotal,
     };
   }
   if (report === "salesExpenses") {
-    const [sales, expenses] = await Promise.all([
-      apiFetch<ReportAnalytics>(`/api/reports/analytics?${dates}`),
+    const [{ activity }, { records }] = await Promise.all([
+      apiFetch<{ activity: { period: string; sales: number; refunds: number }[] }>(
+        `/api/reports/sales-expense-activity?${dates}&group=${salesExpenseGroup}`,
+      ),
       apiFetch<{ records: ExpenseRecord[] }>(`/api/expenses?${dates}`),
     ]);
-    const byDay = new Map<string, { sales: number; expenses: number }>();
-    const day = (date: string) => {
-      const row = byDay.get(date) ?? { sales: 0, expenses: 0 };
-      byDay.set(date, row);
-      return row;
-    };
-    for (const row of sales.trend) day(row.date).sales = row.sales;
-    for (const record of expenses.records) {
-      const row = expenseListEntry(record);
-      if (row) day(record.entryDate).expenses += row.total;
+    const monthly = salesExpenseGroup === "month";
+    const buckets = new Map(
+      activity.map((row) => [row.period, { sales: row.sales, refunds: row.refunds, expenses: 0 }]),
+    );
+    for (const record of records) {
+      const expense = expenseListEntry(record);
+      if (!expense) continue;
+      const period = monthly ? monthStart(record.entryDate) : record.entryDate;
+      const bucket = buckets.get(period) ?? { sales: 0, refunds: 0, expenses: 0 };
+      bucket.expenses = sumRupees([bucket.expenses, expense.total]);
+      buckets.set(period, bucket);
     }
-    const entries = [...byDay.entries()].sort(([left], [right]) => left.localeCompare(right));
+    const entries = [...buckets.entries()].sort(([left], [right]) => left.localeCompare(right));
+    const totalSales = sumRupees(entries.map(([, row]) => row.sales));
+    const totalRefunds = sumRupees(entries.map(([, row]) => row.refunds));
     const totalExpenses = sumRupees(entries.map(([, row]) => row.expenses));
+    const monthLabel = new Intl.DateTimeFormat("en-IN", {
+      month: "short",
+      year: "numeric",
+      timeZone: "UTC",
+    });
     return {
-      columns: ["Date", "Net sales", "Recorded expenses", "Difference"],
-      rows: entries.map(([date, row]) => [
-        legacyReportDate(date),
+      columns: [
+        monthly ? "Month" : "Date",
+        "Net sales",
+        "Refunds",
+        "Recorded expenses",
+        "Difference",
+      ],
+      rows: entries.map(([period, row]) => [
+        monthly ? monthLabel.format(new Date(`${period}T00:00:00Z`)) : legacyReportDate(period),
         row.sales,
-        sumRupees([row.expenses]),
+        row.refunds,
+        row.expenses,
         sumRupees([row.sales, -row.expenses]),
       ]),
       totalRow: [
         "Total",
-        sales.summary.net_sales,
+        totalSales,
+        totalRefunds,
         totalExpenses,
-        sumRupees([sales.summary.net_sales, -totalExpenses]),
+        sumRupees([totalSales, -totalExpenses]),
       ],
     };
   }
