@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   blankToNull,
@@ -7,7 +8,7 @@ import {
   UNRECORDED_NAME,
 } from "@/lib/customers";
 import { TAILORING_SERVICE_PRODUCT } from "@/lib/tailoring-workflow";
-import { checkoutSchema } from "@/lib/checkout";
+import { checkoutSchema, postedInvoiceTailoringSchema } from "@/lib/checkout";
 import { cleanMeasurements } from "@/lib/stitching";
 import { tailoringOrderValues } from "@/server/tailoring-order-values";
 import { quantityForUnit } from "@/lib/inventory";
@@ -502,6 +503,37 @@ sales.post("/:id/customer", async (c) => {
   const detail = await loadDetail(invoice.id);
   if ("error" in detail) return c.json({ error: detail.error }, detail.status);
   return c.json({ invoice: detail.invoice });
+});
+
+sales.post("/:id/tailoring", async (c) => {
+  const invoiceId = z.uuid().safeParse(c.req.param("id"));
+  if (!invoiceId.success) return c.json({ error: "Choose an invoice." }, 400);
+  const parsed = postedInvoiceTailoringSchema.safeParse(await readJson(c));
+  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
+
+  const { customerId, idempotencyKey, details } = parsed.data;
+  const measurements = cleanMeasurements(details.measurements);
+  if (typeof measurements === "string") return c.json({ error: measurements }, 400);
+  const day = shopToday();
+  const { data: orderId, error } = await supabaseAdmin.rpc("shop_add_invoice_tailoring_job", {
+    p_key: idempotencyKey,
+    p_hash: requestHash([invoiceId.data, customerId, JSON.stringify(details)]),
+    p_actor: c.get("userId"),
+    p_invoice_id: invoiceId.data,
+    p_customer_id: customerId,
+    p_day: day,
+    p_order: tailoringOrderValues({ ...details, orderedOn: day, status: "PENDING" }),
+    p_measurements: measurements,
+  });
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
+  if (missingOperation(error))
+    return c.json(
+      { error: "Adding tailoring to a posted invoice needs the database update." },
+      503,
+    );
+  if (error || !orderId)
+    return c.json({ error: "Could not confirm the tailoring order. Retry the same details." }, 500);
+  return c.json({ orderId }, 201);
 });
 
 sales.post("/:id/lines", async (c) => {

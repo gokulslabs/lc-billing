@@ -20,6 +20,10 @@ import {
 import { PAGE_SIZE } from "@/lib/paging";
 import { rangeProblem } from "@/lib/reports";
 import { useUnsavedWork } from "@/hooks/use-unsaved-work";
+import {
+  CheckoutTailoringDialog,
+  type DraftTailoringJob,
+} from "@/components/app/CheckoutTailoringDialog";
 import { InvoiceCheckout } from "@/components/app/InvoiceCheckout";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { PrintTableButton } from "@/components/app/PrintTableButton";
@@ -1142,6 +1146,11 @@ function BillScreen({
             <section className="rounded-xl border bg-card p-4">
               <h2 className="mb-3 font-semibold">Items</h2>
               <LineForm invoiceId={invoice.id} onSaved={refresh} newEntry={newEntry} />
+              {!newEntry &&
+                invoice.status !== "draft" &&
+                !isUnrecordedName(invoice.customerName) && (
+                  <PostedInvoiceTailoring invoice={invoice} onSaved={refresh} />
+                )}
             </section>
             {newEntry ? invoiceLines : null}
           </div>
@@ -1299,6 +1308,84 @@ function BillScreen({
           </DialogContent>
         </Dialog>
       ) : null}
+    </div>
+  );
+}
+
+function PostedInvoiceTailoring({
+  invoice,
+  onSaved,
+}: {
+  invoice: InvoiceDetail;
+  onSaved: () => void;
+}) {
+  const client = useQueryClient();
+  const [draft, setDraft] = useState<{
+    customerId: string;
+    customerName: string;
+    idempotencyKey: string;
+  } | null>(null);
+  const save = useMutation({
+    mutationFn: ({ details }: DraftTailoringJob) => {
+      if (!draft) throw new Error("Open the tailoring form first.");
+      return apiFetch<{ orderId: string }>(`/api/invoices/${invoice.id}/tailoring`, {
+        method: "POST",
+        body: JSON.stringify({
+          customerId: draft.customerId,
+          idempotencyKey: draft.idempotencyKey,
+          details,
+        }),
+      });
+    },
+    onSuccess: () => {
+      setDraft(null);
+      onSaved();
+      for (const key of [
+        "invoices-due",
+        "stitching-orders",
+        "stitching-board",
+        "customer-history",
+        "customer-measurement-cards",
+        "customers",
+        "reports",
+        "report-analytics",
+        "advanced-analytics",
+        "store-overview",
+        "billable-stitching",
+      ]) {
+        void client.invalidateQueries({ queryKey: [key] });
+      }
+      toast.success("Tailoring order added to the invoice.");
+    },
+  });
+
+  return (
+    <div className="mt-4 border-t pt-3">
+      <Button
+        type="button"
+        variant="outline"
+        onClick={() => {
+          save.reset();
+          setDraft({
+            customerId: invoice.customerId,
+            customerName: invoice.customerName,
+            idempotencyKey: crypto.randomUUID(),
+          });
+        }}
+      >
+        New tailoring order
+      </Button>
+      {draft && (
+        <CheckoutTailoringDialog
+          customer={draft.customerName}
+          job={null}
+          description={`The tailoring charge will be added to bill ${invoice.billNo}.`}
+          saving={save.isPending}
+          submitError={save.error?.message}
+          onSave={(job) => save.mutate(job)}
+          onClose={() => setDraft(null)}
+        />
+      )}
     </div>
   );
 }

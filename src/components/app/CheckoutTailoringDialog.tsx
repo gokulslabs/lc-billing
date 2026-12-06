@@ -29,11 +29,17 @@ export function CheckoutTailoringDialog({
   job,
   onSave,
   onClose,
+  saving = false,
+  submitError,
+  description = "The order is saved when the invoice is posted.",
 }: {
   customer: string;
   job: DraftTailoringJob | null;
   onSave: (job: DraftTailoringJob) => void;
   onClose: () => void;
+  saving?: boolean;
+  submitError?: string | undefined;
+  description?: string;
 }) {
   const products = useQuery({
     queryKey: ["stitching-products"],
@@ -73,20 +79,21 @@ export function CheckoutTailoringDialog({
     <Dialog
       open
       onOpenChange={(open) => {
-        if (!open) onClose();
+        if (!open && !saving) onClose();
       }}
     >
       <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
         <DialogHeader>
           <DialogTitle>{job ? "Edit tailoring job" : "New tailoring order"}</DialogTitle>
           <DialogDescription>
-            {customer} · The order is saved when the invoice is posted.
+            {customer} · {description}
           </DialogDescription>
         </DialogHeader>
         <form
           className="space-y-4"
           onSubmit={(event) => {
             event.preventDefault();
+            if (saving) return;
             if (!garment) {
               setError("Choose a stitching type.");
               return;
@@ -114,6 +121,7 @@ export function CheckoutTailoringDialog({
               setError(parsed.error.issues[0]?.message ?? "Check the tailoring details.");
               return;
             }
+            setError("");
             onSave({
               id: job?.id ?? crypto.randomUUID(),
               garment: garment.name,
@@ -121,165 +129,167 @@ export function CheckoutTailoringDialog({
             });
           }}
         >
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-sm">
-              Stitching for (optional)
-              <Input name="wearer" maxLength={80} defaultValue={saved?.wearer ?? ""} />
-            </label>
-            <label className="space-y-1 text-sm">
-              <span id="checkout-tailor-category">Category</span>
-              <select
-                aria-labelledby="checkout-tailor-category"
-                name="category"
-                className={selectClass}
-                defaultValue={saved?.category ?? "Women"}
-              >
-                {TAILORING_CATEGORIES.map((category) => (
-                  <option key={category}>{category}</option>
-                ))}
-              </select>
-            </label>
-            <label className="space-y-1 text-sm">
-              <span id="checkout-tailor-garment">Stitching type</span>
-              <select
-                aria-labelledby="checkout-tailor-garment"
-                className={selectClass}
-                required
-                value={productId}
-                disabled={products.isPending || products.isError}
-                onChange={(event) => chooseGarment(event.target.value)}
-              >
-                <option value="">
-                  {products.isPending ? "Loading…" : "Choose stitching type"}
-                </option>
-                {products.data?.products.map(({ id, name }) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label className="space-y-1 text-sm">
-              Design / details (optional)
-              <Input name="design" maxLength={160} defaultValue={saved?.design ?? ""} />
-            </label>
-          </div>
-          {products.isError && (
-            <p role="alert" className="text-sm text-destructive">
-              Could not load stitching types.
-            </p>
-          )}
-          {garment && (
-            <fieldset className="space-y-2 rounded-lg border p-3">
-              <legend className="px-1 text-sm font-medium">{garment.name} measurements</legend>
-              <div className="grid gap-3 sm:grid-cols-2">
-                {garment.measurements.map(({ id, label }) => {
-                  const key = label.trim().toUpperCase();
-                  return (
-                    <label className="space-y-1 text-sm" key={id}>
-                      {label}
-                      <Input
-                        value={measurements.get(key) ?? ""}
-                        maxLength={40}
-                        onChange={(event) => {
-                          const value = event.target.value;
-                          setMeasurements((previous) => new Map(previous).set(key, value));
-                        }}
-                      />
-                    </label>
-                  );
-                })}
-                {[...measurements]
-                  .filter(([label]) => !configuredLabels.has(label))
-                  .map(([label, value]) => (
-                    <label className="space-y-1 text-sm" key={label}>
-                      {label}
-                      <Input
-                        value={value}
-                        maxLength={40}
-                        onChange={(event) => {
-                          const next = event.target.value;
-                          setMeasurements((previous) => new Map(previous).set(label, next));
-                        }}
-                      />
-                    </label>
+          <fieldset disabled={saving} className="min-w-0 space-y-4">
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-sm">
+                Stitching for (optional)
+                <Input name="wearer" maxLength={80} defaultValue={saved?.wearer ?? ""} />
+              </label>
+              <label className="space-y-1 text-sm">
+                <span id="checkout-tailor-category">Category</span>
+                <select
+                  aria-labelledby="checkout-tailor-category"
+                  name="category"
+                  className={selectClass}
+                  defaultValue={saved?.category ?? "Women"}
+                >
+                  {TAILORING_CATEGORIES.map((category) => (
+                    <option key={category}>{category}</option>
                   ))}
-              </div>
-              <label className="block space-y-1 text-sm">
-                Other measurements (optional)
-                <Textarea
-                  name="otherMeasurements"
-                  maxLength={1000}
-                  defaultValue={saved?.otherMeasurements ?? ""}
+                </select>
+              </label>
+              <label className="space-y-1 text-sm">
+                <span id="checkout-tailor-garment">Stitching type</span>
+                <select
+                  aria-labelledby="checkout-tailor-garment"
+                  className={selectClass}
+                  required
+                  value={productId}
+                  disabled={products.isPending || products.isError}
+                  onChange={(event) => chooseGarment(event.target.value)}
+                >
+                  <option value="">
+                    {products.isPending ? "Loading…" : "Choose stitching type"}
+                  </option>
+                  {products.data?.products.map(({ id, name }) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1 text-sm">
+                Design / details (optional)
+                <Input name="design" maxLength={160} defaultValue={saved?.design ?? ""} />
+              </label>
+            </div>
+            {products.isError && (
+              <p role="alert" className="text-sm text-destructive">
+                Could not load stitching types.
+              </p>
+            )}
+            {garment && (
+              <fieldset className="space-y-2 rounded-lg border p-3">
+                <legend className="px-1 text-sm font-medium">{garment.name} measurements</legend>
+                <div className="grid gap-3 sm:grid-cols-2">
+                  {garment.measurements.map(({ id, label }) => {
+                    const key = label.trim().toUpperCase();
+                    return (
+                      <label className="space-y-1 text-sm" key={id}>
+                        {label}
+                        <Input
+                          value={measurements.get(key) ?? ""}
+                          maxLength={40}
+                          onChange={(event) => {
+                            const value = event.target.value;
+                            setMeasurements((previous) => new Map(previous).set(key, value));
+                          }}
+                        />
+                      </label>
+                    );
+                  })}
+                  {[...measurements]
+                    .filter(([label]) => !configuredLabels.has(label))
+                    .map(([label, value]) => (
+                      <label className="space-y-1 text-sm" key={label}>
+                        {label}
+                        <Input
+                          value={value}
+                          maxLength={40}
+                          onChange={(event) => {
+                            const next = event.target.value;
+                            setMeasurements((previous) => new Map(previous).set(label, next));
+                          }}
+                        />
+                      </label>
+                    ))}
+                </div>
+                <label className="block space-y-1 text-sm">
+                  Other measurements (optional)
+                  <Textarea
+                    name="otherMeasurements"
+                    maxLength={1000}
+                    defaultValue={saved?.otherMeasurements ?? ""}
+                  />
+                </label>
+              </fieldset>
+            )}
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label className="space-y-1 text-sm">
+                <span id="checkout-tailor-assignment">Assign tailor</span>
+                <select
+                  aria-labelledby="checkout-tailor-assignment"
+                  className={selectClass}
+                  value={tailorId}
+                  onChange={(event) => setTailorId(event.target.value)}
+                >
+                  <option value="">Unassigned</option>
+                  {tailorId && !tailors.data?.tailors.some(({ id }) => id === tailorId) && (
+                    <option value={tailorId}>Previously selected tailor</option>
+                  )}
+                  {tailors.data?.tailors.map(({ id, name }) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="space-y-1 text-sm">
+                Due date
+                <Input
+                  name="deliveryOn"
+                  type="date"
+                  required
+                  defaultValue={saved?.deliveryOn ?? ""}
                 />
               </label>
-            </fieldset>
-          )}
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label className="space-y-1 text-sm">
-              <span id="checkout-tailor-assignment">Assign tailor</span>
-              <select
-                aria-labelledby="checkout-tailor-assignment"
-                className={selectClass}
-                value={tailorId}
-                onChange={(event) => setTailorId(event.target.value)}
-              >
-                <option value="">Unassigned</option>
-                {tailorId && !tailors.data?.tailors.some(({ id }) => id === tailorId) && (
-                  <option value={tailorId}>Previously selected tailor</option>
-                )}
-                {tailors.data?.tailors.map(({ id, name }) => (
-                  <option key={id} value={id}>
-                    {name}
-                  </option>
-                ))}
-              </select>
+              <label className="space-y-1 text-sm">
+                Stitching charge ₹ (optional)
+                <Input
+                  name="amount"
+                  type="number"
+                  inputMode="decimal"
+                  min="0"
+                  step="0.01"
+                  defaultValue={saved?.amount ?? ""}
+                />
+              </label>
+              <label className="space-y-1 text-sm">
+                Size (optional)
+                <Input name="size" maxLength={40} defaultValue={saved?.size ?? ""} />
+              </label>
+            </div>
+            {tailors.isError && (
+              <p role="status" className="text-sm text-muted-foreground">
+                Could not load tailors. The job can be left unassigned.
+              </p>
+            )}
+            <label className="block space-y-1 text-sm">
+              Notes (optional)
+              <Textarea name="notes" maxLength={1000} defaultValue={saved?.notes ?? ""} />
             </label>
-            <label className="space-y-1 text-sm">
-              Due date
-              <Input
-                name="deliveryOn"
-                type="date"
-                required
-                defaultValue={saved?.deliveryOn ?? ""}
-              />
-            </label>
-            <label className="space-y-1 text-sm">
-              Stitching charge ₹ (optional)
-              <Input
-                name="amount"
-                type="number"
-                inputMode="decimal"
-                min="0"
-                step="0.01"
-                defaultValue={saved?.amount ?? ""}
-              />
-            </label>
-            <label className="space-y-1 text-sm">
-              Size (optional)
-              <Input name="size" maxLength={40} defaultValue={saved?.size ?? ""} />
-            </label>
-          </div>
-          {tailors.isError && (
-            <p role="status" className="text-sm text-muted-foreground">
-              Could not load tailors. The job can be left unassigned.
-            </p>
-          )}
-          <label className="block space-y-1 text-sm">
-            Notes (optional)
-            <Textarea name="notes" maxLength={1000} defaultValue={saved?.notes ?? ""} />
-          </label>
-          {error && (
+          </fieldset>
+          {(error || submitError) && (
             <p role="alert" className="text-sm text-destructive">
-              {error}
+              {error || submitError}
             </p>
           )}
           <DialogFooter>
-            <Button variant="outline" type="button" onClick={onClose}>
+            <Button variant="outline" type="button" onClick={onClose} disabled={saving}>
               Cancel
             </Button>
-            <Button type="submit" disabled={!garment}>
-              {job ? "Update on invoice" : "Add to invoice"}
+            <Button type="submit" disabled={!garment || saving}>
+              {saving ? "Saving…" : job ? "Update on invoice" : "Add to invoice"}
             </Button>
           </DialogFooter>
         </form>

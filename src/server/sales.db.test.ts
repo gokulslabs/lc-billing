@@ -324,6 +324,63 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     }
   });
 
+  it("adds one tailoring job to a paid invoice and preserves its discounts, payments and buyer", async () => {
+    const [customer] = await sql<{ id: string }[]>`
+      insert into customers (name) values ('Posted invoice buyer') returning id
+    `;
+    const [garment] = await sql<{ id: string }[]>`
+      insert into stitching_products (name) values ('Posted invoice blouse') returning id
+    `;
+    const [invoice] = await sql<{ id: string }[]>`
+      insert into invoices (customer_id, billed_on, status)
+      values (${customer!.id}, '2026-12-01', 'paid') returning id
+    `;
+    await sql`
+      insert into invoice_lines (invoice_id, product_id, inventory_no, quantity, rate, amount)
+      values (${invoice!.id}, '88904a41-c2f0-4b6d-ab7a-b4bbe13c37b1', 'PAIDJOB01', 1, 70, 60)
+    `;
+    await sql`
+      insert into payments (invoice_id, amount, paid_on, mode)
+      values (${invoice!.id}, 60, '2026-12-01', 'UPI')
+    `;
+    const order = {
+      stitching_product_id: garment!.id,
+      amount: 25,
+      delivery_on: "2026-12-18",
+      wearer: "Family member",
+    };
+    const save = (key: string, buyer = customer!.id) => sql<{ id: string }[]>`
+      select shop_add_invoice_tailoring_job(
+        ${key}, 'same-posted-tailoring-payload', null, ${invoice!.id}, ${buyer}, '2026-12-06',
+        ${sql.json(order)}, '[{"label":"WAIST","value":"30"}]'
+      ) as id
+    `;
+    await expect(save("posted-wrong-customer", garment!.id)).rejects.toThrow(/customer changed/);
+    const [job] = await save("posted-tailoring-retry");
+    expect(await save("posted-tailoring-retry")).toEqual([job]);
+    const [saved] = await sql`
+      select
+        (select status from invoices where id = ${invoice!.id}) as status,
+        (select sum(amount)::int from invoice_lines where invoice_id = ${invoice!.id}) as net,
+        (select sum(amount)::int from payments where invoice_id = ${invoice!.id}) as collected,
+        (select (rate - amount)::int from invoice_lines where invoice_id = ${invoice!.id}
+          and inventory_no = 'PAIDJOB01') as original_discount,
+        (select count(*)::int from invoice_lines where invoice_id = ${invoice!.id}
+          and stitching_order_id = ${job!.id}) as links,
+        (select value from stitching_order_measurements where order_id = ${job!.id}) as measurement,
+        (select customer_id from stitching_orders where id = ${job!.id}) as customer_id
+    `;
+    expect(saved).toEqual({
+      status: "partial",
+      net: 85,
+      collected: 60,
+      original_discount: 10,
+      links: 1,
+      measurement: "30",
+      customer_id: customer!.id,
+    });
+  });
+
   it("creates invoice tailoring and measurements atomically, including retries and stock rollback", async () => {
     const [garment] = await sql<{ id: string }[]>`
       insert into stitching_products(name) values ('Checkout tailoring garment') returning id

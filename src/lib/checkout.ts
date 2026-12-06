@@ -29,6 +29,12 @@ export const checkoutTailoringSchema = stitchingOrderSchema
     amount: money,
   });
 
+export const postedInvoiceTailoringSchema = z.object({
+  customerId: z.uuid(),
+  idempotencyKey: z.uuid(),
+  details: checkoutTailoringSchema,
+});
+
 export type CheckoutTailoring = z.infer<typeof checkoutTailoringSchema>;
 
 export const checkoutSchema = z
