@@ -53,6 +53,13 @@ export type InvoiceLine = {
   amount: number;
   status: string;
   stitchingOrderId?: string;
+  stockLinked?: boolean;
+  tailoring?: {
+    wearer: string | null;
+    size: string | null;
+    deliveryOn: string | null;
+    design: string | null;
+  };
 };
 
 export type InvoicePayment = {
@@ -208,6 +215,13 @@ export const invoiceLineSchema = z.object({
     .max(9_999_999, "Extra off is too large.")
     .optional(),
   idempotencyKey: z.string().trim().min(8).max(80).optional(),
+});
+
+export const replaceInvoiceLineSchema = invoiceLineSchema.extend({
+  idempotencyKey: z.string().trim().min(8).max(80),
+  customerId: z.uuid(),
+  expectedQuantity: z.number().positive(),
+  expectedAmount: z.number().nonnegative(),
 });
 
 export const returnLineSchema = z.object({

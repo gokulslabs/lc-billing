@@ -324,6 +324,63 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     }
   });
 
+  it("replaces stock in one transaction and rolls back a replacement below collected payments", async () => {
+    const [group] = await sql<{ id: string }[]>`
+      insert into product_groups (code, name) values ('SWAP', 'Replacement test') returning id
+    `;
+    const [product] = await sql<{ id: string }[]>`
+      insert into products (name, code, group_id, unit, price)
+      values ('Replacement piece', 'SWAP-1', ${group!.id}, 'NO', 120) returning id
+    `;
+    const [before, after] = await sql<{ id: string }[]>`
+      insert into inventory_items (product_id, inventory_no, quantity, status)
+      values (${product!.id}, 'IN9850021', 0, 'sold'), (${product!.id}, 'IN9850022', 1, 'available')
+      returning id
+    `;
+    const [buyer] = await sql<
+      { id: string }[]
+    >`insert into customers(name) values ('Exchange buyer') returning id`;
+    const [invoice] = await sql<{ id: string }[]>`
+      insert into invoices(customer_id,billed_on,status) values (${buyer!.id},'2026-12-06','paid') returning id
+    `;
+    const [line] = await sql<{ id: string }[]>`
+      insert into invoice_lines(invoice_id,inventory_item_id,product_id,inventory_no,quantity,rate,amount)
+      values (${invoice!.id},${before!.id},${product!.id},'IN9850021',1,100,100) returning id
+    `;
+    await sql`insert into payments (invoice_id,amount,paid_on,mode) values (${invoice!.id},100,'2026-12-06','CASH')`;
+    const swap = (key: string, amount: number) => sql<{ id: string }[]>`
+      select shop_replace_invoice_item(
+        ${key}, ${String(amount)}, null, ${invoice!.id}, ${buyer!.id}, ${line!.id}, 1, 100,
+        ${sql.json({ stock_id: after!.id, product_id: product!.id, catalogue_rate: 120, quantity: 1, rate: 120, amount })}
+      ) as id
+    `;
+    await expect(swap("cheap-exchange", 80)).rejects.toThrow(/below the amount already collected/);
+    expect(await sql`select status from inventory_items where id = ${before!.id}`).toEqual([
+      { status: "sold" },
+    ]);
+    expect(await sql`select status from inventory_items where id = ${after!.id}`).toEqual([
+      { status: "available" },
+    ]);
+    expect(
+      await sql`select inventory_no from invoice_lines where invoice_id = ${invoice!.id}`,
+    ).toEqual([{ inventory_no: "IN9850021" }]);
+
+    const changed = await swap("safe-exchange", 120);
+    expect(await swap("safe-exchange", 120)).toEqual(changed);
+    expect(
+      await sql`select inventory_no, amount::int from invoice_lines where invoice_id = ${invoice!.id}`,
+    ).toEqual([{ inventory_no: "IN9850022", amount: 120 }]);
+    expect(await sql`select status from inventory_items where id = ${before!.id}`).toEqual([
+      { status: "available" },
+    ]);
+    expect(await sql`select status from inventory_items where id = ${after!.id}`).toEqual([
+      { status: "sold" },
+    ]);
+    expect(await sql`select status from invoices where id = ${invoice!.id}`).toEqual([
+      { status: "partial" },
+    ]);
+  });
+
   it("adds one tailoring job to a paid invoice and preserves its discounts, payments and buyer", async () => {
     const [customer] = await sql<{ id: string }[]>`
       insert into customers (name) values ('Posted invoice buyer') returning id

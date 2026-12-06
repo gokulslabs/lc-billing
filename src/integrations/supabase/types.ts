@@ -669,6 +669,20 @@ export type Database = {
         Args: { p_key: string; p_hash: string; p_actor: string; p_day: string; p_checkout: Json };
         Returns: string;
       };
+      shop_replace_invoice_item: {
+        Args: {
+          p_key: string;
+          p_hash: string;
+          p_actor: string;
+          p_invoice_id: string;
+          p_customer_id: string;
+          p_line_id: string;
+          p_expected_quantity: number;
+          p_expected_amount: number;
+          p_replacement: Json;
+        };
+        Returns: string;
+      };
       shop_add_invoice_tailoring_job: {
         Args: {
           p_key: string;

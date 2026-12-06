@@ -1,4 +1,4 @@
-import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
+import { useDeferredValue, useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, MessageSquare, Pencil, Plus, Printer, RotateCcw, XCircle } from "lucide-react";
@@ -893,6 +893,11 @@ function BillScreen({
   const [receiptOpen, setReceiptOpen] = useState(action === "receipt");
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [discountOpen, setDiscountOpen] = useState(false);
+  const [replacement, setReplacement] = useState<{
+    line: InvoiceDetail["lines"][number];
+    customerId: string;
+  } | null>(null);
+  const [replacementPending, setReplacementPending] = useState(false);
   const receiptFrame = useRef<HTMLIFrameElement>(null);
   const bill = useQuery({
     queryKey: ["invoice", id],
@@ -982,6 +987,22 @@ function BillScreen({
               <TableCell>{formatRupees(line.amount)}</TableCell>
               {canReturn ? (
                 <TableCell className="text-right">
+                  {editable &&
+                    !newEntry &&
+                    invoice.status !== "draft" &&
+                    line.stockLinked &&
+                    !isUnrecordedName(invoice.customerName) && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="mb-2"
+                        aria-label={`Replace ${line.inventoryNo}`}
+                        onClick={() => setReplacement({ line, customerId: invoice.customerId })}
+                      >
+                        Replace
+                      </Button>
+                    )}
                   <ReturnLine
                     line={line}
                     invoiceId={invoice.id}
@@ -1276,6 +1297,38 @@ function BillScreen({
           ) : null}
         </div>
       ) : null}
+      {replacement && (
+        <Dialog
+          open
+          onOpenChange={(open) => {
+            if (!open && !replacementPending) setReplacement(null);
+          }}
+        >
+          <DialogContent className="max-h-[calc(100dvh-2rem)] overflow-y-auto sm:max-w-2xl">
+            <DialogHeader>
+              <DialogTitle>Replace item {replacement.line.inventoryNo}</DialogTitle>
+              <DialogDescription>
+                The original item goes back into stock when the replacement is saved.
+              </DialogDescription>
+            </DialogHeader>
+            <LineForm
+              invoiceId={id}
+              replacement={replacement}
+              newEntry={false}
+              onPendingChange={setReplacementPending}
+              onSaved={() => {
+                setReplacement(null);
+                refresh();
+                void queryClient.invalidateQueries({ queryKey: ["invoice-preview"] });
+                void queryClient.invalidateQueries({ queryKey: ["reports"] });
+                void queryClient.invalidateQueries({ queryKey: ["invoices-due"] });
+                void queryClient.invalidateQueries({ queryKey: ["customer-history"] });
+                void queryClient.invalidateQueries({ queryKey: ["store-overview"] });
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
       {invoice ? (
         <Dialog
           open={receiptOpen}
@@ -1562,11 +1615,16 @@ function LineForm({
   invoiceId,
   onSaved,
   newEntry,
+  replacement,
+  onPendingChange,
 }: {
   invoiceId: string;
   onSaved: () => void;
   newEntry: boolean;
+  replacement?: { line: InvoiceDetail["lines"][number]; customerId: string };
+  onPendingChange?: (pending: boolean) => void;
 }) {
+  const formId = useId();
   const [inventoryNo, setInventoryNo] = useState("");
   const [lookup, setLookup] = useState("");
   const [quantity, setQuantity] = useState("1");
@@ -1576,7 +1634,7 @@ function LineForm({
   const inputRef = useRef<HTMLInputElement>(null);
   const adding = useRef(false);
   useUnsavedWork(
-    "bill-line",
+    formId,
     Boolean(inventoryNo.trim() || rateOverride || discountPercent || extraOff || quantity !== "1"),
   );
 
@@ -1604,7 +1662,8 @@ function LineForm({
     retry: false,
   });
   const stock = lookup === number && !preview.isError ? preview.data?.preview : undefined;
-  const canAdd = stock?.status === "available" && stock.available > 0;
+  const sameItem = replacement?.line.inventoryNo.toUpperCase() === number.toUpperCase();
+  const canAdd = !sameItem && stock?.status === "available" && stock.available > 0;
 
   const add = useMutation({
     mutationFn: async () => {
@@ -1630,15 +1689,27 @@ function LineForm({
         discountPercent: percent,
         extraOff: extra,
       };
-      const payload = JSON.stringify({ invoiceId, ...line });
-      await apiFetch(`/api/invoices/${invoiceId}/lines`, {
+      const details = replacement
+        ? {
+            ...line,
+            customerId: replacement.customerId,
+            expectedQuantity: replacement.line.quantity,
+            expectedAmount: replacement.line.amount,
+          }
+        : line;
+      const path = replacement ? `/lines/${replacement.line.id}/replace` : "/lines";
+      const payload = JSON.stringify(
+        replacement ? { invoiceId, path, ...details } : { invoiceId, ...line },
+      );
+      await apiFetch(`/api/invoices/${invoiceId}${path}`, {
         method: "POST",
-        body: JSON.stringify({ ...line, idempotencyKey: operationId(payload) }),
+        body: JSON.stringify({ ...details, idempotencyKey: operationId(payload) }),
       });
       completeOperation(payload);
     },
+    onMutate: () => onPendingChange?.(true),
     onSuccess: () => {
-      toast.success(`${number} added.`);
+      toast.success(replacement ? "Invoice item replaced." : `${number} added.`);
       setInventoryNo("");
       setLookup("");
       setQuantity("1");
@@ -1650,6 +1721,7 @@ function LineForm({
     onError: (error: Error) => toast.error(error.message),
     onSettled: () => {
       adding.current = false;
+      onPendingChange?.(false);
       inputRef.current?.focus();
     },
   });
@@ -1664,10 +1736,10 @@ function LineForm({
         add.mutate();
       }}
     >
-      <Field label="Inventory no." id="line-no">
+      <Field label="Inventory no." id={`${formId}-line-no`}>
         <Input
           ref={inputRef}
-          id="line-no"
+          id={`${formId}-line-no`}
           value={inventoryNo}
           onChange={(event) => {
             setInventoryNo(event.target.value);
@@ -1691,9 +1763,12 @@ function LineForm({
           required
         />
       </Field>
-      <Field label={stock?.unit === "MT" ? "Quantity (metres)" : "Quantity"} id="line-qty">
+      <Field
+        label={stock?.unit === "MT" ? "Quantity (metres)" : "Quantity"}
+        id={`${formId}-line-qty`}
+      >
         <Input
-          id="line-qty"
+          id={`${formId}-line-qty`}
           value={quantity}
           onChange={(event) => setQuantity(event.target.value)}
           inputMode="decimal"
@@ -1701,9 +1776,9 @@ function LineForm({
           required
         />
       </Field>
-      <Field label="Rate" id="line-rate">
+      <Field label="Rate" id={`${formId}-line-rate`}>
         <Input
-          id="line-rate"
+          id={`${formId}-line-rate`}
           value={rateOverride ?? (stock ? String(stock.rate) : "")}
           placeholder={stock ? String(stock.rate) : undefined}
           onChange={(event) => setRateOverride(event.target.value)}
@@ -1711,9 +1786,9 @@ function LineForm({
           readOnly={newEntry || !stock || add.isPending}
         />
       </Field>
-      <Field label="Discount %" id="line-discount">
+      <Field label="Discount %" id={`${formId}-line-discount`}>
         <Input
-          id="line-discount"
+          id={`${formId}-line-discount`}
           value={discountPercent}
           onChange={(event) => setDiscountPercent(event.target.value)}
           inputMode="decimal"
@@ -1721,9 +1796,9 @@ function LineForm({
           readOnly={add.isPending}
         />
       </Field>
-      <Field label="Extra off" id="line-extra">
+      <Field label="Extra off" id={`${formId}-line-extra`}>
         <Input
-          id="line-extra"
+          id={`${formId}-line-extra`}
           value={extraOff}
           onChange={(event) => setExtraOff(event.target.value)}
           inputMode="decimal"
@@ -1732,7 +1807,7 @@ function LineForm({
         />
       </Field>
       <Button type="submit" className="w-fit rounded-full" disabled={!canAdd || add.isPending}>
-        {add.isPending ? "Adding…" : "Add"}
+        {add.isPending ? "Saving…" : replacement ? "Save replacement" : "Add"}
       </Button>
       <div className="col-span-full text-sm text-muted-foreground" aria-live="polite">
         {stock ? (
@@ -1741,7 +1816,9 @@ function LineForm({
             {formatRupees(stock.rate)} ·{" "}
             {canAdd
               ? `${stock.available} ${stock.unit === "MT" ? "m left" : "left"}`
-              : "Unavailable"}
+              : sameItem
+                ? "Scan a different inventory number"
+                : "Unavailable"}
           </p>
         ) : number && (number !== lookup || preview.isPending) ? (
           <p>Looking up inventory…</p>
@@ -1749,8 +1826,9 @@ function LineForm({
           <p className="text-destructive">{preview.error.message}</p>
         ) : null}
         <p>
-          Scan the inventory number, check the quantity, then choose Add. Enter a discount if
-          needed.
+          {replacement
+            ? "Scan the replacement inventory number and check its quantity and price."
+            : "Scan the inventory number, check the quantity, then choose Add. Enter a discount if needed."}
         </p>
       </div>
     </form>
@@ -2143,10 +2221,19 @@ function salesBillHtml(invoice: InvoiceDetail): string {
     .filter((payment) => payment.mode !== "PENDING")
     .reduce((sum, payment) => sum + payment.amount, 0);
   const lines = invoice.lines
-    .map(
-      (line, index) =>
-        `<tr><td><h4>${index + 1}</h4></td><td><h4>${escapePrint(line.productName)}</h4></td><td><h4>${plainAmount(line.amount)}</h4></td></tr>`,
-    )
+    .map((line, index) => {
+      const details = line.tailoring;
+      const notes = [
+        line.stitchingOrderId ? `Order ${line.inventoryNo}` : "",
+        details?.wearer ? `For ${details.wearer}` : "",
+        details?.size ? `Size ${details.size}` : "",
+        details?.deliveryOn ? `Due ${legacyDate(details.deliveryOn)}` : "",
+        details?.design ?? "",
+      ]
+        .filter(Boolean)
+        .join(" · ");
+      return `<tr><td><h4>${index + 1}</h4></td><td><h4>${escapePrint(line.productName)}</h4>${notes ? `<div class="receipt-item-details">${escapePrint(notes)}</div>` : ""}</td><td><h4>${plainAmount(line.amount)}</h4></td></tr>`;
+    })
     .join("");
   return `<table class="receipt-header"><tbody>${shopHeading()}<tr><th class="center" colspan="2"><h4>SALES BILL</h4></th></tr>${slipRow("BILL NO.", invoice.billNo)}${slipRow("DATE", legacyDate(invoice.billedOn))}${slipRow("NAME", invoice.customerName)}${slipRow("MOBILE NO.", invoice.customerPhone)}</tbody></table><table class="receipt-items"><thead><tr><th><h4>SL.NO.</h4></th><th><h4>PARTICULARS</h4></th><th><h4>AMOUNT</h4></th></tr></thead><tbody>${lines}</tbody></table><table class="receipt-totals"><tbody>${slipRow("GROSS", plainAmount(gross))}${slipRow("DISCOUNT", plainAmount(discount))}${slipRow("NET TOTAL", plainAmount(invoice.total))}${slipRow("PAID", plainAmount(collected))}${slipRow("BALANCE", plainAmount(invoice.balance))}</tbody></table><table class="receipt-footer"><tbody><tr><th><h4>NOTE : <br>1. Any complaint for goods should be made within 3 days.<br>2. We are not responsible for any damage or colour fades.</h4></th></tr></tbody></table>`;
 }
@@ -2161,6 +2248,7 @@ function salesBillDocument(invoice: InvoiceDetail): string {
     .center { text-align: center; } h3 { margin: 1mm 0; font-size: 13pt; font-weight: 600; } h4 { margin: 0.5mm 0; font-size: 8.5pt; line-height: 1.1; font-weight: 600; color: #000; }
     .receipt-header, .receipt-totals, .receipt-footer, .receipt-items tr { break-inside: avoid; page-break-inside: avoid; }
     .receipt-items thead { display: table-header-group; }
+    .receipt-item-details { font-size: 8pt; line-height: 1.25; color: #000; }
     @page { size: A4 portrait; margin: 6mm; }
     @media print { html, body { color: #000 !important; } body { width: 100%; max-width: none; padding: 0; font-weight: 600; } th, td { padding: 1mm 1.5mm; } }
   </style></head><body>${salesBillHtml(invoice)}</body></html>`;
