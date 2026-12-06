@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { customerSchema } from "@/lib/customers";
+import { stitchingOrderSchema } from "@/lib/stitching";
 
 export const CHECKOUT_PAYMENT_MODES = [
   "CASH",
@@ -21,6 +22,21 @@ const checkoutLine = z.object({
   rate: money,
 });
 
+export const checkoutTailoringSchema = stitchingOrderSchema
+  .omit({ customerId: true, orderedOn: true, status: true })
+  .extend({
+    deliveryOn: z.iso.date({ error: "Choose a due date." }),
+    amount: money,
+  });
+
+export const postedInvoiceTailoringSchema = z.object({
+  customerId: z.uuid(),
+  idempotencyKey: z.uuid(),
+  details: checkoutTailoringSchema,
+});
+
+export type CheckoutTailoring = z.infer<typeof checkoutTailoringSchema>;
+
 export const checkoutSchema = z
   .object({
     customer: z.discriminatedUnion("kind", [
@@ -38,6 +54,7 @@ export const checkoutSchema = z
       .array(z.object({ orderId: z.string().uuid(), rate: money }))
       .max(100)
       .optional(),
+    newTailoring: z.array(checkoutTailoringSchema).max(100).optional(),
     discount: money,
     total: money,
     received: money,
@@ -46,10 +63,8 @@ export const checkoutSchema = z
   })
   .superRefine((value, ctx) => {
     const tailoring = value.tailoring ?? [];
-    if (
-      value.lines.length + tailoring.length === 0 ||
-      value.lines.length + tailoring.length > 100
-    ) {
+    const lineCount = value.lines.length + tailoring.length + (value.newTailoring?.length ?? 0);
+    if (lineCount === 0 || lineCount > 100) {
       ctx.addIssue({
         code: "custom",
         message: "Add between 1 and 100 stock items or tailoring orders.",

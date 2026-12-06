@@ -1,7 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { blankToNull } from "@/lib/customers";
 import {
   cleanMeasurements,
   STITCHING_STATUSES,
@@ -20,6 +19,7 @@ import { rangeProblem } from "@/lib/reports";
 import { shopToday } from "@/lib/sales";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
 import { readAll, readIn } from "@/server/read-all";
+import { tailoringOrderValues } from "@/server/tailoring-order-values";
 import { loadGarmentSettings } from "@/server/settings";
 
 type Env = { Variables: { userId: string } };
@@ -515,30 +515,11 @@ function stitchingSaveArgs(
   id: string | null,
   parsed: Exclude<Awaited<ReturnType<typeof readOrder>>, { error: string }>,
 ) {
-  const { input, measurements, deliveryOn } = parsed;
+  const { input, measurements } = parsed;
   return {
     p_id: id,
-    p_order: {
-      customer_id: input.customerId,
-      stitching_product_id: input.productId,
-      bag_no: blankToNull(input.bagNo),
-      ordered_on: input.orderedOn,
-      delivery_on: deliveryOn,
-      status: input.status,
-      amount: input.amount,
-      ...(input.description !== undefined ? { description: input.description } : {}),
-      ...(input.processes !== undefined ? { processes: input.processes } : {}),
-      ...(input.tailorId !== undefined ? { tailor_id: input.tailorId } : {}),
-      ...(input.wearer !== undefined ? { wearer: input.wearer || null } : {}),
-      ...(input.category !== undefined ? { garment_category: input.category } : {}),
-      ...(input.design !== undefined ? { design_details: input.design || null } : {}),
-      ...(input.size !== undefined ? { garment_size: input.size || null } : {}),
-      ...(input.notes !== undefined ? { tailoring_notes: input.notes || null } : {}),
-      ...(input.otherMeasurements !== undefined
-        ? { other_measurements: input.otherMeasurements || null }
-        : {}),
-    },
-    p_measurements: measurements.map(({ label, value }) => ({ label, value })),
+    p_order: { customer_id: input.customerId, ...tailoringOrderValues(input) },
+    p_measurements: measurements,
   };
 }
 

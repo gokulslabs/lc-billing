@@ -1,14 +1,7 @@
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { TAILORING_SERVICE_GROUP, TAILORING_SERVICE_PRODUCT } from "@/lib/tailoring-workflow";
+import type { ProductGroup } from "@/lib/products";
 import { readAll } from "@/server/read-all";
-
-export type CatalogueGroup = {
-  id: string;
-  name: string;
-  code: string;
-  discountPercent: number;
-  productCount: number;
-};
 
 export type CatalogueProduct = {
   id: string;
@@ -22,7 +15,13 @@ export type CatalogueProduct = {
   price: number;
 };
 
-type GroupRow = { id: string; name: string; code: string; discount_percent: number | string };
+type GroupRow = {
+  id: string;
+  name: string;
+  code: string;
+  discount_percent: number | string;
+  parent_id: string | null;
+};
 type ProductRow = {
   id: string;
   group_id: string;
@@ -34,11 +33,11 @@ type ProductRow = {
 
 const TTL_MS = 30_000;
 let cachedAt = 0;
-let cached: { groups: CatalogueGroup[]; products: CatalogueProduct[] } | null = null;
+let cached: { groups: ProductGroup[]; products: CatalogueProduct[] } | null = null;
 let revision = 0;
 let pending: {
   revision: number;
-  promise: Promise<{ groups: CatalogueGroup[]; products: CatalogueProduct[] } | null>;
+  promise: Promise<{ groups: ProductGroup[]; products: CatalogueProduct[] } | null>;
 } | null = null;
 
 export function invalidateCatalogueCache(): void {
@@ -49,7 +48,7 @@ export function invalidateCatalogueCache(): void {
 }
 
 export async function getCatalogue(): Promise<{
-  groups: CatalogueGroup[];
+  groups: ProductGroup[];
   products: CatalogueProduct[];
 } | null> {
   if (cached && Date.now() - cachedAt < TTL_MS) return cached;
@@ -71,14 +70,14 @@ export async function getCatalogue(): Promise<{
 }
 
 async function loadCatalogue(): Promise<{
-  groups: CatalogueGroup[];
+  groups: ProductGroup[];
   products: CatalogueProduct[];
 } | null> {
   const [groupRows, productRows] = await Promise.all([
     readAll<GroupRow>((from, to) =>
       supabaseAdmin
         .from("product_groups")
-        .select("id, name, code, discount_percent")
+        .select("id, name, code, discount_percent, parent_id")
         .neq("id", TAILORING_SERVICE_GROUP)
         .order("id")
         .range(from, to),
@@ -94,7 +93,7 @@ async function loadCatalogue(): Promise<{
   ]);
   if (!groupRows || !productRows) return null;
 
-  const groupMap = new Map<string, CatalogueGroup>();
+  const groupMap = new Map<string, ProductGroup>();
   for (const row of groupRows.rows) {
     groupMap.set(row.id, {
       id: row.id,
@@ -102,12 +101,17 @@ async function loadCatalogue(): Promise<{
       code: row.code,
       discountPercent: Number(row.discount_percent),
       productCount: 0,
+      parentId: row.parent_id,
     });
   }
 
   const products = productRows.rows.map((row): CatalogueProduct => {
     const group = groupMap.get(row.group_id);
-    if (group) group.productCount += 1;
+    if (group) {
+      group.productCount += 1;
+      const parent = group.parentId ? groupMap.get(group.parentId) : undefined;
+      if (parent) parent.productCount += 1;
+    }
     return {
       id: row.id,
       groupId: row.group_id,

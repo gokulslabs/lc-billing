@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   blankToNull,
@@ -7,7 +8,9 @@ import {
   UNRECORDED_NAME,
 } from "@/lib/customers";
 import { TAILORING_SERVICE_PRODUCT } from "@/lib/tailoring-workflow";
-import { checkoutSchema } from "@/lib/checkout";
+import { checkoutSchema, postedInvoiceTailoringSchema } from "@/lib/checkout";
+import { cleanMeasurements } from "@/lib/stitching";
+import { tailoringOrderValues } from "@/server/tailoring-order-values";
 import { quantityForUnit } from "@/lib/inventory";
 import type { Unit } from "@/lib/products";
 import {
@@ -29,6 +32,7 @@ import {
   removePaymentSchema,
   returnLineSchema,
   returnQuantity,
+  replaceInvoiceLineSchema,
   shopToday,
   zodMessage,
   type InvoiceDetail,
@@ -360,15 +364,38 @@ sales.get("/", async (c) => {
 sales.post("/checkout", async (c) => {
   const parsed = checkoutSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
-  const { idempotencyKey, tailoring, ...regularCheckout } = parsed.data;
-  const checkout = tailoring?.length ? { ...regularCheckout, tailoring } : regularCheckout;
-  const { data: invoiceId, error } = await supabaseAdmin.rpc("shop_checkout_invoice", {
-    p_key: idempotencyKey,
-    p_hash: requestHash([JSON.stringify(checkout)]),
-    p_actor: c.get("userId"),
-    p_day: shopToday(),
-    p_checkout: checkout,
-  });
+  const { idempotencyKey, tailoring, newTailoring, ...regularCheckout } = parsed.data;
+  const day = shopToday();
+  const orders = [];
+  for (const details of newTailoring ?? []) {
+    const measurements = cleanMeasurements(details.measurements);
+    if (typeof measurements === "string") return c.json({ error: measurements }, 400);
+    orders.push({
+      order: tailoringOrderValues({ ...details, orderedOn: day, status: "PENDING" }),
+      measurements,
+    });
+  }
+  const checkout = {
+    ...regularCheckout,
+    ...(tailoring?.length ? { tailoring } : {}),
+    ...(orders.length ? { newTailoring: orders } : {}),
+  };
+  const { data: invoiceId, error } = await supabaseAdmin.rpc(
+    orders.length ? "shop_checkout_invoice_with_tailoring" : "shop_checkout_invoice",
+    {
+      p_key: idempotencyKey,
+      p_hash: requestHash([
+        JSON.stringify({
+          ...regularCheckout,
+          ...(tailoring?.length ? { tailoring } : {}),
+          ...(newTailoring?.length ? { newTailoring } : {}),
+        }),
+      ]),
+      p_actor: c.get("userId"),
+      p_day: day,
+      p_checkout: checkout,
+    },
+  );
   if (error?.code === "PT409") return c.json({ error: error.message }, 409);
   if (missingOperation(error))
     return c.json(
@@ -479,6 +506,37 @@ sales.post("/:id/customer", async (c) => {
   return c.json({ invoice: detail.invoice });
 });
 
+sales.post("/:id/tailoring", async (c) => {
+  const invoiceId = z.uuid().safeParse(c.req.param("id"));
+  if (!invoiceId.success) return c.json({ error: "Choose an invoice." }, 400);
+  const parsed = postedInvoiceTailoringSchema.safeParse(await readJson(c));
+  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
+
+  const { customerId, idempotencyKey, details } = parsed.data;
+  const measurements = cleanMeasurements(details.measurements);
+  if (typeof measurements === "string") return c.json({ error: measurements }, 400);
+  const day = shopToday();
+  const { data: orderId, error } = await supabaseAdmin.rpc("shop_add_invoice_tailoring_job", {
+    p_key: idempotencyKey,
+    p_hash: requestHash([invoiceId.data, customerId, JSON.stringify(details)]),
+    p_actor: c.get("userId"),
+    p_invoice_id: invoiceId.data,
+    p_customer_id: customerId,
+    p_day: day,
+    p_order: tailoringOrderValues({ ...details, orderedOn: day, status: "PENDING" }),
+    p_measurements: measurements,
+  });
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
+  if (missingOperation(error))
+    return c.json(
+      { error: "Adding tailoring to a posted invoice needs the database update." },
+      503,
+    );
+  if (error || !orderId)
+    return c.json({ error: "Could not confirm the tailoring order. Retry the same details." }, 500);
+  return c.json({ orderId }, 201);
+});
+
 sales.post("/:id/lines", async (c) => {
   const parsed = invoiceLineSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
@@ -560,6 +618,55 @@ sales.post("/:id/lines", async (c) => {
   const savedLine = detail.invoice.lines.find((line) => line.id === lineId);
   if (!savedLine) return c.json({ error: "The saved line could not be loaded." }, 500);
   return c.json({ invoice: detail.invoice, line: savedLine }, 201);
+});
+
+sales.post("/:id/lines/:lineId/replace", async (c) => {
+  const ids = z.object({ id: z.uuid(), lineId: z.uuid() }).safeParse(c.req.param());
+  if (!ids.success) return c.json({ error: "Choose an invoice item." }, 400);
+  const parsed = replaceInvoiceLineSchema.safeParse(await readJson(c));
+  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
+
+  const { idempotencyKey, ...request } = parsed.data;
+  const { id, lineId } = ids.data;
+  const stock = await findStock(request.inventoryNo);
+  if (!stock) return c.json({ error: "Replacement inventory number not found." }, 400);
+  const products = await loadProducts([stock.product_id]);
+  const product = products?.get(stock.product_id);
+  if (!product) return c.json({ error: "Could not load the replacement product." }, 500);
+  const quantityError = quantityForUnit(product.unit, request.quantity);
+  if (quantityError) return c.json({ error: quantityError }, 400);
+  const price = priceLine(
+    request.quantity,
+    product.price,
+    0,
+    request.rate,
+    request.extraOff,
+    request.discountPercent,
+  );
+  const { data: replacementId, error } = await supabaseAdmin.rpc("shop_replace_invoice_item", {
+    p_key: idempotencyKey,
+    p_hash: requestHash([id, lineId, JSON.stringify(request)]),
+    p_actor: c.get("userId"),
+    p_invoice_id: id,
+    p_customer_id: request.customerId,
+    p_line_id: lineId,
+    p_expected_quantity: request.expectedQuantity,
+    p_expected_amount: request.expectedAmount,
+    p_replacement: {
+      stock_id: stock.id,
+      product_id: stock.product_id,
+      catalogue_rate: product.price,
+      quantity: request.quantity,
+      rate: price.rate,
+      amount: price.amount,
+    },
+  });
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
+  if (missingOperation(error))
+    return c.json({ error: "Replacing invoice items needs the database update." }, 503);
+  if (error || !replacementId)
+    return c.json({ error: "Could not confirm the replacement. Retry the same details." }, 500);
+  return c.json({ lineId: replacementId });
 });
 
 sales.post("/:id/lines/:lineId/return", async (c) => {
@@ -901,12 +1008,48 @@ async function loadDetail(
     : { data: [], error: null };
   if (tailoringLinks.error) return { error: "Could not load tailoring links.", status: 500 };
   const linkedOrders = new Map(tailoringLinks.data.map((row) => [row.id, row.stitching_order_id]));
+  const tailoringDetails = await readIn<{
+    id: string;
+    wearer: string | null;
+    garment_size: string | null;
+    delivery_on: string | null;
+    design_details: string | null;
+  }>(
+    [...linkedOrders.values()].flatMap((orderId) => (orderId ? [orderId] : [])),
+    (chunk, from, to) =>
+      supabaseAdmin
+        .from("stitching_orders")
+        .select("id, wearer, garment_size, delivery_on, design_details")
+        .in("id", chunk)
+        .order("id")
+        .range(from, to),
+  );
+  if (!tailoringDetails)
+    return { error: "Could not load the receipt tailoring details.", status: 500 };
+  const detailsById = new Map(tailoringDetails.map((details) => [details.id, details]));
   const mapped = lineRows.flatMap((row) => {
     const product = products.get(row.product_id);
     if (!product) return [];
     const status = row.inventory_item_id ? (stock.get(row.inventory_item_id) ?? "—") : "—";
     const stitchingOrderId = linkedOrders.get(row.id);
-    return [{ ...toLine(row, product, status), ...(stitchingOrderId ? { stitchingOrderId } : {}) }];
+    const details = stitchingOrderId ? detailsById.get(stitchingOrderId) : undefined;
+    return [
+      {
+        ...toLine(row, product, status),
+        stockLinked: Boolean(row.inventory_item_id),
+        ...(stitchingOrderId ? { stitchingOrderId } : {}),
+        ...(details
+          ? {
+              tailoring: {
+                wearer: details.wearer,
+                size: details.garment_size,
+                deliveryOn: details.delivery_on,
+                design: details.design_details,
+              },
+            }
+          : {}),
+      },
+    ];
   });
   const paymentRows = ((payments.data ?? []) as PaymentRow[]).map(toPayment);
   const total = round2(mapped.reduce((sum, line) => sum + line.amount, 0));

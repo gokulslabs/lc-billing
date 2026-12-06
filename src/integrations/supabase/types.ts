@@ -44,6 +44,7 @@ export type Database = {
         Row: {
           category: string | null;
           payee: string | null;
+          noncash_method: string | null;
           id: string;
           sheet: string;
           entry_date: string;
@@ -54,6 +55,7 @@ export type Database = {
         Insert: {
           category?: string | null;
           payee?: string | null;
+          noncash_method?: string | null;
           id?: string;
           sheet: string;
           entry_date: string;
@@ -64,6 +66,7 @@ export type Database = {
         Update: {
           category?: string | null;
           payee?: string | null;
+          noncash_method?: string | null;
           id?: string;
           sheet?: string;
           entry_date?: string;
@@ -86,6 +89,7 @@ export type Database = {
           discount_percent: number;
           id: string;
           name: string;
+          parent_id: string | null;
         };
         Insert: {
           code: string;
@@ -93,6 +97,7 @@ export type Database = {
           discount_percent?: number;
           id?: string;
           name: string;
+          parent_id?: string | null;
         };
         Update: {
           code?: string;
@@ -100,6 +105,7 @@ export type Database = {
           discount_percent?: number;
           id?: string;
           name?: string;
+          parent_id?: string | null;
         };
         Relationships: [];
       };
@@ -111,6 +117,7 @@ export type Database = {
           id: string;
           name: string;
           price: number;
+          size_label: string | null;
           unit: string;
         };
         Insert: {
@@ -120,6 +127,7 @@ export type Database = {
           id?: string;
           name: string;
           price: number;
+          size_label?: string | null;
           unit: string;
         };
         Update: {
@@ -129,6 +137,7 @@ export type Database = {
           id?: string;
           name?: string;
           price?: number;
+          size_label?: string | null;
           unit?: string;
         };
         Relationships: [];
@@ -660,6 +669,37 @@ export type Database = {
         Args: { p_key: string; p_hash: string; p_actor: string; p_day: string; p_checkout: Json };
         Returns: string;
       };
+      shop_replace_invoice_item: {
+        Args: {
+          p_key: string;
+          p_hash: string;
+          p_actor: string;
+          p_invoice_id: string;
+          p_customer_id: string;
+          p_line_id: string;
+          p_expected_quantity: number;
+          p_expected_amount: number;
+          p_replacement: Json;
+        };
+        Returns: string;
+      };
+      shop_add_invoice_tailoring_job: {
+        Args: {
+          p_key: string;
+          p_hash: string;
+          p_actor: string;
+          p_invoice_id: string;
+          p_customer_id: string;
+          p_day: string;
+          p_order: Json;
+          p_measurements: Json;
+        };
+        Returns: string;
+      };
+      shop_checkout_invoice_with_tailoring: {
+        Args: { p_key: string; p_hash: string; p_actor: string; p_day: string; p_checkout: Json };
+        Returns: string;
+      };
       shop_add_invoice_line_once: {
         Args: {
           p_key: string;
@@ -768,6 +808,10 @@ export type Database = {
           p_page_size?: number;
           p_search?: string;
         };
+        Returns: Json;
+      };
+      shop_stock_by_product: {
+        Args: { p_search: string; p_category_id: string | null; p_stock: string; p_page: number };
         Returns: Json;
       };
       shop_invoice_report_details: {

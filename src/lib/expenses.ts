@@ -30,11 +30,24 @@ export type ExpenseRecord = {
   details: string[];
   category?: string | null;
   payee?: string | null;
+  noncashMethod?: ExpenseNoncashMethod | null;
 };
+export const EXPENSE_NONCASH_METHODS = ["upi", "bank-transfer", "cheque", "card"] as const;
+export type ExpenseNoncashMethod = (typeof EXPENSE_NONCASH_METHODS)[number];
+export const EXPENSE_PAYMENT_LABELS = {
+  cash: "Cash",
+  upi: "UPI",
+  "bank-transfer": "Bank transfer",
+  cheque: "Cheque",
+  card: "Card",
+  unspecified: "Unspecified non-cash",
+} as const;
+export type ExpensePaymentMethod = keyof typeof EXPENSE_PAYMENT_LABELS;
+
 export const expenseColumns = (sheet: "ledger" | "target") =>
   sheet === "ledger" ? LEDGER_COLUMNS : TARGET_COLUMNS;
 
-function amount(value: string): number {
+export function expenseCellAmount(value: string): number {
   const match = value
     .trim()
     .replace(/^₹\s*/, "")
@@ -77,11 +90,11 @@ export function expenseOpeningBalanceBefore(
   for (const [day, rows] of ledgerDays(records)) {
     if (day >= date) break;
     const opening = rows.find(isOpeningBalance);
-    if (opening) balance = amount(opening.details[6] ?? "");
+    if (opening) balance = expenseCellAmount(opening.details[6] ?? "");
     if (balance === null) continue;
-    const expenses = rows.reduce((sum, row) => sum + amount(row.details[2] ?? ""), 0);
+    const expenses = rows.reduce((sum, row) => sum + expenseCellAmount(row.details[2] ?? ""), 0);
     const receipts = rows.reduce(
-      (sum, row) => sum + (isOpeningBalance(row) ? 0 : amount(row.details[6] ?? "")),
+      (sum, row) => sum + (isOpeningBalance(row) ? 0 : expenseCellAmount(row.details[6] ?? "")),
       0,
     );
     balance += receipts - expenses;
@@ -98,7 +111,7 @@ export function expenseOpeningBalanceRows(
   const generated: ExpenseRecord[] = [];
   for (const [day, rows] of ledgerDays(records)) {
     const opening = rows.find(isOpeningBalance);
-    if (opening) balance = amount(opening.details[6] ?? "");
+    if (opening) balance = expenseCellAmount(opening.details[6] ?? "");
     else if (balance !== null) {
       const details = Array(LEDGER_COLUMNS.length).fill("") as string[];
       details[3] = "OPENING BALANCES";
@@ -106,9 +119,9 @@ export function expenseOpeningBalanceRows(
       generated.push({ id: `opening-${day}`, sheet: "ledger", entryDate: day, details });
     }
     if (balance === null) continue;
-    const expenses = rows.reduce((sum, row) => sum + amount(row.details[2] ?? ""), 0);
+    const expenses = rows.reduce((sum, row) => sum + expenseCellAmount(row.details[2] ?? ""), 0);
     const receipts = rows.reduce(
-      (sum, row) => sum + (isOpeningBalance(row) ? 0 : amount(row.details[6] ?? "")),
+      (sum, row) => sum + (isOpeningBalance(row) ? 0 : expenseCellAmount(row.details[6] ?? "")),
       0,
     );
     balance += receipts - expenses;
@@ -149,7 +162,11 @@ export function expenseWhatsAppUrl(
     record.details.slice(1).forEach((value, index) => {
       const text = value.trim();
       if (!text) return;
-      lines.push(`${shareLabels[index]}: ${text}`);
+      const label =
+        index === 0 && record.noncashMethod
+          ? EXPENSE_PAYMENT_LABELS[record.noncashMethod]
+          : shareLabels[index];
+      lines.push(`${label}: ${text}`);
     });
   }
   const totals = expenseLedgerTotals(records);
@@ -185,14 +202,14 @@ export function expenseLedgerTotals(records: readonly ExpenseRecord[]) {
   for (const record of records) {
     if (record.sheet !== "ledger" || isImportedFooter(record)) continue;
     const cells = record.details;
-    totals.gpayCheque += amount(cells[1] ?? "");
-    totals.cashExpenses += amount(cells[2] ?? "");
-    totals.cashReceipts += amount(cells[6] ?? "");
-    totals.card += amount(cells[7] ?? "");
-    totals.savingsAccount += amount(cells[8] ?? "");
-    totals.currentAccount += amount(cells[9] ?? "");
-    totals.vishalCurrentAccount += amount(cells[12] ?? "");
-    totals.billPending += amount(cells[10] ?? "");
+    totals.gpayCheque += expenseCellAmount(cells[1] ?? "");
+    totals.cashExpenses += expenseCellAmount(cells[2] ?? "");
+    totals.cashReceipts += expenseCellAmount(cells[6] ?? "");
+    totals.card += expenseCellAmount(cells[7] ?? "");
+    totals.savingsAccount += expenseCellAmount(cells[8] ?? "");
+    totals.currentAccount += expenseCellAmount(cells[9] ?? "");
+    totals.vishalCurrentAccount += expenseCellAmount(cells[12] ?? "");
+    totals.billPending += expenseCellAmount(cells[10] ?? "");
   }
   totals.handCash = totals.cashReceipts - totals.cashExpenses;
   return totals;
@@ -201,14 +218,19 @@ export function expenseLedgerTotals(records: readonly ExpenseRecord[]) {
 export function expenseListEntry(record: ExpenseRecord) {
   if (record.sheet !== "ledger" || isImportedFooter(record) || isOpeningBalance(record))
     return null;
-  const gpayCheque = amount(record.details[1] ?? "");
-  const cash = amount(record.details[2] ?? "");
+  const gpayCheque = expenseCellAmount(record.details[1] ?? "");
+  const cash = expenseCellAmount(record.details[2] ?? "");
   if (!gpayCheque && !cash) return null;
+  const payments: { method: ExpensePaymentMethod; amount: number }[] = [];
+  if (cash) payments.push({ method: "cash", amount: cash });
+  if (gpayCheque)
+    payments.push({ method: record.noncashMethod ?? "unspecified", amount: gpayCheque });
   return {
     record,
     description: record.details[0]?.trim() || "Unspecified",
     gpayCheque,
     cash,
+    payments,
     total: (Math.round(gpayCheque * 100) + Math.round(cash * 100)) / 100,
   };
 }

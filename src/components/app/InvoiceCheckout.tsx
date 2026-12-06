@@ -5,7 +5,16 @@ import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { apiFetch } from "@/lib/api";
-import { CHECKOUT_PAYMENT_MODES, checkoutSchema, type Checkout } from "@/lib/checkout";
+import {
+  CHECKOUT_PAYMENT_MODES,
+  checkoutSchema,
+  checkoutTailoringSchema,
+  type Checkout,
+} from "@/lib/checkout";
+import {
+  CheckoutTailoringDialog,
+  type DraftTailoringJob,
+} from "@/components/app/CheckoutTailoringDialog";
 import { isUnrecordedName, type Customer, type CustomerHistory } from "@/lib/customers";
 import { quantityForUnit } from "@/lib/inventory";
 import { formatRupees } from "@/lib/products";
@@ -26,6 +35,7 @@ const draftSchema = z.object({
   key: z.string().uuid(),
   customer: checkoutSchema.shape.customer.nullable(),
   customerLabel: z.string(),
+  customerSearchPending: z.boolean().optional(),
   items: z.array(checkoutItem).max(100),
   tailoring: z
     .array(
@@ -34,6 +44,16 @@ const draftSchema = z.object({
         orderNo: z.string(),
         garment: z.string(),
         amount: z.number().positive(),
+      }),
+    )
+    .max(100)
+    .default([]),
+  newTailoring: z
+    .array(
+      z.object({
+        id: z.string().uuid(),
+        garment: z.string(),
+        details: checkoutTailoringSchema,
       }),
     )
     .max(100)
@@ -48,6 +68,8 @@ type Stock = Omit<z.infer<typeof checkoutItem>, "quantity"> & {
   available: number;
   status: string;
 };
+const WALK_IN = { kind: "walk-in" } as const;
+const WALK_IN_LABEL = "Walk-in customer";
 const panelClass = "min-w-0 space-y-4 rounded-xl border bg-card p-4";
 
 function lookupStock(inventoryNo: string) {
@@ -61,8 +83,10 @@ function newDraft(): Draft {
     key: crypto.randomUUID(),
     customer: null,
     customerLabel: "",
+    customerSearchPending: false,
     items: [],
     tailoring: [],
+    newTailoring: [],
     discountKind: "flat",
     discount: "",
     paymentMode: "CASH",
@@ -73,7 +97,15 @@ function newDraft(): Draft {
 function restoreDraft(storageKey: string) {
   try {
     const saved = draftSchema.safeParse(JSON.parse(localStorage.getItem(storageKey) ?? "null"));
-    if (saved.success) return saved.data;
+    if (saved.success) {
+      const restored = saved.data;
+      return {
+        ...restored,
+        // Drafts saved before walk-in became the default may have had an unfinished search.
+        customerSearchPending:
+          restored.customerSearchPending ?? (!restored.customer && restored.items.length > 0),
+      };
+    }
   } catch {
     // A missing or unreadable local draft can be replaced by a new one.
   }
@@ -106,6 +138,7 @@ function CheckoutForm({
   const [search, setSearch] = useState("");
   const [stitchSearch, setStitchSearch] = useState(stitchingNo ?? "");
   const [showTailoring, setShowTailoring] = useState(Boolean(stitchingNo));
+  const [tailoringEditor, setTailoringEditor] = useState<DraftTailoringJob | "new" | null>(null);
   const [inventoryNo, setInventoryNo] = useState("");
   const [quantity, setQuantity] = useState("1");
   const [lookingUp, setLookingUp] = useState(false);
@@ -138,7 +171,10 @@ function CheckoutForm({
     confirm.reset();
   }
 
-  useUnsavedWork("checkout", storageProblem || Boolean(inventoryNo.trim()));
+  useUnsavedWork(
+    "checkout",
+    storageProblem || Boolean(inventoryNo.trim()) || tailoringEditor !== null,
+  );
   const query = useDeferredValue(search.trim());
   const code = useDeferredValue(inventoryNo.trim());
   const matches = useQuery({
@@ -165,10 +201,17 @@ function CheckoutForm({
   const stock =
     inventoryNo.trim() === code && !stockQuery.isError ? stockQuery.data?.preview : undefined;
 
-  const gross = roundMoney(
-    draft.items.reduce((sum, item) => sum + lineAmount(item.quantity, item.rate), 0) +
-      draft.tailoring.reduce((sum, order) => sum + order.amount, 0),
+  const productSubtotal = roundMoney(
+    draft.items.reduce((sum, item) => sum + lineAmount(item.quantity, item.rate), 0),
   );
+  const tailoringSubtotal = roundMoney(
+    draft.tailoring.reduce((sum, order) => sum + order.amount, 0) +
+      draft.newTailoring.reduce((sum, job) => sum + job.details.amount, 0),
+  );
+  const tailoringCount = draft.tailoring.length + draft.newTailoring.length;
+  const itemCount = draft.items.length + tailoringCount;
+  const dueDates = [...new Set(draft.newTailoring.map(({ details }) => details.deliveryOn))].sort();
+  const gross = roundMoney(productSubtotal + tailoringSubtotal);
   const discountInput = Number(draft.discount);
   const discount = roundMoney(
     draft.discountKind === "percent" ? (gross * discountInput) / 100 : discountInput,
@@ -189,6 +232,22 @@ function CheckoutForm({
         ? suggested.data?.customer.name
         : "");
 
+  const defaultWalkIn =
+    !readyCustomer &&
+    !draft.customerSearchPending &&
+    !customerId &&
+    !stitchingNo &&
+    !draft.tailoring.length;
+  const invoiceCustomer = draft.customerSearchPending
+    ? null
+    : (readyCustomer ?? (defaultWalkIn ? WALK_IN : null));
+
+  const invoiceCustomerLabel = invoiceCustomer
+    ? invoiceCustomer.kind === "walk-in"
+      ? WALK_IN_LABEL
+      : customerLabel || "New customer"
+    : "Choose a customer";
+
   const billableCustomer = readyCustomer?.kind === "existing" ? readyCustomer.id : "";
   const tailoringQuery = useDeferredValue(stitchSearch.trim());
   const unbilled = useQuery({
@@ -201,10 +260,12 @@ function CheckoutForm({
   });
 
   function chooseCustomer(customer: NonNullable<Draft["customer"]>, label: string) {
-    const same = customer.kind === "existing" && customer.id === billableCustomer;
+    const same =
+      (customer.kind === "existing" && customer.id === billableCustomer) ||
+      (customer.kind === "walk-in" && (draft.customer?.kind === "walk-in" || defaultWalkIn));
     if (
       !same &&
-      draft.tailoring.length &&
+      tailoringCount > 0 &&
       !window.confirm("Remove the tailoring orders from this invoice and change the customer?")
     )
       return false;
@@ -212,8 +273,11 @@ function CheckoutForm({
       ...current,
       customer,
       customerLabel: label,
+      customerSearchPending: false,
       tailoring: same ? current.tailoring : [],
+      newTailoring: same ? current.newTailoring : [],
     }));
+    setSearch("");
     return true;
   }
 
@@ -239,6 +303,9 @@ function CheckoutForm({
         "billable-stitching",
         "stitching-billing",
         "stitching-orders",
+        "stitching-board",
+        "advanced-analytics",
+        "customer-measurement-cards",
       ]) {
         void client.invalidateQueries({ queryKey: [key] });
       }
@@ -288,7 +355,7 @@ function CheckoutForm({
       setItemError("The product or rate changed. Remove the earlier line before scanning again.");
       return;
     }
-    if (!existing && draft.items.length + draft.tailoring.length >= 100) {
+    if (!existing && itemCount >= 100) {
       setItemError("Use at most 100 items per invoice.");
       return;
     }
@@ -327,26 +394,33 @@ function CheckoutForm({
       setValidation("Check the invoice discount.");
       return;
     }
+    if (!invoiceCustomer) {
+      setValidation("Choose a customer card or select Walk-in.");
+      return;
+    }
     const parsed = checkoutSchema.safeParse({
-      customer: readyCustomer,
+      customer: invoiceCustomer,
       lines: draft.items,
       tailoring: draft.tailoring.map(({ id, amount }) => ({ orderId: id, rate: amount })),
+      ...(draft.newTailoring.length
+        ? { newTailoring: draft.newTailoring.map(({ details }) => details) }
+        : {}),
       discount,
       total,
       received,
       paymentMode: draft.paymentMode,
       idempotencyKey: draft.key,
     });
-    if (!readyCustomer) {
-      setValidation("Choose a customer or walk-in.");
-      return;
-    }
     if (!parsed.success) {
       setValidation(parsed.error.issues[0]?.message ?? "Check the invoice.");
       return;
     }
     submitting.current = true;
-    persist({ ...draft, customer: readyCustomer, customerLabel: customerLabel ?? "" });
+    persist({
+      ...draft,
+      customer: invoiceCustomer,
+      customerLabel: invoiceCustomer.kind === "walk-in" ? WALK_IN_LABEL : (customerLabel ?? ""),
+    });
     setValidation("");
     confirm.mutate(parsed.data);
   }
@@ -379,15 +453,15 @@ function CheckoutForm({
           <section className={panelClass}>
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-semibold">Customer</h2>
-              {readyCustomer ? (
-                <span className="text-sm font-medium">{customerLabel || "New customer"}</span>
+              {invoiceCustomer ? (
+                <span className="text-sm font-medium">{invoiceCustomerLabel}</span>
               ) : null}
             </div>
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
-                variant={readyCustomer?.kind === "walk-in" ? "secondary" : "outline"}
-                onClick={() => chooseCustomer({ kind: "walk-in" }, "Walk-in customer")}
+                variant={invoiceCustomer?.kind === "walk-in" ? "secondary" : "outline"}
+                onClick={() => chooseCustomer(WALK_IN, WALK_IN_LABEL)}
               >
                 Walk-in
               </Button>
@@ -466,8 +540,20 @@ function CheckoutForm({
                 id="checkout-customer"
                 value={search}
                 placeholder="Name, phone, or book no."
-                onChange={(e) => setSearch(e.target.value)}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setSearch(value);
+                  update((current) => ({
+                    ...current,
+                    customerSearchPending: Boolean(value.trim()),
+                  }));
+                }}
               />
+              <p className="text-xs text-muted-foreground">
+                {draft.customerSearchPending
+                  ? "Choose the right customer card to use it on the invoice."
+                  : "Leave the customer blank for a walk-in sale."}
+              </p>
             </div>
             {customerId && suggested.isError ? (
               <p role="alert" className="text-sm text-destructive">
@@ -492,7 +578,6 @@ function CheckoutForm({
                         onClick={() => {
                           if (!chooseCustomer({ kind: "existing", id: customer.id }, customer.name))
                             return;
-                          setSearch("");
                           inventoryInput.current?.focus();
                         }}
                       >
@@ -611,18 +696,28 @@ function CheckoutForm({
                   </li>
                 ))}
               </ul>
-            ) : draft.tailoring.length ? null : (
+            ) : tailoringCount ? null : (
               <p className="text-sm text-muted-foreground">No items added yet.</p>
             )}
             <div className="border-t pt-3 space-y-3">
-              <Button
-                type="button"
-                variant="outline"
-                aria-expanded={showTailoring}
-                onClick={() => setShowTailoring(!showTailoring)}
-              >
-                {showTailoring ? "Close tailoring lookup" : "Add tailoring order"}
-              </Button>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="outline"
+                  onClick={() => setTailoringEditor("new")}
+                  disabled={!invoiceCustomer || itemCount >= 100}
+                >
+                  New tailoring order
+                </Button>
+                <Button
+                  type="button"
+                  variant="outline"
+                  aria-expanded={showTailoring}
+                  onClick={() => setShowTailoring(!showTailoring)}
+                >
+                  {showTailoring ? "Close tailoring lookup" : "Add tailoring order"}
+                </Button>
+              </div>
               {showTailoring ? (
                 !billableCustomer ? (
                   <p className="text-sm text-muted-foreground">
@@ -653,15 +748,6 @@ function CheckoutForm({
                         Tailoring billing needs the database update.
                       </p>
                     ) : null}
-                    {unbilled.data?.available ? (
-                      <Button asChild type="button" variant="ghost" size="sm">
-                        <a
-                          href={`/admin/stitching?${new URLSearchParams({ order: "new", customer: billableCustomer })}`}
-                        >
-                          New tailoring order
-                        </a>
-                      </Button>
-                    ) : null}
                     {unbilled.data?.available && !unbilled.data.orders.length ? (
                       <p className="text-sm text-muted-foreground">
                         No billable orders match this search.
@@ -682,7 +768,7 @@ function CheckoutForm({
                               type="button"
                               variant="outline"
                               size="sm"
-                              disabled={added || draft.items.length + draft.tailoring.length >= 100}
+                              disabled={added || itemCount >= 100}
                               onClick={() =>
                                 update((current) => ({
                                   ...current,
@@ -699,6 +785,49 @@ function CheckoutForm({
                   </div>
                 )
               ) : null}
+              {draft.newTailoring.length > 0 && (
+                <ul className="divide-y" aria-label="New tailoring jobs">
+                  {draft.newTailoring.map((job) => (
+                    <li
+                      key={job.id}
+                      className="flex flex-wrap items-center justify-between gap-2 py-2 text-sm"
+                    >
+                      <span>
+                        Stitching · {job.garment}
+                        {job.details.wearer ? ` · ${job.details.wearer}` : ""}
+                        <span className="block text-xs text-muted-foreground">
+                          Due {job.details.deliveryOn}
+                        </span>
+                      </span>
+                      <span className="flex items-center gap-2">
+                        {formatRupees(job.details.amount)}
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          disabled={!invoiceCustomer}
+                          onClick={() => setTailoringEditor(job)}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          type="button"
+                          variant="ghost"
+                          size="sm"
+                          onClick={() =>
+                            update((current) => ({
+                              ...current,
+                              newTailoring: current.newTailoring.filter(({ id }) => id !== job.id),
+                            }))
+                          }
+                        >
+                          Remove
+                        </Button>
+                      </span>
+                    </li>
+                  ))}
+                </ul>
+              )}
               {draft.tailoring.length ? (
                 <ul className="divide-y">
                   {draft.tailoring.map((order) => (
@@ -736,10 +865,38 @@ function CheckoutForm({
 
         <aside className={panelClass} aria-label="Invoice summary">
           <h2 className="font-semibold">Summary</h2>
-          <div className="flex justify-between gap-2 text-sm">
-            <span>Subtotal</span>
-            <span>{formatRupees(gross)}</span>
-          </div>
+          <dl className="space-y-2 text-sm">
+            <div className="flex justify-between gap-2">
+              <dt>Customer</dt>
+              <dd className="min-w-0 text-right break-words">{invoiceCustomerLabel}</dd>
+            </div>
+            <div className="flex justify-between gap-2">
+              <dt>Items</dt>
+              <dd>{itemCount}</dd>
+            </div>
+            {tailoringCount > 0 && (
+              <>
+                <div className="flex justify-between gap-2">
+                  <dt>Products</dt>
+                  <dd>{formatRupees(productSubtotal)}</dd>
+                </div>
+                <div className="flex justify-between gap-2">
+                  <dt>Stitching</dt>
+                  <dd>{formatRupees(tailoringSubtotal)}</dd>
+                </div>
+                {dueDates.length > 0 && (
+                  <div className="flex justify-between gap-2">
+                    <dt>{dueDates.length > 1 ? "Earliest stitching due" : "Stitching ready by"}</dt>
+                    <dd>{dueDates[0]?.split("-").reverse().join("-")}</dd>
+                  </div>
+                )}
+              </>
+            )}
+            <div className="flex justify-between gap-2">
+              <dt>Subtotal</dt>
+              <dd>{formatRupees(gross)}</dd>
+            </div>
+          </dl>
           <div className="space-y-2">
             <Label htmlFor="checkout-discount">Discount</Label>
             <div className="flex gap-2">
@@ -820,7 +977,7 @@ function CheckoutForm({
           <Button
             type="button"
             className="w-full"
-            disabled={pending || draft.items.length + draft.tailoring.length === 0}
+            disabled={pending || itemCount === 0}
             onClick={submit}
           >
             {pending ? "Creating invoice…" : "Create invoice"}
@@ -845,6 +1002,23 @@ function CheckoutForm({
           </Button>
         </aside>
       </fieldset>
+      {tailoringEditor && (
+        <CheckoutTailoringDialog
+          customer={invoiceCustomerLabel}
+          job={tailoringEditor === "new" ? null : tailoringEditor}
+          onClose={() => setTailoringEditor(null)}
+          onSave={(job) => {
+            update((current) => ({
+              ...current,
+              newTailoring:
+                tailoringEditor === "new"
+                  ? [...current.newTailoring, job]
+                  : current.newTailoring.map((entry) => (entry.id === job.id ? job : entry)),
+            }));
+            setTailoringEditor(null);
+          }}
+        />
+      )}
     </main>
   );
 }

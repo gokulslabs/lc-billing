@@ -54,6 +54,136 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     await sql.end();
   });
 
+  it("records the non-cash expense channel without changing cash or legacy columns", async () => {
+    const [saved] = await sql<{ id: string }[]>`
+      insert into expense_records (sheet, entry_date, details, noncash_method)
+      values ('ledger', '2026-12-06', '{"cells":["Supplier","₹1,010.50","50","","X"]}', 'bank-transfer')
+      returning id
+    `;
+    const [edited] = await sql`
+      update expense_records
+      set details = jsonb_set(details, '{cells,2}', '"70"')
+      where id = ${saved!.id}
+      returning noncash_method, details -> 'cells' ->> 1 as noncash, details -> 'cells' ->> 4 as linked_bill
+    `;
+    expect(edited).toEqual({
+      noncash_method: "bank-transfer",
+      noncash: "₹1,010.50",
+      linked_bill: "X",
+    });
+    const [cleared] = await sql`
+      update expense_records
+      set details = jsonb_set(details, '{cells,1}', '"0.00"')
+      where id = ${saved!.id}
+      returning noncash_method
+    `;
+    expect(cleared).toEqual({ noncash_method: null });
+    const [legacy] = await sql`
+      insert into expense_records (sheet, entry_date, details)
+      values ('ledger','2026-12-06','{"cells":["Historical expense","900",""]}')
+      returning noncash_method
+    `;
+    expect(legacy).toEqual({ noncash_method: null });
+  });
+
+  it("supports one subcategory level and protects existing parent and product links", async () => {
+    const [main] = await sql<{ id: string }[]>`
+      insert into product_groups (name, code) values ('Main catalogue', 'CATMAIN') returning id
+    `;
+    const [other] = await sql<{ id: string }[]>`
+      insert into product_groups (name, code) values ('Other catalogue', 'CATOTHER') returning id
+    `;
+    const [child] = await sql<{ id: string }[]>`
+      insert into product_groups (name, code, parent_id)
+      values ('Child catalogue', 'CATCHILD', ${main!.id}) returning id
+    `;
+    const [product] = await sql<{ id: string }[]>`
+      insert into products (name, code, group_id, unit, price)
+      values ('Categorized product', 'CATCHILD-1', ${child!.id}, 'NO', 100) returning id
+    `;
+
+    await expect(sql`
+      insert into product_groups (name, code, parent_id)
+      values ('Third level', 'CATTHIRD', ${child!.id})
+    `).rejects.toMatchObject({ code: "23503" });
+    await expect(sql`
+      update product_groups set parent_id = ${other!.id} where id = ${main!.id}
+    `).rejects.toMatchObject({ code: "23503" });
+    await expect(sql`
+      update product_groups set parent_id = id where id = ${other!.id}
+    `).rejects.toMatchObject({ code: "23503" });
+    await expect(sql`
+      delete from product_groups where id = ${main!.id}
+    `).rejects.toMatchObject({ code: "23503" });
+
+    await sql`update product_groups set parent_id = ${other!.id} where id = ${child!.id}`;
+    const [moved] = await sql<{ group_id: string; parent_id: string }[]>`
+      select p.group_id, g.parent_id from products p join product_groups g on g.id = p.group_id
+      where p.id = ${product!.id}
+    `;
+    expect(moved).toEqual({ group_id: child!.id, parent_id: other!.id });
+  });
+
+  it("reports product availability by SKU, size and category, without counting sold stock", async () => {
+    const [main] = await sql<{ id: string }[]>`
+      insert into product_groups (name, code) values ('Stock view test', 'STOCKVIEW') returning id
+    `;
+    const [child] = await sql<{ id: string }[]>`
+      insert into product_groups (name, code, parent_id)
+      values ('Stock view child', 'STOCKCHILD', ${main!.id}) returning id
+    `;
+    const [roll] = await sql<{ id: string }[]>`
+      insert into products (name, code, group_id, unit, price, size_label)
+      values ('Test fabric roll', 'ROLL-STOCK', ${child!.id}, 'MT', 110, '58 inch') returning id
+    `;
+    await sql`
+      insert into products (name, code, group_id, unit, price)
+      values ('Test shirt', 'SHIRT-STOCK', ${main!.id}, 'NO', 200)
+    `;
+    await sql`
+      insert into inventory_items (product_id, inventory_no, quantity, status)
+      values (${roll!.id}, 'IN9410001', 1.25, 'available'),
+        (${roll!.id}, 'IN9410002', 1.5, 'available'),
+        (${roll!.id}, 'IN9410003', 3, 'sold')
+    `;
+    async function list(search: string, group: string, status: string) {
+      const [row] = await sql<{ data: unknown }[]>`
+        select public.shop_stock_by_product(${search}, ${group}, ${status}, 1) as data
+      `;
+      return row?.data;
+    }
+
+    expect(await list("", main!.id, "all")).toMatchObject({
+      total: 2,
+      products: [
+        {
+          code: "ROLL-STOCK",
+          size: "58 inch",
+          availableQuantity: 2.75,
+          unit: "MT",
+          categoryName: "Stock view test",
+          subcategoryName: "Stock view child",
+        },
+        { code: "SHIRT-STOCK", size: null, availableQuantity: 0, unit: "NO" },
+      ],
+    });
+    expect(await list("58 INCH", child!.id, "available")).toMatchObject({
+      total: 1,
+      products: [{ code: "ROLL-STOCK", availableQuantity: 2.75 }],
+    });
+    expect(await list("", main!.id, "sold-out")).toMatchObject({
+      total: 1,
+      products: [{ code: "SHIRT-STOCK", availableQuantity: 0 }],
+    });
+    expect(await list("", child!.id, "sold-out")).toEqual({ total: 0, products: [] });
+    const [access] = await sql<{ authenticated: boolean; server: boolean }[]>`
+      select
+        has_function_privilege('authenticated', 'shop_stock_by_product(text,uuid,text,integer)', 'execute') as authenticated,
+        has_function_privilege('service_role', 'shop_stock_by_product(text,uuid,text,integer)', 'execute') as server
+    `;
+    expect(access).toEqual({ authenticated: false, server: true });
+  });
+
   it("posts checkout and payment once, and rolls back a sale when another cashier takes stock", async () => {
     const [group] = await sql<{ id: string }[]>`
       insert into product_groups (code, name) values ('CO', 'Checkout test') returning id
@@ -192,6 +322,232 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     } finally {
       await other.end();
     }
+  });
+
+  it("replaces stock in one transaction and rolls back a replacement below collected payments", async () => {
+    const [group] = await sql<{ id: string }[]>`
+      insert into product_groups (code, name) values ('SWAP', 'Replacement test') returning id
+    `;
+    const [product] = await sql<{ id: string }[]>`
+      insert into products (name, code, group_id, unit, price)
+      values ('Replacement piece', 'SWAP-1', ${group!.id}, 'NO', 120) returning id
+    `;
+    const [before, after] = await sql<{ id: string }[]>`
+      insert into inventory_items (product_id, inventory_no, quantity, status)
+      values (${product!.id}, 'IN9850021', 0, 'sold'), (${product!.id}, 'IN9850022', 1, 'available')
+      returning id
+    `;
+    const [buyer] = await sql<
+      { id: string }[]
+    >`insert into customers(name) values ('Exchange buyer') returning id`;
+    const [invoice] = await sql<{ id: string }[]>`
+      insert into invoices(customer_id,billed_on,status) values (${buyer!.id},'2026-12-06','paid') returning id
+    `;
+    const [line] = await sql<{ id: string }[]>`
+      insert into invoice_lines(invoice_id,inventory_item_id,product_id,inventory_no,quantity,rate,amount)
+      values (${invoice!.id},${before!.id},${product!.id},'IN9850021',1,100,100) returning id
+    `;
+    await sql`insert into payments (invoice_id,amount,paid_on,mode) values (${invoice!.id},100,'2026-12-06','CASH')`;
+    const swap = (key: string, amount: number) => sql<{ id: string }[]>`
+      select shop_replace_invoice_item(
+        ${key}, ${String(amount)}, null, ${invoice!.id}, ${buyer!.id}, ${line!.id}, 1, 100,
+        ${sql.json({ stock_id: after!.id, product_id: product!.id, catalogue_rate: 120, quantity: 1, rate: 120, amount })}
+      ) as id
+    `;
+    await expect(swap("cheap-exchange", 80)).rejects.toThrow(/below the amount already collected/);
+    expect(await sql`select status from inventory_items where id = ${before!.id}`).toEqual([
+      { status: "sold" },
+    ]);
+    expect(await sql`select status from inventory_items where id = ${after!.id}`).toEqual([
+      { status: "available" },
+    ]);
+    expect(
+      await sql`select inventory_no from invoice_lines where invoice_id = ${invoice!.id}`,
+    ).toEqual([{ inventory_no: "IN9850021" }]);
+
+    const changed = await swap("safe-exchange", 120);
+    expect(await swap("safe-exchange", 120)).toEqual(changed);
+    expect(
+      await sql`select inventory_no, amount::int from invoice_lines where invoice_id = ${invoice!.id}`,
+    ).toEqual([{ inventory_no: "IN9850022", amount: 120 }]);
+    expect(await sql`select status from inventory_items where id = ${before!.id}`).toEqual([
+      { status: "available" },
+    ]);
+    expect(await sql`select status from inventory_items where id = ${after!.id}`).toEqual([
+      { status: "sold" },
+    ]);
+    expect(await sql`select status from invoices where id = ${invoice!.id}`).toEqual([
+      { status: "partial" },
+    ]);
+  });
+
+  it("adds one tailoring job to a paid invoice and preserves its discounts, payments and buyer", async () => {
+    const [customer] = await sql<{ id: string }[]>`
+      insert into customers (name) values ('Posted invoice buyer') returning id
+    `;
+    const [garment] = await sql<{ id: string }[]>`
+      insert into stitching_products (name) values ('Posted invoice blouse') returning id
+    `;
+    const [invoice] = await sql<{ id: string }[]>`
+      insert into invoices (customer_id, billed_on, status)
+      values (${customer!.id}, '2026-12-01', 'paid') returning id
+    `;
+    await sql`
+      insert into invoice_lines (invoice_id, product_id, inventory_no, quantity, rate, amount)
+      values (${invoice!.id}, '88904a41-c2f0-4b6d-ab7a-b4bbe13c37b1', 'PAIDJOB01', 1, 70, 60)
+    `;
+    await sql`
+      insert into payments (invoice_id, amount, paid_on, mode)
+      values (${invoice!.id}, 60, '2026-12-01', 'UPI')
+    `;
+    const order = {
+      stitching_product_id: garment!.id,
+      amount: 25,
+      delivery_on: "2026-12-18",
+      wearer: "Family member",
+    };
+    const save = (key: string, buyer = customer!.id) => sql<{ id: string }[]>`
+      select shop_add_invoice_tailoring_job(
+        ${key}, 'same-posted-tailoring-payload', null, ${invoice!.id}, ${buyer}, '2026-12-06',
+        ${sql.json(order)}, '[{"label":"WAIST","value":"30"}]'
+      ) as id
+    `;
+    await expect(save("posted-wrong-customer", garment!.id)).rejects.toThrow(/customer changed/);
+    const [job] = await save("posted-tailoring-retry");
+    expect(await save("posted-tailoring-retry")).toEqual([job]);
+    const [saved] = await sql`
+      select
+        (select status from invoices where id = ${invoice!.id}) as status,
+        (select sum(amount)::int from invoice_lines where invoice_id = ${invoice!.id}) as net,
+        (select sum(amount)::int from payments where invoice_id = ${invoice!.id}) as collected,
+        (select (rate - amount)::int from invoice_lines where invoice_id = ${invoice!.id}
+          and inventory_no = 'PAIDJOB01') as original_discount,
+        (select count(*)::int from invoice_lines where invoice_id = ${invoice!.id}
+          and stitching_order_id = ${job!.id}) as links,
+        (select value from stitching_order_measurements where order_id = ${job!.id}) as measurement,
+        (select customer_id from stitching_orders where id = ${job!.id}) as customer_id
+    `;
+    expect(saved).toEqual({
+      status: "partial",
+      net: 85,
+      collected: 60,
+      original_discount: 10,
+      links: 1,
+      measurement: "30",
+      customer_id: customer!.id,
+    });
+  });
+
+  it("creates invoice tailoring and measurements atomically, including retries and stock rollback", async () => {
+    const [garment] = await sql<{ id: string }[]>`
+      insert into stitching_products(name) values ('Checkout tailoring garment') returning id
+    `;
+    const [group] = await sql<{ id: string }[]>`
+      insert into product_groups (code, name) values ('COJOB', 'Checkout job fabric') returning id
+    `;
+    const [product] = await sql<{ id: string }[]>`
+      insert into products (code, name, group_id, unit, price)
+      values ('COJOB-1', 'Checkout job piece', ${group!.id}, 'NO', 100) returning id
+    `;
+    await sql`
+      insert into inventory_items (product_id, inventory_no, quantity, status)
+      values (${product!.id}, 'IN9330051', 1, 'available')
+    `;
+    const checkout = {
+      customer: { kind: "new", name: "Checkout job customer", phone: "", address: "" },
+      lines: [],
+      discount: 0,
+      total: 250,
+      received: 250,
+      paymentMode: "UPI",
+      newTailoring: [
+        {
+          order: {
+            stitching_product_id: garment!.id,
+            amount: 250,
+            delivery_on: "2026-12-18",
+            wearer: "Family member",
+            garment_category: "Women",
+            design_details: "Contrast piping",
+            garment_size: "M",
+            tailoring_notes: "Confirm fitting",
+          },
+          measurements: [{ label: "WAIST", value: "30" }],
+        },
+      ],
+    };
+    const run = (key: string, data: Parameters<typeof sql.json>[0]) => sql<{ id: string }[]>`
+      select shop_checkout_invoice_with_tailoring(
+        ${key}, ${JSON.stringify(data)}, null, '2026-12-06', ${sql.json(data)}
+      ) as id
+    `;
+    await expect(
+      run("new-tailoring-rollback", {
+        ...checkout,
+        customer: { ...checkout.customer, name: "Rolled back job customer" },
+        lines: [{ inventoryNo: "IN9330051", productId: product!.id, quantity: 1, rate: 100 }],
+        total: 349,
+      }),
+    ).rejects.toThrow(/invoice total changed/);
+    const [afterFailure] = await sql`
+      select
+        (select count(*)::int from customers where name = 'Rolled back job customer') as customers,
+        (select count(*)::int from stitching_orders where stitching_product_id = ${garment!.id}) as jobs,
+        (select quantity::int from inventory_items where inventory_no = 'IN9330051') as stock
+    `;
+    expect(afterFailure).toEqual({ customers: 0, jobs: 0, stock: 1 });
+
+    const [posted] = await run("new-tailoring-mixed", {
+      ...checkout,
+      lines: [{ inventoryNo: "IN9330051", productId: product!.id, quantity: 1, rate: 100 }],
+      total: 350,
+    });
+    expect(
+      await run("new-tailoring-mixed", {
+        ...checkout,
+        lines: [{ inventoryNo: "IN9330051", productId: product!.id, quantity: 1, rate: 100 }],
+        total: 350,
+      }),
+    ).toEqual([posted]);
+    const jobs = await sql`
+      select c.name, o.wearer, o.status, l.amount::int as amount, m.value,
+        o.customer_id = i.customer_id as same_customer
+      from stitching_orders o
+      join customers c on c.id = o.customer_id
+      join invoice_lines l on l.stitching_order_id = o.id
+      join invoices i on i.id = l.invoice_id
+      join stitching_order_measurements m on m.order_id = o.id
+      where i.id = ${posted!.id}
+    `;
+    expect(jobs).toEqual([
+      {
+        name: "Checkout job customer",
+        wearer: "Family member",
+        status: "PENDING",
+        amount: 250,
+        value: "30",
+        same_customer: true,
+      },
+    ]);
+
+    const [free] = await run("free-tailoring-job", {
+      ...checkout,
+      customer: { kind: "walk-in" },
+      total: 0,
+      received: 0,
+      newTailoring: checkout.newTailoring.map((job) => ({
+        ...job,
+        order: { ...job.order, amount: 0 },
+      })),
+    });
+    const freeJobs = await sql`
+      select c.is_walk_in, l.amount::int as amount
+      from invoice_lines l
+      join stitching_orders o on l.stitching_order_id = o.id
+      join customers c on c.id = o.customer_id
+      where l.invoice_id = ${free!.id}
+    `;
+    expect(freeJobs).toEqual([{ is_walk_in: true, amount: 0 }]);
   });
 
   it("links a tailoring-only or mixed invoice once and preserves earlier measurement snapshots", async () => {

@@ -5,7 +5,6 @@ import { Pencil, Plus, Tags, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import {
-  UNITS,
   formatRupees,
   PRODUCT_SORTS,
   unitLabel,
@@ -13,11 +12,11 @@ import {
   type ProductSort,
   type CategoryStock,
   type ProductGroup,
-  type Unit,
 } from "@/lib/products";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { DownloadPdfButton } from "@/components/app/DownloadPdfButton";
 import { PrintTableButton } from "@/components/app/PrintTableButton";
+import { ProductDialog } from "@/components/app/ProductDialog";
 import { ListFooter } from "@/components/app/ListFooter";
 import { DeskTable, PhoneCard, PhoneCards } from "@/components/app/PhoneList";
 import { Button } from "@/components/ui/button";
@@ -93,7 +92,7 @@ export function ProductsPage({ categories = false }: { categories?: boolean } = 
           <h1 className="font-semibold">{categories ? "Categories" : "Products"}</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             {categories
-              ? "Manage product groups, discounts, and stock availability."
+              ? "Organize products into categories and subcategories, and check stock availability."
               : "Manage products, codes, and prices."}
           </p>
         </div>
@@ -225,6 +224,9 @@ function ProductPanel({
               <SelectItem value="all">All groups</SelectItem>
               {groups.map((group) => (
                 <SelectItem key={group.id} value={group.id}>
+                  {group.parentId
+                    ? `${groups.find(({ id }) => id === group.parentId)?.name ?? ""} / `
+                    : ""}
                   {group.name}
                 </SelectItem>
               ))}
@@ -257,11 +259,20 @@ function ProductPanel({
               return [
                 {
                   name: "Products",
-                  columns: ["Code", "Group", "Name", "Measurement", "Price", "Group discount %"],
+                  columns: [
+                    "Code",
+                    "Group",
+                    "Name",
+                    "Size",
+                    "Measurement",
+                    "Price",
+                    "Group discount %",
+                  ],
                   rows: data.products.map((product) => [
                     product.code,
                     product.groupName,
                     product.name,
+                    product.size ?? "",
                     product.unit,
                     product.price,
                     product.discountPercent || "",
@@ -347,6 +358,7 @@ function ProductPanel({
                   <TableHead>Name</TableHead>
                   <TableHead>Group</TableHead>
                   <TableHead>Measurement</TableHead>
+                  <TableHead>Size</TableHead>
                   <TableHead>Price</TableHead>
                   <TableHead>Discount</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
@@ -361,6 +373,7 @@ function ProductPanel({
                     <TableCell>{product.name}</TableCell>
                     <TableCell>{product.groupName}</TableCell>
                     <TableCell>{unitLabel(product.unit)}</TableCell>
+                    <TableCell>{product.size || "—"}</TableCell>
                     <TableCell>{formatRupees(product.price)}</TableCell>
                     <TableCell>
                       {product.discountPercent ? `${product.discountPercent}%` : ""}
@@ -416,11 +429,7 @@ function ProductPanel({
         onOpenChange={(open) => {
           if (!open) setEditor(null);
         }}
-        onSaved={() => {
-          setEditor(null);
-          void queryClient.invalidateQueries({ queryKey: ["products"] });
-          void queryClient.invalidateQueries({ queryKey: ["product-groups"] });
-        }}
+        onSaved={() => setEditor(null)}
       />
     </>
   );
@@ -513,9 +522,25 @@ function GroupPanel({
 }) {
   const queryClient = useQueryClient();
   const [search, setSearch] = useState("");
-  const visible = groups.filter((group) =>
-    `${group.name} ${group.code}`.toLowerCase().includes(search.trim().toLowerCase()),
-  );
+  const groupsById = new Map(groups.map((group) => [group.id, group]));
+  const parentName = (group: ProductGroup) =>
+    group.parentId ? (groupsById.get(group.parentId)?.name ?? "") : "";
+  const categoryType = (group: ProductGroup) => (group.parentId ? "Subcategory" : "Main category");
+  const childrenByParent = new Map<string, ProductGroup[]>();
+  for (const group of groups) {
+    if (!group.parentId) continue;
+    const children = childrenByParent.get(group.parentId) ?? [];
+    children.push(group);
+    childrenByParent.set(group.parentId, children);
+  }
+  const visible = groups
+    .filter((group) => !group.parentId)
+    .flatMap((group) => [group, ...(childrenByParent.get(group.id) ?? [])])
+    .filter((group) =>
+      `${group.name} ${group.code} ${parentName(group)}`
+        .toLowerCase()
+        .includes(search.trim().toLowerCase()),
+    );
   const [editor, setEditor] = useState<ProductGroup | "new" | null>(null);
   const stock = useQuery({
     queryKey: ["inventory", "category-stock"],
@@ -525,7 +550,13 @@ function GroupPanel({
   function remove(group: ProductGroup) {
     if (!window.confirm(`Remove ${group.name}? This cannot be undone.`)) return;
     void apiFetch(`/api/product-groups/${group.id}`, { method: "DELETE" })
-      .then(() => queryClient.invalidateQueries({ queryKey: ["product-groups"] }))
+      .then(() =>
+        Promise.all([
+          queryClient.invalidateQueries({ queryKey: ["product-groups"] }),
+          queryClient.invalidateQueries({ queryKey: ["inventory"] }),
+          queryClient.invalidateQueries({ queryKey: ["products"] }),
+        ]),
+      )
       .catch((reason: Error) => toast.error(reason.message));
   }
   return (
@@ -545,13 +576,31 @@ function GroupPanel({
             load={async () => [
               {
                 name: "Groups",
-                columns: ["Group", "Code", "Discount %", "Products"],
-                rows: groups.map((group) => [
-                  group.name,
-                  group.code,
-                  group.discountPercent || "",
-                  group.productCount,
-                ]),
+                columns: [
+                  "Category",
+                  "Type",
+                  "Parent",
+                  "Code",
+                  "Discount %",
+                  "Products",
+                  "Available products",
+                  "Pieces",
+                  "Metres",
+                ],
+                rows: visible.map((group) => {
+                  const summary = stock.data?.summaries[group.id];
+                  return [
+                    group.name,
+                    categoryType(group),
+                    parentName(group),
+                    group.code,
+                    group.discountPercent || "",
+                    group.productCount,
+                    summary?.availableProducts ?? "",
+                    summary?.pieces ?? "",
+                    summary?.metres ?? "",
+                  ];
+                }),
               },
             ]}
           />
@@ -584,7 +633,7 @@ function GroupPanel({
               <PhoneCard
                 key={group.id}
                 title={group.name}
-                detail={`${group.code}${group.discountPercent ? ` · ${group.discountPercent}%` : ""} · ${group.productCount} products`}
+                detail={`${parentName(group) ? `${parentName(group)} · ` : ""}${group.code}${group.discountPercent ? ` · ${group.discountPercent}%` : ""} · ${group.productCount} products`}
               >
                 {stock.data?.summaries[group.id] ? (
                   <p className="w-full text-xs text-muted-foreground">
@@ -625,6 +674,8 @@ function GroupPanel({
               <TableHeader>
                 <TableRow className="bg-muted/40">
                   <TableHead>Category</TableHead>
+                  <TableHead>Type</TableHead>
+                  <TableHead>Parent</TableHead>
                   <TableHead>Code</TableHead>
                   <TableHead>Discount</TableHead>
                   <TableHead>Products</TableHead>
@@ -641,10 +692,18 @@ function GroupPanel({
                   return (
                     <TableRow key={group.id}>
                       <TableCell className="font-medium">
-                        <span className="flex items-center gap-2">
+                        <span
+                          className={
+                            group.parentId
+                              ? "flex items-center gap-2 pl-4"
+                              : "flex items-center gap-2"
+                          }
+                        >
                           <Tags className="size-4 text-primary" aria-hidden /> {group.name}
                         </span>
                       </TableCell>
+                      <TableCell>{categoryType(group)}</TableCell>
+                      <TableCell>{parentName(group) || "—"}</TableCell>
                       <TableCell>{group.code}</TableCell>
                       <TableCell>
                         {group.discountPercent ? `${group.discountPercent}%` : ""}
@@ -710,6 +769,7 @@ function GroupPanel({
       <GroupDialog
         open={addCategory || editor !== null}
         group={editor === "new" ? null : editor}
+        groups={groups}
         onOpenChange={(open) => {
           if (!open) {
             setEditor(null);
@@ -719,7 +779,8 @@ function GroupPanel({
         onSaved={() => {
           setEditor(null);
           onCloseAdd();
-          void queryClient.invalidateQueries({ queryKey: ["inventory", "category-stock"] });
+          void queryClient.invalidateQueries({ queryKey: ["inventory"] });
+          void queryClient.invalidateQueries({ queryKey: ["products"] });
           void queryClient.invalidateQueries({ queryKey: ["product-groups"] });
         }}
       />
@@ -727,151 +788,20 @@ function GroupPanel({
   );
 }
 
-function ProductDialog({
+function GroupDialog({
   open,
-  product,
+  group,
   groups,
   onOpenChange,
   onSaved,
 }: {
   open: boolean;
-  product: Product | null;
+  group: ProductGroup | null;
   groups: ProductGroup[];
   onOpenChange: (open: boolean) => void;
   onSaved: () => void;
 }) {
-  const [groupId, setGroupId] = useState(product?.groupId ?? groups[0]?.id ?? "");
-  const [name, setName] = useState(product?.name ?? "");
-  const [code, setCode] = useState(product?.code ?? "");
-  const [unit, setUnit] = useState<Unit>(product?.unit ?? "NO");
-  const [price, setPrice] = useState(product ? String(product.price) : "");
-  const [seen, setSeen] = useState<string | null>(null);
-  const mode = open ? (product?.id ?? "new") : null;
-  if (mode && seen !== mode) {
-    setSeen(mode);
-    setGroupId(product?.groupId ?? groups[0]?.id ?? "");
-    setName(product?.name ?? "");
-    setCode(product?.code ?? "");
-    setUnit(product?.unit ?? "NO");
-    setPrice(product ? String(product.price) : "");
-  }
-
-  const save = useMutation({
-    mutationFn: async () => {
-      const amount = Number(price);
-      if (!groupId) throw new Error("Choose a product group.");
-      if (!Number.isFinite(amount)) throw new Error("Enter a price.");
-      const body = { groupId, name, code, unit, price: amount };
-      if (product) {
-        await apiFetch(`/api/products/${product.id}`, {
-          method: "PATCH",
-          body: JSON.stringify(body),
-        });
-        return;
-      }
-      await apiFetch("/api/products", { method: "POST", body: JSON.stringify(body) });
-    },
-    onSuccess: () => {
-      toast.success(product ? "Product updated." : "Product added.");
-      onSaved();
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{product ? "Edit product" : "Add product"}</DialogTitle>
-          <DialogDescription>
-            {product
-              ? "Update the price, unit or group."
-              : "Leave the code blank and the next code for that group is used."}
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="space-y-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            save.mutate();
-          }}
-        >
-          <Field label="Group" id="product-group">
-            <Select {...(groupId ? { value: groupId } : {})} onValueChange={setGroupId}>
-              <SelectTrigger id="product-group">
-                <SelectValue placeholder="Choose" />
-              </SelectTrigger>
-              <SelectContent>
-                {groups.map((group) => (
-                  <SelectItem key={group.id} value={group.id}>
-                    {group.name} ({group.code})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field label="Name" id="product-name">
-            <Input
-              id="product-name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              required
-              maxLength={120}
-            />
-          </Field>
-          <Field label="Code" id="product-code">
-            <Input
-              id="product-code"
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-              maxLength={40}
-            />
-          </Field>
-          <Field label="Measurement" id="product-unit">
-            <Select value={unit} onValueChange={(value) => setUnit(value as Unit)}>
-              <SelectTrigger id="product-unit">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {UNITS.map((item) => (
-                  <SelectItem key={item} value={item}>
-                    {unitLabel(item)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field label="Price" id="product-price">
-            <Input
-              id="product-price"
-              inputMode="decimal"
-              value={price}
-              onChange={(event) => setPrice(event.target.value)}
-              required
-            />
-          </Field>
-          <DialogFooter>
-            <Button type="submit" className="rounded-full" disabled={save.isPending}>
-              {save.isPending ? "Saving…" : product ? "Save" : "Add product"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
-function GroupDialog({
-  open,
-  group,
-  onOpenChange,
-  onSaved,
-}: {
-  open: boolean;
-  group: ProductGroup | null;
-  onOpenChange: (open: boolean) => void;
-  onSaved: () => void;
-}) {
+  const [parentId, setParentId] = useState(group?.parentId ?? "");
   const [name, setName] = useState(group?.name ?? "");
   const [code, setCode] = useState(group?.code ?? "");
   const [discount, setDiscount] = useState(
@@ -879,18 +809,23 @@ function GroupDialog({
   );
   const [seen, setSeen] = useState<string | null>(null);
   const mode = open ? (group?.id ?? "new") : null;
-  if (mode && seen !== mode) {
+  if (seen !== mode) {
     setSeen(mode);
-    setName(group?.name ?? "");
-    setCode(group?.code ?? "");
-    setDiscount(group?.discountPercent ? String(group.discountPercent) : "");
+    if (mode) {
+      setParentId(group?.parentId ?? "");
+      setName(group?.name ?? "");
+      setCode(group?.code ?? "");
+      setDiscount(group?.discountPercent ? String(group.discountPercent) : "");
+    }
   }
+  const hasChildren = !!group && groups.some((category) => category.parentId === group.id);
+  const parents = groups.filter((category) => !category.parentId && category.id !== group?.id);
 
   const save = useMutation({
     mutationFn: async () => {
       const discountPercent = Number(discount);
       if (!Number.isFinite(discountPercent)) throw new Error("Enter a discount.");
-      const body = { name, code, discountPercent };
+      const body = { name, code, discountPercent, parentId: parentId || null };
       if (group) {
         await apiFetch(`/api/product-groups/${group.id}`, {
           method: "PATCH",
@@ -901,7 +836,7 @@ function GroupDialog({
       await apiFetch("/api/product-groups", { method: "POST", body: JSON.stringify(body) });
     },
     onSuccess: () => {
-      toast.success(group ? "Group updated." : "Group added.");
+      toast.success(group ? "Category updated." : "Category added.");
       onSaved();
     },
     onError: (error: Error) => toast.error(error.message),
@@ -911,9 +846,10 @@ function GroupDialog({
     <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>{group ? "Edit group" : "Add group"}</DialogTitle>
+          <DialogTitle>{group ? "Edit category" : "Add category"}</DialogTitle>
           <DialogDescription>
-            The code prefixes new product codes. Discount applies to the whole group.
+            The code prefixes new product codes. The discount applies to products assigned to this
+            category.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -931,6 +867,30 @@ function GroupDialog({
               required
               maxLength={80}
             />
+          </Field>
+          <Field label="Parent category" id="group-parent">
+            <Select
+              value={parentId || "main"}
+              onValueChange={(value) => setParentId(value === "main" ? "" : value)}
+              disabled={hasChildren}
+            >
+              <SelectTrigger id="group-parent">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="main">None (main category)</SelectItem>
+                {parents.map((parent) => (
+                  <SelectItem key={parent.id} value={parent.id}>
+                    {parent.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            {hasChildren ? (
+              <p className="mt-1 text-xs text-muted-foreground">
+                Categories with subcategories stay at the main level.
+              </p>
+            ) : null}
           </Field>
           <Field label="Code" id="group-code">
             <Input
@@ -951,7 +911,7 @@ function GroupDialog({
           </Field>
           <DialogFooter>
             <Button type="submit" className="rounded-full" disabled={save.isPending}>
-              {save.isPending ? "Saving…" : group ? "Save" : "Add group"}
+              {save.isPending ? "Saving…" : group ? "Save" : "Add category"}
             </Button>
           </DialogFooter>
         </form>
@@ -967,12 +927,13 @@ async function productPrintRows(q: string, groupId: string, sort: ProductSort) {
   if (sort !== "name-asc") params.set("sort", sort);
   const data = await apiFetch<{ products: Product[] }>(`/api/products?${params.toString()}`);
   return {
-    columns: ["SL.NO.", "PRODUCT CODE", "PRODUCT GROUP", "PRODUCT NAME", "UNIT", "PRICE"],
+    columns: ["SL.NO.", "PRODUCT CODE", "PRODUCT GROUP", "PRODUCT NAME", "SIZE", "UNIT", "PRICE"],
     rows: data.products.map((product, index) => [
       index + 1,
       product.code,
       product.groupName,
       product.name,
+      product.size ?? "",
       product.unit,
       product.price,
     ]),

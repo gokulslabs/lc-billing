@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   barcodeNumbers,
@@ -15,7 +16,9 @@ import {
   zodMessage,
   type InventoryItem,
   type PurchaseRow,
+  type ProductStock,
 } from "@/lib/inventory";
+import { categoryGroupIds } from "@/lib/products";
 import { shopToday } from "@/lib/sales";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
 import { pageRange, readPage } from "@/lib/paging";
@@ -263,6 +266,31 @@ inventory.get("/purchases", async (c) => {
   return c.json({ purchases, truncated: loaded.truncated });
 });
 
+inventory.get("/products", async (c) => {
+  let search = (c.req.query("q") ?? "").trim().slice(0, 80);
+  let stock = c.req.query("stock") ?? "all";
+  const groupId = c.req.query("groupId") || null;
+  if (groupId && !z.string().uuid().safeParse(groupId).success) {
+    return c.json({ error: "Choose a valid category." }, 400);
+  }
+  if (search.toLowerCase() === "sold out") {
+    search = "";
+    stock = "sold-out";
+  }
+  if (!["all", "available", "sold-out"].includes(stock)) {
+    return c.json({ error: "Choose a valid stock status." }, 400);
+  }
+  const page = readPage(c.req.query("page"));
+  const { data, error } = await supabaseAdmin.rpc("shop_stock_by_product", {
+    p_search: search,
+    p_category_id: groupId,
+    p_stock: stock,
+    p_page: page,
+  });
+  if (error || !data) return c.json({ error: "Could not load stock by product." }, 500);
+  return c.json(data as { products: ProductStock[]; total: number });
+});
+
 inventory.get("/summary", async (c) => {
   const { data, error } = await supabaseAdmin.rpc("shop_inventory_summary");
   if (error || !data) return c.json({ error: "Could not load current stock." }, 500);
@@ -396,33 +424,44 @@ inventory.get("/", async (c) => {
   const soldOnly = filter === "sold";
   const sort = c.req.query("sort") ?? "latest";
   const page = readPage(c.req.query("page"));
-  const catalogue = await loadCatalogue();
-  if (!catalogue) return c.json({ error: "Could not load products." }, 500);
+  const loadedCatalogue = await getCatalogue();
+  if (!loadedCatalogue) return c.json({ error: "Could not load products." }, 500);
+  const catalogue = new Map(loadedCatalogue.products.map((product) => [product.id, product]));
+  const groups = groupId
+    ? c.req.query("directGroup") === "1"
+      ? [groupId]
+      : categoryGroupIds(loadedCatalogue.groups, groupId)
+    : null;
 
-  const allowed = productFilter(catalogue, groupId, productId);
-  if (allowed && allowed.length === 0) return c.json({ items: [], total: 0, page });
   const safe = q.replace(/[%_,.()]/g, "").toLowerCase();
   if (q && !safe) return c.json({ items: [], total: 0, page });
   const nameMatches = safe
     ? [...catalogue.values()]
-        .filter((product) => matches(product, safe) && (!allowed || allowed.includes(product.id)))
+        .filter(
+          (product) =>
+            matches(product, safe) &&
+            (!groups || groups.includes(product.groupId)) &&
+            (!productId || product.id === productId),
+        )
         .slice(0, 40)
         .map((product) => product.id)
     : [];
 
+  const stockColumns =
+    "id, inventory_no, product_id, quantity, status, stock_verified_at, stock_verified_quantity";
   const stockQuery = () => {
     const selected = supabaseAdmin
       .from("inventory_items")
-      .select(
-        "id, inventory_no, product_id, quantity, status, stock_verified_at, stock_verified_quantity",
-        { count: "exact" },
-      );
+      .select(groups ? `${stockColumns},category_product:products!inner()` : stockColumns, {
+        count: "exact",
+      });
     const statused = availableOnly
       ? selected.eq("status", "available")
       : soldOnly
         ? selected.eq("status", "sold")
         : selected;
-    const scoped = allowed ? statused.in("product_id", allowed) : statused;
+    const category = groups ? statused.in("category_product.group_id", groups) : statused;
+    const scoped = productId ? category.eq("product_id", productId) : category;
     const searched = !safe
       ? scoped
       : nameMatches.length > 0
@@ -431,7 +470,9 @@ inventory.get("/", async (c) => {
     return sortInventoryQuery(searched, sort);
   };
   if (exporting) {
-    const loaded = await readAll<ItemRow>((from, to) => stockQuery().range(from, to));
+    const loaded = await readAll<ItemRow>((from, to) =>
+      stockQuery().range(from, to).overrideTypes<ItemRow[], { merge: false }>(),
+    );
     if (!loaded) return c.json({ error: "Could not load stock." }, 500);
     const rows = loaded.rows.flatMap((row) => {
       const product = catalogue.get(row.product_id);
@@ -440,9 +481,11 @@ inventory.get("/", async (c) => {
     return c.json({ items: rows, total: rows.length, page: 1 });
   }
   const { from, to } = pageRange(page);
-  const { data, error, count } = await stockQuery().range(from, to);
+  const { data, error, count } = await stockQuery()
+    .range(from, to)
+    .overrideTypes<ItemRow[], { merge: false }>();
   if (error) return c.json({ error: "Could not load stock." }, 500);
-  const rows = ((data ?? []) as ItemRow[]).flatMap((row) => {
+  const rows = (data ?? []).flatMap((row) => {
     const product = catalogue.get(row.product_id);
     return product ? [toItem(row, product)] : [];
   });
@@ -655,18 +698,6 @@ inventory.delete("/:id", async (c) => {
 async function loadCatalogue(): Promise<Map<string, CatalogueProduct> | null> {
   const loaded = await getCatalogue();
   return loaded ? new Map(loaded.products.map((product) => [product.id, product])) : null;
-}
-
-function productFilter(
-  catalogue: Map<string, CatalogueProduct>,
-  groupId: string,
-  productId: string,
-): string[] | null {
-  if (productId) return [productId];
-  if (!groupId) return null;
-  return [...catalogue.values()]
-    .filter((product) => product.groupId === groupId)
-    .map((product) => product.id);
 }
 
 function matches(product: CatalogueProduct, q: string): boolean {

@@ -11,6 +11,7 @@ import {
   INVENTORY_SORTS,
   type InventoryItem,
   type InventorySort,
+  type ProductStock,
   type PurchaseLine,
 } from "@/lib/inventory";
 import { formatRupees, unitLabel, type Product, type ProductGroup } from "@/lib/products";
@@ -20,6 +21,8 @@ import { LabelSheet, type BarcodeLabel } from "@/components/app/BarcodeLabel";
 import { barcodeLabelsDocument } from "@/lib/barcode-labels";
 import { printHtmlInSameTab } from "@/components/app/ShopSlip";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
+import { InventoryCategoryFilters } from "@/components/app/InventoryCategoryFilters";
+import { InventoryProducts } from "@/components/app/InventoryProducts";
 import { ListFooter } from "@/components/app/ListFooter";
 import { PAGE_SIZE } from "@/lib/paging";
 import { DeskTable, PhoneCard, PhoneCards } from "@/components/app/PhoneList";
@@ -78,17 +81,19 @@ function printBarcodeSheet(labels: BarcodeLabel[]) {
 }
 
 function InventoryPage() {
-  const { receive } = Route.useSearch();
+  const { q, receive } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const [tab, setTab] = useState("stock");
+  const [tab, setTab] = useState(q || receive ? "stock" : "products");
   const [addStock, setAddStock] = useState(false);
+  const [productScope, setProductScope] = useState<ProductStock | null>(null);
+  const activeTab = receive ? "stock" : tab;
   return (
     <div className="mx-auto w-full min-w-0 max-w-[100rem] space-y-5 p-4 md:p-8">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
           <h1 className="font-semibold">Inventory</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Stock by number, current quantity by group, purchase receipts, and barcode labels.
+            Manage product availability, stock numbers, purchase receipts, and barcode labels.
           </p>
         </div>
         <nav aria-label="Inventory shortcuts" className="flex flex-wrap gap-2">
@@ -108,20 +113,38 @@ function InventoryPage() {
           </Button>
         </nav>
       </div>
-      <Tabs value={tab} onValueChange={setTab}>
+      <Tabs value={activeTab} onValueChange={setTab}>
         <TabsList className="h-auto w-full justify-start overflow-x-auto">
-          <TabsTrigger value="stock">Stock</TabsTrigger>
+          <TabsTrigger value="products">Stock by product</TabsTrigger>
+          <TabsTrigger value="stock">Stock numbers</TabsTrigger>
           <TabsTrigger value="current">Current stock</TabsTrigger>
           <TabsTrigger value="purchases">Purchases</TabsTrigger>
           <TabsTrigger value="barcodes">Barcodes</TabsTrigger>
         </TabsList>
+        <TabsContent value="products">
+          <InventoryProducts
+            onViewStock={(product) => {
+              setProductScope(product);
+              setTab("stock");
+            }}
+            onAddStock={(product) => {
+              setProductScope(product);
+              setTab("stock");
+              setAddStock(true);
+            }}
+          />
+        </TabsContent>
         <TabsContent value="stock">
           <StockPanel
+            key={productScope?.id ?? "all"}
+            productScope={productScope}
+            onClearProduct={() => setProductScope(null)}
             addStock={addStock || Boolean(receive)}
-            receivingProductId={receive}
+            receivingProductId={receive ?? productScope?.id}
             onCloseAdd={() => {
               setAddStock(false);
               if (receive) {
+                setTab("stock");
                 void navigate({
                   search: (previous) => ({ ...previous, receive: undefined }),
                   replace: true,
@@ -145,10 +168,14 @@ function InventoryPage() {
 }
 
 function StockPanel({
+  productScope,
+  onClearProduct,
   addStock,
   receivingProductId,
   onCloseAdd,
 }: {
+  productScope: ProductStock | null;
+  onClearProduct: () => void;
   addStock: boolean;
   receivingProductId: string | undefined;
   onCloseAdd: () => void;
@@ -157,8 +184,11 @@ function StockPanel({
   const { q: initialSearch } = Route.useSearch();
   const [q, setQ] = useState(initialSearch ?? "");
   const deferred = useDeferredValue(q);
-  const [groupId, setGroupId] = useState("");
-  const [productId, setProductId] = useState("");
+  const [categoryId, setCategoryId] = useState("");
+  const [subcategoryId, setSubcategoryId] = useState("");
+  const groupId = subcategoryId || categoryId;
+  const [filteredProductId, setProductId] = useState("");
+  const productId = productScope?.id ?? filteredProductId;
   const [sort, setSort] = useState<InventorySort>("latest");
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState("all");
@@ -190,6 +220,7 @@ function StockPanel({
     queryKey: ["product-groups"],
     queryFn: () => apiFetch<{ groups: ProductGroup[] }>("/api/product-groups"),
   });
+  const categories = groups.data?.groups ?? [];
   const products = useQuery({
     queryKey: ["products", "stock-filter", groupId],
     enabled: Boolean(groupId),
@@ -268,7 +299,17 @@ function StockPanel({
               ];
             }}
           />
-          <div className="grid items-center gap-2 md:grid-cols-2 2xl:grid-cols-[minmax(12rem,1fr)_10.5rem_12rem_11rem_auto]">
+          {productScope && (
+            <div className="flex flex-wrap items-center gap-2">
+              <Badge variant="secondary">
+                {productScope.code} · {productScope.name}
+              </Badge>
+              <Button type="button" variant="ghost" size="sm" onClick={onClearProduct}>
+                Show all stock numbers
+              </Button>
+            </div>
+          )}
+          <div className="grid items-center gap-2 md:grid-cols-2 2xl:grid-cols-[minmax(10rem,1fr)_10rem_10rem_11rem_10rem_auto]">
             <Input
               value={q}
               onChange={(event) => {
@@ -278,46 +319,41 @@ function StockPanel({
               aria-label="Find stock"
               placeholder="Inventory no., product code or name"
             />
-            <Select
-              value={groupId || "all"}
-              onValueChange={(value) => {
-                setGroupId(value === "all" ? "" : value);
-                setProductId("");
-                setPage(1);
-              }}
-            >
-              <SelectTrigger aria-label="Product group" className="w-full">
-                <SelectValue placeholder="All groups" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All groups</SelectItem>
-                {(groups.data?.groups ?? []).map((group) => (
-                  <SelectItem key={group.id} value={group.id}>
-                    {group.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select
-              value={productId || "all"}
-              onValueChange={(value) => {
-                setProductId(value === "all" ? "" : value);
-                setPage(1);
-              }}
-              disabled={!groupId}
-            >
-              <SelectTrigger aria-label="Filter by product" className="w-full">
-                <SelectValue placeholder={groupId ? "All products" : "Choose a group first"} />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value="all">All products</SelectItem>
-                {(products.data?.products ?? []).map((product) => (
-                  <SelectItem key={product.id} value={product.id}>
-                    {product.code} · {product.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
+            {!productScope && (
+              <>
+                <InventoryCategoryFilters
+                  groups={categories}
+                  categoryId={categoryId}
+                  subcategoryId={subcategoryId}
+                  onChange={(category, subcategory) => {
+                    setCategoryId(category);
+                    setSubcategoryId(subcategory);
+                    setProductId("");
+                    setPage(1);
+                  }}
+                />
+                <Select
+                  value={productId || "all"}
+                  onValueChange={(value) => {
+                    setProductId(value === "all" ? "" : value);
+                    setPage(1);
+                  }}
+                  disabled={!groupId}
+                >
+                  <SelectTrigger aria-label="Filter by product" className="w-full">
+                    <SelectValue placeholder={groupId ? "All products" : "Choose a group first"} />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="all">All products</SelectItem>
+                    {(products.data?.products ?? []).map((product) => (
+                      <SelectItem key={product.id} value={product.id}>
+                        {product.code} · {product.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </>
+            )}
             <Select
               value={sort}
               onValueChange={(value) => {
@@ -561,6 +597,7 @@ function StockPanel({
               );
             }
             void queryClient.invalidateQueries({ queryKey: ["inventory"] });
+            void queryClient.invalidateQueries({ queryKey: ["inventory-summary"] });
           }}
         />
       ) : null}
@@ -885,7 +922,7 @@ function CurrentStockPanel() {
     enabled: Boolean(groupId),
     queryFn: () =>
       apiFetch<{ items: InventoryItem[]; total: number }>(
-        `/api/inventory?groupId=${groupId}&available=1&page=${page}`,
+        `/api/inventory?groupId=${groupId}&available=1&directGroup=1&page=${page}`,
       ),
   });
   const groups = summary.data?.groups ?? [];
@@ -916,7 +953,7 @@ function CurrentStockPanel() {
             filename="current-stock"
             load={async () => {
               const data = await apiFetch<{ items: InventoryItem[] }>(
-                `/api/inventory?groupId=${groupId}&available=1&export=1`,
+                `/api/inventory?groupId=${groupId}&available=1&directGroup=1&export=1`,
               );
               return [
                 {

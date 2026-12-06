@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { expenseLedgerTotals, expenseWhatsAppUrl, type ExpenseRecord } from "./expenses";
+import {
+  expenseLedgerTotals,
+  expenseListEntry,
+  expenseWhatsAppUrl,
+  type ExpenseRecord,
+} from "./expenses";
 
 describe("expenseLedgerTotals", () => {
   it("calculates the Excel hand-cash footer from detail rows only", () => {
@@ -79,4 +84,29 @@ describe("expenseLedgerTotals", () => {
       handCash: 14253,
     });
   });
+});
+
+it("keeps a split payment separate and does not guess historical non-cash methods", () => {
+  const row: ExpenseRecord = {
+    id: "split",
+    sheet: "ledger",
+    entryDate: "2026-12-06",
+    details: ["Supplier", "400.25", "60.50"],
+    noncashMethod: "bank-transfer",
+  };
+  expect(expenseListEntry(row)).toMatchObject({
+    total: 460.75,
+    payments: [
+      { method: "cash", amount: 60.5 },
+      { method: "bank-transfer", amount: 400.25 },
+    ],
+  });
+  expect(expenseListEntry({ ...row, noncashMethod: null })?.payments[1]).toEqual({
+    method: "unspecified",
+    amount: 400.25,
+  });
+  expect(decodeURIComponent(expenseWhatsAppUrl([row], "December")!)).toContain(
+    "Bank transfer: 400.25",
+  );
+  expect(expenseLedgerTotals([row])).toMatchObject({ gpayCheque: 400.25, cashExpenses: 60.5 });
 });
