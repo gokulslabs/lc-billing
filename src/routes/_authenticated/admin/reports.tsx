@@ -7,7 +7,7 @@ import { PrintTableButton } from "@/components/app/PrintTableButton";
 import { MonthYearSelect } from "@/components/app/MonthYearSelect";
 import { ListFooter } from "@/components/app/ListFooter";
 import { PAGE_SIZE } from "@/lib/paging";
-import { expenseListEntry, type ExpenseRecord } from "@/lib/expenses";
+import { EXPENSE_PAYMENT_LABELS, expenseListEntry, type ExpenseRecord } from "@/lib/expenses";
 import type { StitchingOrder } from "@/lib/stitching";
 import { monthStart, rangeProblem } from "@/lib/reports";
 import { billStatusLabel, paymentModeLabel, shopToday } from "@/lib/sales";
@@ -64,7 +64,11 @@ const REPORTS = [
     label: "Tailoring orders",
     description: "Orders placed, due dates, status, and charges",
   },
-  { id: "expenses", label: "Expenses", description: "Recorded cash and GPay / cheque expenses" },
+  {
+    id: "expenses",
+    label: "Expenses",
+    description: "Recorded expenses by category and payment method",
+  },
   {
     id: "returnEntries",
     label: "Recorded sales returns",
@@ -94,7 +98,7 @@ const AnalyticsVisualizations = lazy(() =>
 
 const REPORT_NOTES: Record<ReportId, string> = {
   expenses:
-    "Expense amounts from the cash and GPay / cheque ledger columns. Opening balances and imported totals are excluded.",
+    "Cash and non-cash expenses. Older entries without a confirmed payment method are shown as unspecified.",
   stitching:
     "Orders placed in the selected period. Find imported measurements under Customer tailoring records.",
   invoices:
@@ -813,18 +817,29 @@ async function loadReport(
       })
       .sort((a, b) => b.record.entryDate.localeCompare(a.record.entryDate));
     return {
-      columns: ["Date", "Category", "Description", "Paid to", "Cash", "GPay / cheque", "Amount"],
+      columns: [
+        "Date",
+        "Category",
+        "Description",
+        "Paid to",
+        "Paid by",
+        "Cash",
+        "Non-cash",
+        "Amount",
+      ],
       rows: rows.map((row) => [
         legacyReportDate(row.record.entryDate),
         row.record.category ?? "",
         row.description,
         row.record.payee ?? "",
+        row.payments.map(({ method }) => EXPENSE_PAYMENT_LABELS[method]).join(" + "),
         row.cash,
         row.gpayCheque,
         row.total,
       ]),
       totalRow: [
         "Total",
+        "",
         "",
         "",
         "",

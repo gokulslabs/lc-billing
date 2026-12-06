@@ -4,7 +4,14 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { requireShop } from "@/server/guard";
 import { readAll } from "@/server/read-all";
 import type { Json } from "@/integrations/supabase/types";
-import { expenseLedgerTotals, LEDGER_COLUMNS, type ExpenseRecord } from "@/lib/expenses";
+import {
+  EXPENSE_NONCASH_METHODS,
+  expenseCellAmount,
+  expenseLedgerTotals,
+  LEDGER_COLUMNS,
+  type ExpenseNoncashMethod,
+  type ExpenseRecord,
+} from "@/lib/expenses";
 
 type Env = { Variables: { userId: string } };
 type Row = {
@@ -14,16 +21,25 @@ type Row = {
   details: Json;
   category?: string | null;
   payee?: string | null;
+  noncash_method?: ExpenseNoncashMethod | null;
 };
 const baseFields = "id,sheet,entry_date,details";
-const expenseFields = `${baseFields},category,payee`;
-const input = z.object({
-  sheet: z.enum(["ledger", "target"]),
-  entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
-  details: z.array(z.string().max(300)).max(LEDGER_COLUMNS.length),
-  category: z.string().trim().max(80).nullable().optional(),
-  payee: z.string().trim().max(120).nullable().optional(),
-});
+const categoryFields = `${baseFields},category,payee`;
+const expenseFields = `${categoryFields},noncash_method`;
+const input = z
+  .object({
+    sheet: z.enum(["ledger", "target"]),
+    entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+    details: z.array(z.string().max(300)).max(LEDGER_COLUMNS.length),
+    category: z.string().trim().max(80).nullable().optional(),
+    payee: z.string().trim().max(120).nullable().optional(),
+    noncashMethod: z.enum(EXPENSE_NONCASH_METHODS).nullable().optional(),
+  })
+  .refine(
+    ({ noncashMethod, sheet, details }) =>
+      noncashMethod == null || (sheet === "ledger" && Boolean(expenseCellAmount(details[1] ?? ""))),
+    { message: "Enter a non-cash amount for the selected payment method." },
+  );
 const expenses = new Hono<Env>();
 expenses.use("*", requireShop);
 expenses.get("/", async (c) => {
@@ -55,8 +71,17 @@ expenses.get("/", async (c) => {
     });
   let loaded = await list(expenseFields);
   if (!loaded) {
-    const probe = await supabaseAdmin.from("expense_records").select("category,payee").limit(0);
-    if (probe.error?.code === "42703") loaded = await list(baseFields);
+    const probe = await supabaseAdmin.from("expense_records").select("noncash_method").limit(0);
+    if (probe.error?.code === "42703") {
+      loaded = await list(categoryFields);
+      if (!loaded) {
+        const categories = await supabaseAdmin
+          .from("expense_records")
+          .select("category,payee")
+          .limit(0);
+        if (categories.error?.code === "42703") loaded = await list(baseFields);
+      }
+    }
   }
   if (!loaded || loaded.truncated) return c.json({ error: "Could not load expenses." }, 500);
   const previousClosingBalance = await closingBalanceBefore(range ? fromDate : `${month}-01`);
@@ -64,23 +89,28 @@ expenses.get("/", async (c) => {
 });
 expenses.post("/", async (c) => {
   const parsed = input.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return c.json({ error: "Enter a valid date and row." }, 400);
+  if (!parsed.success)
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Enter a valid date and row." }, 400);
   const x = parsed.data;
   const metadata = {
     ...(x.category !== undefined ? { category: x.category || null } : {}),
     ...(x.payee !== undefined ? { payee: x.payee || null } : {}),
+    ...(x.noncashMethod !== undefined ? { noncash_method: x.noncashMethod } : {}),
   };
   const { data, error } = await supabaseAdmin
     .from("expense_records")
     .insert({ sheet: x.sheet, entry_date: x.entryDate, details: { cells: x.details }, ...metadata })
-    .select(Object.keys(metadata).length ? expenseFields : baseFields)
+    .select(
+      x.noncashMethod !== undefined
+        ? expenseFields
+        : Object.keys(metadata).length
+          ? categoryFields
+          : baseFields,
+    )
     .single()
     .overrideTypes<Row, { merge: false }>();
   if (error?.code === "42703" || error?.code === "PGRST204")
-    return c.json(
-      { error: "Expense categories and payees need the reporting database update." },
-      503,
-    );
+    return c.json({ error: "Expense details need the reporting database update." }, 503);
   if (error || !data)
     return c.json(
       { error: "Could not save the row. Apply the expense_records migration first." },
@@ -90,24 +120,29 @@ expenses.post("/", async (c) => {
 });
 expenses.patch("/:id", async (c) => {
   const parsed = input.safeParse(await c.req.json().catch(() => null));
-  if (!parsed.success) return c.json({ error: "Enter a valid date and row." }, 400);
+  if (!parsed.success)
+    return c.json({ error: parsed.error.issues[0]?.message ?? "Enter a valid date and row." }, 400);
   const x = parsed.data;
   const metadata = {
     ...(x.category !== undefined ? { category: x.category || null } : {}),
     ...(x.payee !== undefined ? { payee: x.payee || null } : {}),
+    ...(x.noncashMethod !== undefined ? { noncash_method: x.noncashMethod } : {}),
   };
   const { data, error } = await supabaseAdmin
     .from("expense_records")
     .update({ sheet: x.sheet, entry_date: x.entryDate, details: { cells: x.details }, ...metadata })
     .eq("id", c.req.param("id"))
-    .select(Object.keys(metadata).length ? expenseFields : baseFields)
+    .select(
+      x.noncashMethod !== undefined
+        ? expenseFields
+        : Object.keys(metadata).length
+          ? categoryFields
+          : baseFields,
+    )
     .single()
     .overrideTypes<Row, { merge: false }>();
   if (error?.code === "42703" || error?.code === "PGRST204")
-    return c.json(
-      { error: "Expense categories and payees need the reporting database update." },
-      503,
-    );
+    return c.json({ error: "Expense details need the reporting database update." }, 503);
   if (error || !data) return c.json({ error: "Could not update the row." }, 500);
   return c.json({ record: record(data as Row) });
 });
@@ -140,6 +175,7 @@ function record(x: Row) {
     details: Array.isArray(detail["cells"]) ? detail["cells"] : [],
     category: x.category ?? null,
     payee: x.payee ?? null,
+    noncashMethod: x.noncash_method ?? null,
   };
 }
 function nextMonth(value: string) {

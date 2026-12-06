@@ -44,6 +44,7 @@ export type Database = {
         Row: {
           category: string | null;
           payee: string | null;
+          noncash_method: string | null;
           id: string;
           sheet: string;
           entry_date: string;
@@ -54,6 +55,7 @@ export type Database = {
         Insert: {
           category?: string | null;
           payee?: string | null;
+          noncash_method?: string | null;
           id?: string;
           sheet: string;
           entry_date: string;
@@ -64,6 +66,7 @@ export type Database = {
         Update: {
           category?: string | null;
           payee?: string | null;
+          noncash_method?: string | null;
           id?: string;
           sheet?: string;
           entry_date?: string;

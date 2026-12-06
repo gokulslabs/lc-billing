@@ -5,6 +5,9 @@ import { Pencil, Plus, Search, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import {
+  EXPENSE_NONCASH_METHODS,
+  EXPENSE_PAYMENT_LABELS,
+  type ExpenseNoncashMethod,
   expenseColumns,
   expenseLedgerTotals,
   expenseListEntry,
@@ -325,22 +328,26 @@ function ExpenseList({
   const entries = records
     .flatMap((record) => {
       const entry = expenseListEntry(record);
-      return entry ? [entry] : [];
-    })
-    .filter(
-      (entry) =>
-        `${entry.description} ${entry.record.payee ?? ""}`
+      if (
+        !entry ||
+        !`${entry.description} ${entry.record.payee ?? ""}`
           .toLowerCase()
-          .includes(search.trim().toLowerCase()) &&
-        (!filterCategory || entry.record.category === filterCategory) &&
-        (method === "all" || (method === "cash" ? entry.cash !== 0 : entry.gpayCheque !== 0)),
-    )
+          .includes(search.trim().toLowerCase()) ||
+        (filterCategory && entry.record.category !== filterCategory)
+      )
+        return [];
+      const payments = entry.payments.filter(
+        (payment) => method === "all" || payment.method === method,
+      );
+      if (!payments.length) return [];
+      const displayedPaise = payments.reduce(
+        (sum, payment) => sum + Math.round(payment.amount * 100),
+        0,
+      );
+      return [{ ...entry, payments, displayedPaise }];
+    })
     .sort((a, b) => b.record.entryDate.localeCompare(a.record.entryDate));
-  const total = entries.reduce(
-    (sum, row) =>
-      sum + (method === "cash" ? row.cash : method === "other" ? row.gpayCheque : row.total),
-    0,
-  );
+  const total = entries.reduce((sum, row) => sum + row.displayedPaise, 0) / 100;
   return (
     <section className="min-w-0 rounded-xl border bg-card" aria-label="Expense list">
       <div className="flex flex-wrap items-center gap-3 p-4">
@@ -372,7 +379,7 @@ function ExpenseList({
           ))}
         </select>
         <label className="space-y-1 text-sm">
-          Payment column
+          Payment method
           <select
             aria-label="Filter expense payments"
             value={method}
@@ -380,8 +387,11 @@ function ExpenseList({
             className="block h-9 rounded-md border bg-background px-3"
           >
             <option value="all">All payments</option>
-            <option value="cash">Cash</option>
-            <option value="other">GPay / cheque</option>
+            {Object.entries(EXPENSE_PAYMENT_LABELS).map(([value, label]) => (
+              <option key={value} value={value}>
+                {label}
+              </option>
+            ))}
           </select>
         </label>
         {ready ? (
@@ -407,13 +417,13 @@ function ExpenseList({
               <TableHead>Date</TableHead>
               <TableHead>Category</TableHead>
               <TableHead>Description</TableHead>
-              <TableHead>Payment column</TableHead>
+              <TableHead>Paid by</TableHead>
               <TableHead>Amount</TableHead>
               <TableHead className="text-right">Actions</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>
-            {entries.map(({ record, description, cash, gpayCheque, total }) => (
+            {entries.map(({ record, description, payments, displayedPaise }) => (
               <TableRow key={record.id}>
                 <TableCell className="whitespace-nowrap">
                   {record.entryDate.split("-").reverse().join("-")}
@@ -434,19 +444,16 @@ function ExpenseList({
                   ) : null}
                 </TableCell>
                 <TableCell className="whitespace-nowrap text-sm">
-                  <div>
-                    {cash && method !== "other" ? (
-                      <span className="rounded-full bg-emerald-500/10 px-2 py-1">Cash</span>
-                    ) : null}
-                  </div>
-                  <div>
-                    {gpayCheque && method !== "cash" ? (
-                      <span className="rounded-full bg-primary/10 px-2 py-1">GPay / cheque</span>
-                    ) : null}
+                  <div className="flex flex-col items-start gap-1">
+                    {payments.map(({ method }) => (
+                      <span key={method} className="rounded-full bg-primary/10 px-2 py-1">
+                        {EXPENSE_PAYMENT_LABELS[method]}
+                      </span>
+                    ))}
                   </div>
                 </TableCell>
                 <TableCell className="whitespace-nowrap font-semibold tabular-nums">
-                  {formatRupees(method === "cash" ? cash : method === "other" ? gpayCheque : total)}
+                  {formatRupees(displayedPaise / 100)}
                 </TableCell>
                 <TableCell className="text-right">
                   <Button
@@ -501,6 +508,10 @@ function QuickExpenseDialog({
   const [payee, setPayee] = useState(expense?.payee ?? "");
   const [cash, setCash] = useState(expense?.details[2] ?? "");
   const [gpayCheque, setGpayCheque] = useState(expense?.details[1] ?? "");
+  const [noncashMethod, setNoncashMethod] = useState<ExpenseNoncashMethod | "">(
+    expense?.noncashMethod ?? "",
+  );
+  const legacyNoncash = Boolean(expense?.details[1]?.trim() && !expense.noncashMethod);
   const hasOtherLedgerValues = expense?.details.slice(3).some((value) => value.trim()) ?? false;
   const isValidMoney = (text: string, previous: string) =>
     !text.trim() ||
@@ -510,6 +521,7 @@ function QuickExpenseDialog({
     description.trim() &&
     date &&
     (cash.trim() || gpayCheque.trim()) &&
+    (!gpayCheque.trim() || noncashMethod || legacyNoncash) &&
     isValidMoney(cash, expense?.details[2] ?? "") &&
     isValidMoney(gpayCheque, expense?.details[1] ?? ""),
   );
@@ -530,6 +542,11 @@ function QuickExpenseDialog({
           details,
           ...(category.trim() || expense?.category ? { category: category.trim() || null } : {}),
           ...(payee.trim() || expense?.payee ? { payee: payee.trim() || null } : {}),
+          ...(gpayCheque.trim() && noncashMethod
+            ? { noncashMethod }
+            : expense?.noncashMethod
+              ? { noncashMethod: null }
+              : {}),
         }),
       });
     },
@@ -551,7 +568,7 @@ function QuickExpenseDialog({
         <DialogHeader>
           <DialogTitle>{expense ? "Edit expense" : "Add expense"}</DialogTitle>
           <DialogDescription>
-            Enter the amount in Cash, GPay / cheque, or both for a split payment.
+            Enter Cash, a non-cash amount, or both for a split payment.
           </DialogDescription>
         </DialogHeader>
         <form
@@ -614,7 +631,7 @@ function QuickExpenseDialog({
                 />
               </label>
               <label className="space-y-1 text-sm">
-                GPay / cheque
+                Non-cash amount
                 <Input
                   value={gpayCheque}
                   inputMode="decimal"
@@ -622,6 +639,29 @@ function QuickExpenseDialog({
                 />
               </label>
             </div>
+            {gpayCheque.trim() && (
+              <label className="block space-y-1 text-sm">
+                <span id="expense-noncash-method-label">Non-cash payment method</span>
+                <select
+                  aria-labelledby="expense-noncash-method-label"
+                  value={noncashMethod}
+                  onChange={(event) =>
+                    setNoncashMethod(event.target.value as ExpenseNoncashMethod | "")
+                  }
+                  className="block h-9 w-full rounded-md border bg-background px-3"
+                  required={!legacyNoncash}
+                >
+                  <option value="">
+                    {legacyNoncash ? EXPENSE_PAYMENT_LABELS.unspecified : "Choose a payment method"}
+                  </option>
+                  {EXPENSE_NONCASH_METHODS.map((method) => (
+                    <option key={method} value={method}>
+                      {EXPENSE_PAYMENT_LABELS[method]}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            )}
             {save.error ? (
               <p role="alert" className="text-sm text-destructive">
                 {save.error.message}

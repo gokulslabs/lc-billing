@@ -54,6 +54,38 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     await sql.end();
   });
 
+  it("records the non-cash expense channel without changing cash or legacy columns", async () => {
+    const [saved] = await sql<{ id: string }[]>`
+      insert into expense_records (sheet, entry_date, details, noncash_method)
+      values ('ledger', '2026-12-06', '{"cells":["Supplier","₹1,010.50","50","","X"]}', 'bank-transfer')
+      returning id
+    `;
+    const [edited] = await sql`
+      update expense_records
+      set details = jsonb_set(details, '{cells,2}', '"70"')
+      where id = ${saved!.id}
+      returning noncash_method, details -> 'cells' ->> 1 as noncash, details -> 'cells' ->> 4 as linked_bill
+    `;
+    expect(edited).toEqual({
+      noncash_method: "bank-transfer",
+      noncash: "₹1,010.50",
+      linked_bill: "X",
+    });
+    const [cleared] = await sql`
+      update expense_records
+      set details = jsonb_set(details, '{cells,1}', '"0.00"')
+      where id = ${saved!.id}
+      returning noncash_method
+    `;
+    expect(cleared).toEqual({ noncash_method: null });
+    const [legacy] = await sql`
+      insert into expense_records (sheet, entry_date, details)
+      values ('ledger','2026-12-06','{"cells":["Historical expense","900",""]}')
+      returning noncash_method
+    `;
+    expect(legacy).toEqual({ noncash_method: null });
+  });
+
   it("supports one subcategory level and protects existing parent and product links", async () => {
     const [main] = await sql<{ id: string }[]>`
       insert into product_groups (name, code) values ('Main catalogue', 'CATMAIN') returning id
