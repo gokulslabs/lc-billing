@@ -57,6 +57,71 @@ customers.get("/", async (c) => {
   const picker = c.req.query("picker") === "1" && Boolean(q);
   const exporting = c.req.query("export") === "1";
   const notRecorded = c.req.query("filter") === "not-recorded";
+  const activityFilterRequested = [
+    "minVisitDays",
+    "maxVisitDays",
+    "minNetBilled",
+    "maxNetBilled",
+  ].some((key) => c.req.query(key) !== undefined);
+  if (activityFilterRequested && !picker) {
+    if (exporting) {
+      const denied = await denyUnlessAdmin(c);
+      if (denied) return denied;
+    }
+    const minDays = parseRangeValue(c.req.query("minVisitDays"), true);
+    const maxDays = parseRangeValue(c.req.query("maxVisitDays"), true);
+    const minBilled = parseRangeValue(c.req.query("minNetBilled"), false);
+    const maxBilled = parseRangeValue(c.req.query("maxNetBilled"), false);
+    if ([minDays, maxDays, minBilled, maxBilled].includes("invalid")) {
+      return c.json({ error: "Enter valid non-negative filter values." }, 400);
+    }
+    if (
+      (typeof minDays === "number" && typeof maxDays === "number" && minDays > maxDays) ||
+      (typeof minBilled === "number" && typeof maxBilled === "number" && minBilled > maxBilled)
+    ) {
+      return c.json({ error: "Each minimum must be less than or equal to its maximum." }, 400);
+    }
+    const loaded = await readAll<CustomerRow>((from, to) => {
+      const ranked = supabaseAdmin
+        .from("customers")
+        .select("id, name, address, phone, book_no")
+        .order(column, { ascending, nullsFirst: false })
+        .order("id");
+      if (notRecorded) ranked.eq("name", UNRECORDED_NAME);
+      const filtered = q
+        ? ranked.or(
+            `name.ilike.${pattern},phone.ilike.${pattern},book_no.ilike.${pattern},address.ilike.${pattern}`,
+          )
+        : ranked;
+      return filtered.range(from, to);
+    });
+    if (!loaded || loaded.truncated)
+      return c.json({ error: "Could not load the full customer list for these filters." }, 500);
+    const allRows = loaded.rows.map(toCustomer);
+    const allActivity = await customerActivity(allRows.map((row) => row.id));
+    if (!allActivity)
+      return c.json({ error: "Could not calculate customer purchase activity." }, 500);
+    const matched = allRows.filter((row) => {
+      const entry = allActivity[row.id];
+      const billedCents = Math.round((entry?.billed ?? 0) * 100);
+      return (
+        (typeof minDays !== "number" || (entry?.purchaseDays ?? 0) >= minDays) &&
+        (typeof maxDays !== "number" || (entry?.purchaseDays ?? 0) <= maxDays) &&
+        (typeof minBilled !== "number" || billedCents >= Math.round(minBilled * 100)) &&
+        (typeof maxBilled !== "number" || billedCents <= Math.round(maxBilled * 100))
+      );
+    });
+    const selected = exporting
+      ? matched
+      : matched.slice(pageRange(page).from, pageRange(page).to + 1);
+    const activity = Object.fromEntries(selected.map((row) => [row.id, allActivity[row.id]]));
+    return c.json({
+      customers: selected,
+      total: matched.length,
+      page: exporting ? 1 : page,
+      activity,
+    });
+  }
   if (exporting) {
     const denied = await denyUnlessAdmin(c);
     if (denied) return denied;
@@ -172,6 +237,14 @@ async function customerActivity(
   }
   for (const entry of Object.values(result)) entry.billed /= 100;
   return result;
+}
+
+function parseRangeValue(value: string | undefined, integer: boolean): number | null | "invalid" {
+  if (value === undefined || value.trim() === "") return null;
+  const parsed = Number(value);
+  if (!Number.isFinite(parsed) || parsed < 0 || parsed > 1_000_000_000) return "invalid";
+  if (integer && !Number.isInteger(parsed)) return "invalid";
+  return parsed;
 }
 
 customers.get("/:id/measurement-cards", async (c) => {
