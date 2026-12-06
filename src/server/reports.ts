@@ -204,8 +204,16 @@ reports.get("/item-sales", async (c) => {
       : items;
   if (result.error || !result.data)
     return c.json({ error: "Could not load item-wise sales." }, 500);
-  const data = result.data as { products: unknown[]; productTotal: number };
-  return c.json({ products: data.products, productTotal: data.productTotal });
+  const data = result.data as {
+    products: unknown[];
+    productTotal: number;
+    includesTrackedReturns?: boolean;
+  };
+  return c.json({
+    products: data.products,
+    productTotal: data.productTotal,
+    includesTrackedReturns: data.includesTrackedReturns === true,
+  });
 });
 
 reports.get("/items", async (c) => {

@@ -785,6 +785,22 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       { bill_no: "9000001", inventory_no: "IN9000001", returned_quantity: "0.750" },
       { bill_no: "9000001", inventory_no: "IN9000001", returned_quantity: "1.250" },
     ]);
+    await sql`update invoice_item_returns r set returned_on = i.billed_on + 1
+      from invoices i where i.id = r.invoice_id and i.id = ${bill!.id}`;
+    const [reported] = await sql<{ row: Record<string, unknown> }[]>`
+      select row from invoices i,
+        jsonb_array_elements(shop_item_sales_report(i.billed_on, i.billed_on, 1, 100) -> 'products') row
+      where i.id = ${bill!.id} and row ->> 'code' = (
+        select code from products where id = ${product!.id}
+      )
+    `;
+    expect(reported?.row).toMatchObject({
+      unit: "MT",
+      quantity_before_returns: 3,
+      quantity_returned: 2,
+      quantity_sold: 1,
+      net_sales: 100,
+    });
   });
 
   async function seedPiece(code: string, inventoryNo: string) {
@@ -889,6 +905,18 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       select quantity::text from inventory_items where id = ${row.stock}
     `;
     expect(Number(left?.quantity)).toBe(1);
+    const [reported] = await sql<{ row: Record<string, unknown> }[]>`
+      select row from invoices i,
+        jsonb_array_elements(shop_item_sales_report(i.billed_on, i.billed_on, 1, 100) -> 'products') row
+      where i.id = ${row.bill} and row ->> 'code' = 'RT1'
+    `;
+    expect(reported?.row).toMatchObject({
+      unit: "NO",
+      quantity_before_returns: 1,
+      quantity_returned: 1,
+      quantity_sold: 0,
+      net_sales: 0,
+    });
   });
 
   it("keeps a partial balance and refuses a second collection past it", async () => {

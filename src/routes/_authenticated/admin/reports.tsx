@@ -58,7 +58,7 @@ const REPORTS = [
   {
     id: "itemSales",
     label: "Item-wise sales",
-    description: "Net billed quantities and sales by product and unit",
+    description: "Sold, returned and net sold by product and unit",
   },
   {
     id: "stitching",
@@ -110,7 +110,7 @@ const REPORT_NOTES: Record<ReportId, string> = {
   invoices:
     "One row per bill in the dates, excluding drafts and cancelled bills. Gross, discount and net are on the bill. For legacy comparisons, use these bill-level discounts: the old site's date report was observed to show ₹0 discounts and gross as net; verify older totals against the bill details or this report.",
   itemSales:
-    "Quantities and value from eligible invoice lines. Pieces and metres are shown on separate rows.",
+    "Choose a bill date range. Sold adds tracked returns back to the remaining billed quantity. Returned includes tracked returns against those bills, even if they came back later. Use Returned items to filter by return date.",
   salesExpenses:
     "Net billed sales minus recorded ledger expenses. Purchase costs are excluded from this calculation.",
   items: "One row per line on those bills. This is the same list as Extract, without the customer.",
@@ -813,10 +813,13 @@ async function loadReport(
         code: string;
         name: string;
         unit: string;
+        quantity_before_returns?: number;
+        quantity_returned?: number;
         quantity_sold: number;
         net_sales: number;
       }[];
       productTotal: number;
+      includesTrackedReturns: boolean;
     };
     const load = (index: number) =>
       apiFetch<Items>(`/api/reports/item-sales?${dates}&page=${index}${full ? "&export=1" : ""}`);
@@ -829,11 +832,16 @@ async function loadReport(
       }
     }
     return {
-      columns: ["Product code", "Product", "Unit", "Quantity", "Net sales"],
+      note: first.includesTrackedReturns
+        ? "Returns are counted from when tracking was enabled. Earlier returns may already be reflected in Net Sold."
+        : "Sold and Returned will appear after the reporting database update.",
+      columns: ["Product code", "Product", "Unit", "Sold", "Returned", "Net Sold", "Net sales"],
       rows: products.map((row) => [
         row.code,
         row.name,
         row.unit === "NO" ? "Pieces" : row.unit === "MT" ? "Metres" : row.unit,
+        row.quantity_before_returns ?? "—",
+        row.quantity_returned ?? "—",
         row.quantity_sold,
         row.net_sales,
       ]),
