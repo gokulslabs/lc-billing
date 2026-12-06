@@ -1,5 +1,25 @@
 export type Json = string | number | boolean | null | { [key: string]: Json | undefined } | Json[];
 
+type AttendanceRow = {
+  employee_id: string;
+  work_date: string;
+  status: string;
+  check_in: string | null;
+  check_out: string | null;
+  note: string;
+  updated_by: string;
+  updated_at: string;
+};
+
+type CampaignRow = {
+  id: string;
+  title: string;
+  message: string;
+  created_by: string;
+  created_at: string;
+  updated_at: string;
+};
+
 export type Database = {
   // Allows to automatically instantiate createClient with right options
   // instead of createClient<Database, { PostgrestVersion: 'XX' }>(URL, KEY)
@@ -8,8 +28,22 @@ export type Database = {
   };
   public: {
     Tables: {
+      staff_attendance: {
+        Row: AttendanceRow;
+        Insert: Omit<AttendanceRow, "updated_at"> & { updated_at?: string };
+        Update: Partial<AttendanceRow>;
+        Relationships: [];
+      };
+      whatsapp_campaigns: {
+        Row: CampaignRow;
+        Insert: Pick<CampaignRow, "title" | "message" | "created_by">;
+        Update: Partial<CampaignRow>;
+        Relationships: [];
+      };
       expense_records: {
         Row: {
+          category: string | null;
+          payee: string | null;
           id: string;
           sheet: string;
           entry_date: string;
@@ -18,6 +52,8 @@ export type Database = {
           created_at: string;
         };
         Insert: {
+          category?: string | null;
+          payee?: string | null;
           id?: string;
           sheet: string;
           entry_date: string;
@@ -26,6 +62,8 @@ export type Database = {
           created_at?: string;
         };
         Update: {
+          category?: string | null;
+          payee?: string | null;
           id?: string;
           sheet?: string;
           entry_date?: string;
@@ -101,6 +139,7 @@ export type Database = {
           book_no: string | null;
           created_at: string;
           id: string;
+          is_walk_in: boolean;
           name: string;
           phone: string | null;
         };
@@ -109,6 +148,7 @@ export type Database = {
           book_no?: string | null;
           created_at?: string;
           id?: string;
+          is_walk_in?: boolean;
           name: string;
           phone?: string | null;
         };
@@ -117,8 +157,34 @@ export type Database = {
           book_no?: string | null;
           created_at?: string;
           id?: string;
+          is_walk_in?: boolean;
           name?: string;
           phone?: string | null;
+        };
+        Relationships: [];
+      };
+      customer_measurement_profiles: {
+        Row: {
+          id: string;
+          customer_id: string;
+          product_id: string;
+          person_name: string;
+          measurements: Json;
+          updated_at: string;
+        };
+        Insert: {
+          id?: string;
+          customer_id: string;
+          product_id: string;
+          person_name: string;
+          measurements: Json;
+          updated_at?: string;
+        };
+        Update: {
+          product_id?: string;
+          person_name?: string;
+          measurements?: Json;
+          updated_at?: string;
         };
         Relationships: [];
       };
@@ -174,6 +240,7 @@ export type Database = {
           inventory_item_id: string | null;
           inventory_no: string;
           invoice_id: string;
+          stitching_order_id: string | null;
           product_code: string | null;
           product_id: string;
           product_name: string | null;
@@ -189,6 +256,7 @@ export type Database = {
           invoice_id: string;
           product_code?: string | null;
           product_id: string;
+          stitching_order_id?: string | null;
           product_name?: string | null;
           group_name?: string | null;
           quantity: number;
@@ -316,9 +384,18 @@ export type Database = {
       };
       stitching_orders: {
         Row: {
+          customer_record: boolean;
+          wearer: string | null;
+          garment_category: string | null;
+          design_details: string | null;
+          garment_size: string | null;
+          tailoring_notes: string | null;
+          other_measurements: string | null;
           description: string | null;
           processes: string[];
           amount: number;
+          checkout_billable: boolean;
+          tailor_id: string | null;
           bag_no: string | null;
           created_at: string;
           customer_id: string;
@@ -330,6 +407,13 @@ export type Database = {
           stitching_product_id: string | null;
         };
         Insert: {
+          customer_record?: boolean;
+          wearer?: string | null;
+          garment_category?: string | null;
+          design_details?: string | null;
+          garment_size?: string | null;
+          tailoring_notes?: string | null;
+          other_measurements?: string | null;
           description?: string | null;
           processes?: string[];
           amount?: number;
@@ -344,6 +428,13 @@ export type Database = {
           stitching_product_id?: string | null;
         };
         Update: {
+          customer_record?: boolean;
+          wearer?: string | null;
+          garment_category?: string | null;
+          design_details?: string | null;
+          garment_size?: string | null;
+          tailoring_notes?: string | null;
+          other_measurements?: string | null;
           description?: string | null;
           processes?: string[];
           amount?: number;
@@ -416,6 +507,7 @@ export type Database = {
       employees: {
         Row: {
           address: string | null;
+          archived_at: string | null;
           created_at: string;
           department: string;
           email: string;
@@ -449,6 +541,7 @@ export type Database = {
       user_roles: {
         Row: {
           id: string;
+          login_enabled: boolean;
           role: Database["public"]["Enums"]["app_role"];
           user_id: string;
         };
@@ -552,6 +645,19 @@ export type Database = {
           p_amount: number;
           p_is_piece: boolean;
         };
+        Returns: string;
+      };
+      shop_stitching_billing: { Args: { p_order_id: string }; Returns: Json };
+      shop_billable_stitching: {
+        Args: { p_customer_id: string; p_query: string };
+        Returns: { id: string; orderNo: string; garment: string; amount: number }[];
+      };
+      shop_save_stitching_assignment: {
+        Args: { p_id: string | null; p_order: Json; p_measurements: Json };
+        Returns: string;
+      };
+      shop_checkout_invoice: {
+        Args: { p_key: string; p_hash: string; p_actor: string; p_day: string; p_checkout: Json };
         Returns: string;
       };
       shop_add_invoice_line_once: {
@@ -664,6 +770,21 @@ export type Database = {
         };
         Returns: Json;
       };
+      shop_invoice_report_details: {
+        Args: { p_from: string; p_to: string };
+        Returns: {
+          billNo: string;
+          billedOn: string;
+          customerName: string;
+          customerPhone: string | null;
+          lineCount: number;
+          gross: number;
+          discount: number;
+          net: number;
+          paymentModes: string[];
+          recordedReturns: number;
+        }[];
+      };
       shop_invoice_report: {
         Args: { p_from: string; p_to: string; p_cancelled: boolean };
         Returns: (import("@/lib/reports").InvoiceReportRow & { remarks: string | null })[];
@@ -712,6 +833,35 @@ export type Database = {
         Returns: string;
       };
       save_group_discounts: { Args: { changes: Json }; Returns: undefined };
+      shop_item_sales_report: {
+        Args: { p_from: string; p_to: string; p_page: number; p_page_size: number };
+        Returns: Json;
+      };
+      shop_delete_expense_only: { Args: { p_id: string }; Returns: boolean };
+      shop_tailoring_analytics: {
+        Args: {
+          p_from: string;
+          p_to: string;
+          p_today: string;
+          p_page: number;
+          p_page_size: number;
+          p_search: string;
+        };
+        Returns: Json;
+      };
+      shop_save_tailoring_order: {
+        Args: { p_id: string | null; p_order: Json; p_measurements: Json };
+        Returns: string;
+      };
+      shop_update_team_access: {
+        Args: {
+          actor: string;
+          member: string;
+          next_role: "admin" | "staff" | null;
+          access_action: string | null;
+        };
+        Returns: undefined;
+      };
       has_role: {
         Args: {
           _role: Database["public"]["Enums"]["app_role"];

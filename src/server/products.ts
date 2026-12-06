@@ -7,6 +7,7 @@ import {
   productSchema,
   productSort,
   zodMessage,
+  type CategoryStock,
   type Product,
   type ProductGroup,
   type Unit,
@@ -15,6 +16,7 @@ import { PAGE_SIZE, pageRange, readPage } from "@/lib/paging";
 import { correctedSpelling } from "@/lib/settings";
 import { requireShop } from "@/server/guard";
 import { readAll } from "@/server/read-all";
+import { TAILORING_SERVICE_PRODUCT, TAILORING_SERVICE_GROUP } from "@/lib/tailoring-workflow";
 import { getCatalogue, invalidateCatalogueCache } from "@/server/catalogue-cache";
 
 type Env = { Variables: { userId: string } };
@@ -64,6 +66,45 @@ groups.get("/", async (c) => {
   return c.json({ groups: loaded.groups });
 });
 
+groups.get("/stock-summary", async (c) => {
+  const [catalogue, stock] = await Promise.all([
+    getCatalogue(),
+    readAll<{ product_id: string; quantity: number }>((from, to) =>
+      supabaseAdmin
+        .from("inventory_items")
+        .select("product_id,quantity")
+        .eq("status", "available")
+        .gt("quantity", 0)
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+  if (!catalogue || !stock || stock.truncated)
+    return c.json({ error: "Could not load category stock totals." }, 500);
+  const byProduct = new Map<string, number>();
+  for (const item of stock.rows)
+    byProduct.set(
+      item.product_id,
+      (byProduct.get(item.product_id) ?? 0) + Math.round(Number(item.quantity) * 1000),
+    );
+  const summaries: Record<string, CategoryStock> = Object.fromEntries(
+    catalogue.groups.map(({ id }) => [id, { availableProducts: 0, pieces: 0, metres: 0 }]),
+  );
+  for (const product of catalogue.products) {
+    const amount = byProduct.get(product.id) ?? 0;
+    const group = summaries[product.groupId];
+    if (!group || amount <= 0) continue;
+    group.availableProducts += 1;
+    if (product.unit === "MT") group.metres += amount;
+    else group.pieces += amount;
+  }
+  for (const group of Object.values(summaries)) {
+    group.pieces /= 1000;
+    group.metres /= 1000;
+  }
+  return c.json({ summaries });
+});
+
 const groupDiscountChanges = z
   .array(
     z.object({
@@ -111,6 +152,8 @@ groups.patch("/:id", async (c) => {
   const parsed = productGroupSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
   const id = c.req.param("id");
+  if (id === TAILORING_SERVICE_GROUP)
+    return c.json({ error: "Tailoring services is a system group." }, 400);
   const taken = await groupCodeTaken(parsed.data.code, id);
   if (taken === "error") return c.json({ error: "Could not check the group code." }, 500);
   if (taken) return c.json({ error: "That group code is already used." }, 400);
@@ -151,6 +194,10 @@ groups.delete("/:id", async (c) => {
 products.get("/", async (c) => {
   const q = (c.req.query("q") ?? "").trim().slice(0, 80);
   const groupId = c.req.query("groupId") ?? "";
+  const productId = c.req.query("productId");
+  if (productId !== undefined && !z.string().uuid().safeParse(productId).success) {
+    return c.json({ error: "Invalid product." }, 400);
+  }
   const groups = await loadGroups();
   if ("error" in groups) return c.json({ error: groups.error }, 500);
   const byId = new Map(groups.groups.map((group) => [group.id, group]));
@@ -168,8 +215,10 @@ products.get("/", async (c) => {
       .select(
         searchInventory ? `${columns},matching_stock:inventory_items()` : columns,
         picker ? undefined : { count: "exact" },
-      );
+      )
+      .neq("id", TAILORING_SERVICE_PRODUCT);
     if (groupId) query = query.eq("group_id", groupId);
+    if (productId) query = query.eq("id", productId);
 
     const filters = safe ? [`name.ilike.%${safe}%`, `code.ilike.%${safe}%`] : [];
     if (searchInventory) {
@@ -225,6 +274,8 @@ products.post("/", async (c) => {
 });
 
 products.patch("/:id", async (c) => {
+  if (c.req.param("id") === TAILORING_SERVICE_PRODUCT)
+    return c.json({ error: "Stitching service is a system product." }, 400);
   const parsed = productSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
   if (!parsed.data.code) return c.json({ error: "Enter a product code." }, 400);
@@ -252,6 +303,8 @@ products.patch("/:id", async (c) => {
 });
 
 products.delete("/:id", async (c) => {
+  if (c.req.param("id") === TAILORING_SERVICE_PRODUCT)
+    return c.json({ error: "Stitching service is a system product." }, 400);
   const { error } = await supabaseAdmin.from("products").delete().eq("id", c.req.param("id"));
   if (error) return c.json({ error: "Could not remove the product." }, 500);
   invalidateCatalogueCache();

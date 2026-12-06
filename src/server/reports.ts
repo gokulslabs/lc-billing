@@ -5,7 +5,7 @@ import { monthStart, rangeProblem } from "@/lib/reports";
 import type { ReportAnalytics } from "@/lib/report-analytics";
 import { isPendingPayment, NEW_COUNTER_FROM, shopToday } from "@/lib/sales";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
-import { readAll, readIn } from "@/server/read-all";
+import { PAGE_SIZE as DATABASE_PAGE_SIZE, readAll, readIn } from "@/server/read-all";
 
 type Env = { Variables: { userId: string } };
 
@@ -68,6 +68,41 @@ reports.get("/advanced-analytics", async (c) => {
     ? Math.min(Math.max(Math.floor(requestedPageSize), 1), 100)
     : 25;
   const search = (c.req.query("search") || "").trim().slice(0, 100);
+  if (section === "stitching") {
+    const analytics = await supabaseAdmin.rpc("shop_tailoring_analytics", {
+      p_from: range.from,
+      p_to: range.to,
+      p_today: shopToday(),
+      p_page: page,
+      p_page_size: pageSize,
+      p_search: search,
+    });
+    if (!analytics.error && analytics.data)
+      return c.json(analytics.data as Record<string, unknown>);
+    if (analytics.error?.code !== "PGRST202")
+      return c.json({ error: "Could not load tailoring analytics." }, 500);
+    const flag = await supabaseAdmin.from("stitching_orders").select("customer_record").limit(0);
+    if (flag.error?.code !== "42703")
+      return c.json({ error: "Tailoring analytics need the reporting database update." }, 503);
+    const { count, error } = await supabaseAdmin
+      .from("stitching_orders")
+      .select("id", { head: true, count: "exact" });
+    if (error) return c.json({ error: "Could not load customer tailoring records." }, 500);
+    return c.json({
+      rows: [],
+      total: 0,
+      garments: [],
+      summary: {
+        received: 0,
+        pending: 0,
+        overdue: 0,
+        ready: 0,
+        delivered: 0,
+        customerRecords: count ?? 0,
+      },
+    });
+  }
+
   const { data, error } = await supabaseAdmin.rpc("shop_advanced_analytics", {
     p_from: range.from,
     p_to: range.to,
@@ -83,8 +118,23 @@ reports.get("/advanced-analytics", async (c) => {
 reports.get("/invoices", async (c) => {
   const range = readRange(c.req.query("from"), c.req.query("to"));
   if ("error" in range) return c.json({ error: range.error }, 400);
+  const args = { p_from: range.from, p_to: range.to };
+  const first = await supabaseAdmin
+    .rpc("shop_invoice_report_details", args)
+    .range(0, DATABASE_PAGE_SIZE - 1);
+  if (!first.error) {
+    const loaded = await readAll((start, end) =>
+      start === 0
+        ? Promise.resolve(first)
+        : supabaseAdmin.rpc("shop_invoice_report_details", args).range(start, end),
+    );
+    if (!loaded || loaded.truncated)
+      return c.json({ error: "Could not load all invoices for this period." }, 500);
+    return c.json({ invoices: loaded.rows });
+  }
+  if (first.error.code !== "PGRST202") return c.json({ error: "Could not load invoices." }, 500);
   const loaded = await loadInvoiceSummaries(range.from, range.to, false);
-  if (!loaded) return c.json({ error: "Could not load invoices." }, 500);
+  if (!loaded || loaded.truncated) return c.json({ error: "Could not load invoices." }, 500);
   return c.json({
     invoices: loaded.rows.map(({ billNo, billedOn, customerName, gross, discount, net }) => ({
       billNo,
@@ -95,6 +145,37 @@ reports.get("/invoices", async (c) => {
       net,
     })),
   });
+});
+
+reports.get("/item-sales", async (c) => {
+  const range = readRange(c.req.query("from"), c.req.query("to"));
+  if ("error" in range) return c.json({ error: range.error }, 400);
+  const exporting = c.req.query("export") === "1";
+  if (exporting) {
+    const denied = await denyUnlessAdmin(c);
+    if (denied) return denied;
+  }
+  const args = {
+    p_from: range.from,
+    p_to: range.to,
+    p_page: readPage(c.req.query("page"), 10000),
+    p_page_size: exporting ? 100 : PAGE_SIZE,
+  };
+  const items = await supabaseAdmin.rpc("shop_item_sales_report", args);
+  if (items.error?.code === "PGRST202" && exporting)
+    return c.json({ error: "Full item-wise exports need the reporting database update." }, 503);
+  const result =
+    items.error?.code === "PGRST202"
+      ? await supabaseAdmin.rpc("shop_advanced_analytics", {
+          ...args,
+          p_section: "sales",
+          p_search: "",
+        })
+      : items;
+  if (result.error || !result.data)
+    return c.json({ error: "Could not load item-wise sales." }, 500);
+  const data = result.data as { products: unknown[]; productTotal: number };
+  return c.json({ products: data.products, productTotal: data.productTotal });
 });
 
 reports.get("/items", async (c) => {
@@ -140,17 +221,18 @@ reports.get("/collections", async (c) => {
 reports.get("/showrooms", async (c) => {
   const range = readRange(c.req.query("from"), c.req.query("to"));
   if ("error" in range) return c.json({ error: range.error }, 400);
-  const payments = await readAll<PaymentRow>((from, to) =>
-    supabaseAdmin
+  const returnsOnly = c.req.query("salesReturns") === "1";
+  const payments = await readAll<PaymentRow>((from, to) => {
+    const query = supabaseAdmin
       .from("payments")
       .select("invoice_id, amount, paid_on, showroom, mode")
       .gte("paid_on", range.from)
-      .lte("paid_on", range.to)
-      .order("paid_on")
-      .order("id")
-      .range(from, to),
-  );
-  if (!payments) return c.json({ error: "Could not load collections." }, 500);
+      .lte("paid_on", range.to);
+    if (returnsOnly) query.eq("mode", "SALES RETURN");
+    return query.order("paid_on").order("id").range(from, to);
+  });
+  if (!payments || payments.truncated)
+    return c.json({ error: "Could not load all payment records for this period." }, 500);
   const rows = payments.rows.filter((row) => !isPendingPayment(row.mode));
   const invoices = await loadInvoiceMap(rows.map((row) => row.invoice_id));
   if (!invoices) return c.json({ error: "Could not load bills." }, 500);

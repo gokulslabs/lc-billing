@@ -1,7 +1,9 @@
 import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
+import { Barcode, Ellipsis, Pencil, Plus } from "lucide-react";
 import { flushSync } from "react-dom";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { z } from "zod";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import {
@@ -19,6 +21,7 @@ import { barcodeLabelsDocument } from "@/lib/barcode-labels";
 import { printHtmlInSameTab } from "@/components/app/ShopSlip";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { ListFooter } from "@/components/app/ListFooter";
+import { PAGE_SIZE } from "@/lib/paging";
 import { DeskTable, PhoneCard, PhoneCards } from "@/components/app/PhoneList";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -62,6 +65,10 @@ export const Route = createFileRoute("/_authenticated/admin/inventory")({
       { name: "description", content: "Stock rows and barcode labels for Ladies Collections." },
     ],
   }),
+  validateSearch: z.object({
+    q: z.string().max(80).optional().catch(undefined),
+    receive: z.string().uuid().optional().catch(undefined),
+  }),
   component: InventoryPage,
 });
 
@@ -71,17 +78,37 @@ function printBarcodeSheet(labels: BarcodeLabel[]) {
 }
 
 function InventoryPage() {
+  const { receive } = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const [tab, setTab] = useState("stock");
+  const [addStock, setAddStock] = useState(false);
   return (
-    <div className="mx-auto max-w-[100rem] space-y-8 p-4 md:p-10">
+    <div className="mx-auto w-full min-w-0 max-w-[100rem] space-y-5 p-4 md:p-8">
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div>
-          <h1 className="text-3xl font-semibold md:text-4xl">Inventory</h1>
+          <h1 className="font-semibold">Inventory</h1>
           <p className="mt-2 text-sm text-muted-foreground">
             Stock by number, current quantity by group, purchase receipts, and barcode labels.
           </p>
         </div>
+        <nav aria-label="Inventory shortcuts" className="flex flex-wrap gap-2">
+          <Button asChild variant="outline">
+            <Link to="/admin/stock-verification">Stock verification</Link>
+          </Button>
+          <Button asChild variant="outline">
+            <Link to="/admin/products">Manage products</Link>
+          </Button>
+          <Button
+            onClick={() => {
+              setTab("stock");
+              setAddStock(true);
+            }}
+          >
+            <Plus aria-hidden /> Add stock
+          </Button>
+        </nav>
       </div>
-      <Tabs defaultValue="stock">
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="h-auto w-full justify-start overflow-x-auto">
           <TabsTrigger value="stock">Stock</TabsTrigger>
           <TabsTrigger value="current">Current stock</TabsTrigger>
@@ -89,7 +116,19 @@ function InventoryPage() {
           <TabsTrigger value="barcodes">Barcodes</TabsTrigger>
         </TabsList>
         <TabsContent value="stock">
-          <StockPanel />
+          <StockPanel
+            addStock={addStock || Boolean(receive)}
+            receivingProductId={receive}
+            onCloseAdd={() => {
+              setAddStock(false);
+              if (receive) {
+                void navigate({
+                  search: (previous) => ({ ...previous, receive: undefined }),
+                  replace: true,
+                });
+              }
+            }}
+          />
         </TabsContent>
         <TabsContent value="current">
           <CurrentStockPanel />
@@ -105,14 +144,24 @@ function InventoryPage() {
   );
 }
 
-function StockPanel() {
+function StockPanel({
+  addStock,
+  receivingProductId,
+  onCloseAdd,
+}: {
+  addStock: boolean;
+  receivingProductId: string | undefined;
+  onCloseAdd: () => void;
+}) {
   const queryClient = useQueryClient();
-  const [q, setQ] = useState("");
+  const { q: initialSearch } = Route.useSearch();
+  const [q, setQ] = useState(initialSearch ?? "");
   const deferred = useDeferredValue(q);
   const [groupId, setGroupId] = useState("");
   const [productId, setProductId] = useState("");
   const [sort, setSort] = useState<InventorySort>("latest");
   const [page, setPage] = useState(1);
+  const [status, setStatus] = useState("all");
   const [editor, setEditor] = useState<InventoryItem | "new" | null>(null);
   const [stickers, setStickers] = useState<BarcodeLabel[]>([]);
   const previewRef = useRef<HTMLDivElement>(null);
@@ -147,10 +196,11 @@ function StockPanel() {
     queryFn: () => apiFetch<{ products: Product[] }>(`/api/products?groupId=${groupId}&picker=1`),
   });
   const stock = useQuery({
-    queryKey: ["inventory", deferred, groupId, productId, sort, page],
+    queryKey: ["inventory", deferred, groupId, productId, sort, page, status],
     queryFn: () => {
       const params = new URLSearchParams();
       if (deferred.trim()) params.set("q", deferred.trim());
+      if (status !== "all") params.set("status", status);
       if (groupId) params.set("groupId", groupId);
       if (productId) params.set("productId", productId);
       params.set("sort", sort);
@@ -164,115 +214,312 @@ function StockPanel() {
 
   return (
     <div className="space-y-4">
-      <ExportExcelButton
-        filename="stock"
-        load={async () => {
-          const params = new URLSearchParams({ export: "1" });
-          if (deferred.trim()) params.set("q", deferred.trim());
-          if (groupId) params.set("groupId", groupId);
-          if (productId) params.set("productId", productId);
-          params.set("sort", sort);
-          const data = await apiFetch<{ items: InventoryItem[] }>(
-            `/api/inventory?${params.toString()}`,
-          );
-          return [
-            {
-              name: "Stock",
-              columns: [
-                "Inventory no.",
-                "Code",
-                "Product",
-                "Group",
-                "Measurement",
-                "Price",
-                "Quantity",
-                "Status",
-              ],
-              rows: data.items.map((item) => [
-                item.inventoryNo,
-                item.productCode,
-                item.productName,
-                item.groupName,
-                item.unit,
-                item.price,
-                item.quantity,
-                item.status,
-              ]),
-            },
-          ];
-        }}
-      />
-      <div className="grid items-center gap-2 md:grid-cols-2 2xl:grid-cols-[minmax(12rem,1fr)_10.5rem_12rem_11rem_auto]">
-        <Input
-          value={q}
-          onChange={(event) => {
-            setQ(event.target.value);
-            setPage(1);
-          }}
-          placeholder="Number, code or name"
-        />
-        <Select
-          value={groupId || "all"}
-          onValueChange={(value) => {
-            setGroupId(value === "all" ? "" : value);
-            setProductId("");
-            setPage(1);
-          }}
-        >
-          <SelectTrigger className="w-full">
-            <SelectValue placeholder="All groups" />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All groups</SelectItem>
-            {(groups.data?.groups ?? []).map((group) => (
-              <SelectItem key={group.id} value={group.id}>
-                {group.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={productId || "all"}
-          onValueChange={(value) => {
-            setProductId(value === "all" ? "" : value);
-            setPage(1);
-          }}
-          disabled={!groupId}
-        >
-          <SelectTrigger className="w-full">
-            <SelectValue placeholder={groupId ? "All products" : "Choose a group first"} />
-          </SelectTrigger>
-          <SelectContent>
-            <SelectItem value="all">All products</SelectItem>
-            {(products.data?.products ?? []).map((product) => (
-              <SelectItem key={product.id} value={product.id}>
-                {product.code} · {product.name}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Select
-          value={sort}
-          onValueChange={(value) => {
-            setSort(value as InventorySort);
-            setPage(1);
-          }}
-        >
-          <SelectTrigger className="w-full" aria-label="Sort inventory">
-            <SelectValue placeholder="Sort inventory" />
-          </SelectTrigger>
-          <SelectContent>
-            {INVENTORY_SORTS.map((option) => (
-              <SelectItem key={option.id} value={option.id}>
-                {option.label}
-              </SelectItem>
-            ))}
-          </SelectContent>
-        </Select>
-        <Button className="rounded-full" onClick={() => setEditor("new")}>
-          Add stock
-        </Button>
-      </div>
+      <section
+        aria-labelledby="inventory-list-heading"
+        className="min-w-0 overflow-hidden rounded-xl border bg-card"
+      >
+        <div className="space-y-3 border-b p-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <h2 id="inventory-list-heading" className="font-semibold">
+              Inventory list
+            </h2>
+            {stock.data ? (
+              <span className="text-sm text-muted-foreground">
+                {stock.data.total.toLocaleString("en-IN")} records
+              </span>
+            ) : null}
+          </div>
+          <ExportExcelButton
+            filename="stock"
+            load={async () => {
+              const params = new URLSearchParams({ export: "1" });
+              if (deferred.trim()) params.set("q", deferred.trim());
+              if (status !== "all") params.set("status", status);
+              if (groupId) params.set("groupId", groupId);
+              if (productId) params.set("productId", productId);
+              params.set("sort", sort);
+              const data = await apiFetch<{ items: InventoryItem[] }>(
+                `/api/inventory?${params.toString()}`,
+              );
+              return [
+                {
+                  name: "Stock",
+                  columns: [
+                    "Inventory no.",
+                    "Code",
+                    "Product",
+                    "Group",
+                    "Measurement",
+                    "Price",
+                    "Quantity",
+                    "Status",
+                  ],
+                  rows: data.items.map((item) => [
+                    item.inventoryNo,
+                    item.productCode,
+                    item.productName,
+                    item.groupName,
+                    item.unit,
+                    item.price,
+                    item.quantity,
+                    item.status,
+                  ]),
+                },
+              ];
+            }}
+          />
+          <div className="grid items-center gap-2 md:grid-cols-2 2xl:grid-cols-[minmax(12rem,1fr)_10.5rem_12rem_11rem_auto]">
+            <Input
+              value={q}
+              onChange={(event) => {
+                setQ(event.target.value);
+                setPage(1);
+              }}
+              aria-label="Find stock"
+              placeholder="Inventory no., product code or name"
+            />
+            <Select
+              value={groupId || "all"}
+              onValueChange={(value) => {
+                setGroupId(value === "all" ? "" : value);
+                setProductId("");
+                setPage(1);
+              }}
+            >
+              <SelectTrigger aria-label="Product group" className="w-full">
+                <SelectValue placeholder="All groups" />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All groups</SelectItem>
+                {(groups.data?.groups ?? []).map((group) => (
+                  <SelectItem key={group.id} value={group.id}>
+                    {group.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={productId || "all"}
+              onValueChange={(value) => {
+                setProductId(value === "all" ? "" : value);
+                setPage(1);
+              }}
+              disabled={!groupId}
+            >
+              <SelectTrigger aria-label="Filter by product" className="w-full">
+                <SelectValue placeholder={groupId ? "All products" : "Choose a group first"} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All products</SelectItem>
+                {(products.data?.products ?? []).map((product) => (
+                  <SelectItem key={product.id} value={product.id}>
+                    {product.code} · {product.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={sort}
+              onValueChange={(value) => {
+                setSort(value as InventorySort);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger className="w-full" aria-label="Sort inventory">
+                <SelectValue placeholder="Sort inventory" />
+              </SelectTrigger>
+              <SelectContent>
+                {INVENTORY_SORTS.map((option) => (
+                  <SelectItem key={option.id} value={option.id}>
+                    {option.label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+            <Select
+              value={status}
+              onValueChange={(value) => {
+                setStatus(value);
+                setPage(1);
+              }}
+            >
+              <SelectTrigger aria-label="Stock status" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All stock</SelectItem>
+                <SelectItem value="available">Available</SelectItem>
+                <SelectItem value="sold">Sold out</SelectItem>
+              </SelectContent>
+            </Select>
+          </div>
+        </div>
+        {stock.isLoading ? <p className="p-4 text-sm text-muted-foreground">Loading…</p> : null}
+        {stock.error instanceof Error ? (
+          <p role="alert" className="p-4 text-sm text-destructive">
+            {stock.error.message}
+          </p>
+        ) : null}
+        {!stock.isLoading && rows.length === 0 ? (
+          <p className="p-6 text-center text-sm text-muted-foreground">
+            No stock matches these filters.
+          </p>
+        ) : null}
+        {rows.length > 0 ? (
+          <>
+            <PhoneCards>
+              {rows.map((item) => (
+                <PhoneCard
+                  key={item.id}
+                  title={item.productName}
+                  detail={`${item.inventoryNo} · ${item.productCode} · ${item.groupName} · ${unitLabel(item.unit)} · ${formatRupees(item.price)} · qty ${formatQty(item.quantity)} · ${item.status}`}
+                >
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="rounded-full"
+                    disabled={labelPreview.isPending}
+                    onClick={() => printInventoryItem(item)}
+                  >
+                    Print
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="rounded-full"
+                    onClick={() => setEditor(item)}
+                  >
+                    Edit
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="rounded-full"
+                    onClick={() => {
+                      if (
+                        !window.confirm(
+                          `Remove inventory ${item.inventoryNo}? This cannot be undone.`,
+                        )
+                      )
+                        return;
+                      void apiFetch(`/api/inventory/${item.id}`, { method: "DELETE" })
+                        .then(() => queryClient.invalidateQueries({ queryKey: ["inventory"] }))
+                        .catch((reason: Error) => toast.error(reason.message));
+                    }}
+                  >
+                    Remove
+                  </Button>
+                </PhoneCard>
+              ))}
+            </PhoneCards>
+            <DeskTable>
+              <Table>
+                <TableHeader className="bg-muted/40">
+                  <TableRow>
+                    <TableHead>Product</TableHead>
+                    <TableHead>Inventory no.</TableHead>
+                    <TableHead>Product code</TableHead>
+                    <TableHead>Category</TableHead>
+                    <TableHead>Unit</TableHead>
+                    <TableHead>Rate</TableHead>
+                    <TableHead>Stock</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rows.map((item) => (
+                    <TableRow key={item.id}>
+                      <TableCell className="font-medium">{item.productName}</TableCell>
+                      <TableCell className="whitespace-nowrap font-mono text-sm">
+                        {item.inventoryNo}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap font-mono text-sm text-primary">
+                        {item.productCode}
+                      </TableCell>
+                      <TableCell>{item.groupName}</TableCell>
+                      <TableCell>{unitLabel(item.unit)}</TableCell>
+                      <TableCell className="whitespace-nowrap tabular-nums">
+                        {formatRupees(item.price)}
+                      </TableCell>
+                      <TableCell>
+                        <Badge
+                          variant={item.status === "available" ? "secondary" : "outline"}
+                          className="whitespace-nowrap capitalize"
+                        >
+                          {formatQty(item.quantity)} · {item.status}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex justify-end">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            title="Print barcode"
+                            aria-label={`Print barcode for ${item.inventoryNo}`}
+                            disabled={labelPreview.isPending}
+                            onClick={() => printInventoryItem(item)}
+                          >
+                            <Barcode aria-hidden />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            title="Edit stock"
+                            aria-label={`Edit stock ${item.inventoryNo}`}
+                            onClick={() => setEditor(item)}
+                          >
+                            <Pencil aria-hidden />
+                          </Button>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label={`More actions for ${item.inventoryNo}`}
+                              >
+                                <Ellipsis aria-hidden />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem
+                                onSelect={() => {
+                                  if (
+                                    !window.confirm(
+                                      `Remove inventory ${item.inventoryNo}? This cannot be undone.`,
+                                    )
+                                  )
+                                    return;
+                                  void apiFetch(`/api/inventory/${item.id}`, { method: "DELETE" })
+                                    .then(() =>
+                                      queryClient.invalidateQueries({ queryKey: ["inventory"] }),
+                                    )
+                                    .catch((reason: Error) => toast.error(reason.message));
+                                }}
+                              >
+                                Remove
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </DeskTable>
+          </>
+        ) : null}
+        {(stock.data?.total ?? 0) > PAGE_SIZE ? (
+          <div className="border-t p-4">
+            <ListFooter
+              page={page}
+              total={stock.data?.total ?? 0}
+              shown={rows.length}
+              onPage={setPage}
+            />
+          </div>
+        ) : null}
+      </section>
       {stickers.length > 0 ? (
         <div ref={previewRef} className="scroll-mt-4 space-y-3">
           <div className="flex items-center justify-between gap-3 print:hidden">
@@ -291,195 +538,62 @@ function StockPanel() {
           <LabelSheet labels={stickers} />
         </div>
       ) : null}
-      {stock.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
-      {stock.error instanceof Error ? (
-        <p className="text-sm text-destructive">{stock.error.message}</p>
+      {addStock || editor !== null ? (
+        <StockDialog
+          item={editor === "new" ? null : editor}
+          receivingProductId={receivingProductId}
+          onOpenChange={(open) => {
+            if (!open) {
+              setEditor(null);
+              onCloseAdd();
+            }
+          }}
+          onSaved={(created) => {
+            setEditor(null);
+            onCloseAdd();
+            if (created.length > 0) {
+              setStickers(
+                created.map((row) => ({
+                  number: row.inventoryNo,
+                  caption: row.productName,
+                  price: row.price,
+                })),
+              );
+            }
+            void queryClient.invalidateQueries({ queryKey: ["inventory"] });
+          }}
+        />
       ) : null}
-      {!stock.isLoading && rows.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No stock yet.</p>
-      ) : null}
-      {rows.length > 0 ? (
-        <>
-          <PhoneCards>
-            {rows.map((item) => (
-              <PhoneCard
-                key={item.id}
-                title={item.inventoryNo}
-                detail={`${item.productCode} · ${item.groupName} · ${item.productName} · ${unitLabel(item.unit)} · ${formatRupees(item.price)} · qty ${formatQty(item.quantity)} · ${item.status}`}
-              >
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="rounded-full"
-                  disabled={labelPreview.isPending}
-                  onClick={() => printInventoryItem(item)}
-                >
-                  Print
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="rounded-full"
-                  onClick={() => setEditor(item)}
-                >
-                  Edit
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="rounded-full"
-                  onClick={() => {
-                    if (
-                      !window.confirm(
-                        `Remove inventory ${item.inventoryNo}? This cannot be undone.`,
-                      )
-                    )
-                      return;
-                    void apiFetch(`/api/inventory/${item.id}`, { method: "DELETE" })
-                      .then(() => queryClient.invalidateQueries({ queryKey: ["inventory"] }))
-                      .catch((reason: Error) => toast.error(reason.message));
-                  }}
-                >
-                  Remove
-                </Button>
-              </PhoneCard>
-            ))}
-          </PhoneCards>
-          <DeskTable>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Inventory no.</TableHead>
-                  <TableHead>Code</TableHead>
-                  <TableHead>Group</TableHead>
-                  <TableHead>Product</TableHead>
-                  <TableHead>Measurement</TableHead>
-                  <TableHead>Rate</TableHead>
-                  <TableHead>Qty</TableHead>
-                  <TableHead>Status</TableHead>
-                  <TableHead className="text-right">Actions</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {rows.map((item) => (
-                  <TableRow key={item.id}>
-                    <TableCell className="whitespace-nowrap font-mono text-sm font-medium">
-                      {item.inventoryNo}
-                    </TableCell>
-                    <TableCell className="whitespace-nowrap font-mono text-sm">
-                      {item.productCode}
-                    </TableCell>
-                    <TableCell>{item.groupName}</TableCell>
-                    <TableCell>{item.productName}</TableCell>
-                    <TableCell>{unitLabel(item.unit)}</TableCell>
-                    <TableCell>{formatRupees(item.price)}</TableCell>
-                    <TableCell>{formatQty(item.quantity)}</TableCell>
-                    <TableCell>
-                      <Badge
-                        variant={item.status === "available" ? "secondary" : "outline"}
-                        className="capitalize"
-                      >
-                        {item.status}
-                      </Badge>
-                    </TableCell>
-                    <TableCell className="text-right">
-                      <DropdownMenu>
-                        <DropdownMenuTrigger asChild>
-                          <Button variant="outline" size="sm" className="rounded-full">
-                            Actions
-                          </Button>
-                        </DropdownMenuTrigger>
-                        <DropdownMenuContent align="end">
-                          <DropdownMenuItem
-                            disabled={labelPreview.isPending}
-                            onSelect={() => printInventoryItem(item)}
-                          >
-                            Print
-                          </DropdownMenuItem>
-                          <DropdownMenuItem onSelect={() => setEditor(item)}>Edit</DropdownMenuItem>
-                          <DropdownMenuItem
-                            onSelect={() => {
-                              if (
-                                !window.confirm(
-                                  `Remove inventory ${item.inventoryNo}? This cannot be undone.`,
-                                )
-                              )
-                                return;
-                              void apiFetch(`/api/inventory/${item.id}`, { method: "DELETE" })
-                                .then(() =>
-                                  queryClient.invalidateQueries({ queryKey: ["inventory"] }),
-                                )
-                                .catch((reason: Error) => toast.error(reason.message));
-                            }}
-                          >
-                            Remove
-                          </DropdownMenuItem>
-                        </DropdownMenuContent>
-                      </DropdownMenu>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </DeskTable>
-        </>
-      ) : null}
-      <ListFooter page={page} total={stock.data?.total ?? 0} shown={rows.length} onPage={setPage} />
-      <StockDialog
-        open={editor !== null}
-        item={editor === "new" ? null : editor}
-        onOpenChange={(open) => {
-          if (!open) setEditor(null);
-        }}
-        onSaved={(created) => {
-          setEditor(null);
-          if (created.length > 0) {
-            setStickers(
-              created.map((row) => ({
-                number: row.inventoryNo,
-                caption: row.productName,
-                price: row.price,
-              })),
-            );
-          }
-          void queryClient.invalidateQueries({ queryKey: ["inventory"] });
-        }}
-      />
     </div>
   );
 }
 
 function StockDialog({
-  open,
   item,
+  receivingProductId,
   onOpenChange,
   onSaved,
 }: {
-  open: boolean;
   item: InventoryItem | null;
+  receivingProductId: string | undefined;
   onOpenChange: (open: boolean) => void;
   onSaved: (created: InventoryItem[]) => void;
 }) {
   const [productQuery, setProductQuery] = useState("");
-  const [productId, setProductId] = useState(item?.productId ?? "");
+  const [productId, setProductId] = useState(item?.productId ?? receivingProductId ?? "");
   const [quantity, setQuantity] = useState(item ? String(item.quantity) : "");
   const [supplierName, setSupplierName] = useState("");
   const [supplierBillNo, setSupplierBillNo] = useState("");
   const [cost, setCost] = useState("");
-  const [seen, setSeen] = useState<string | null>(null);
-  const mode = open ? (item?.id ?? "new") : null;
-  if (mode && seen !== mode) {
-    setSeen(mode);
-    setProductQuery("");
-    setProductId(item?.productId ?? "");
-    setQuantity(item ? String(item.quantity) : "");
-    setSupplierName("");
-    setSupplierBillNo("");
-    setCost("");
-  }
+  const initialProduct = useQuery({
+    queryKey: ["products", "receive", receivingProductId],
+    enabled: Boolean(receivingProductId),
+    queryFn: () =>
+      apiFetch<{ products: Product[] }>(`/api/products?productId=${receivingProductId}`),
+  });
   const products = useQuery({
     queryKey: ["products", "picker", productQuery],
-    enabled: open,
+    enabled: !receivingProductId || Boolean(productQuery.trim()),
     queryFn: () => {
       const params = new URLSearchParams();
       params.set("picker", "1");
@@ -488,12 +602,19 @@ function StockDialog({
     },
   });
   const choices = products.data?.products ?? [];
-  const selected = choices.find((product) => product.id === productId);
+  const preselected = initialProduct.data?.products[0];
+  const listing =
+    preselected && !choices.some((product) => product.id === preselected.id)
+      ? [preselected, ...choices]
+      : choices;
+  const selected = listing.find((product) => product.id === productId);
 
   const save = useMutation({
     mutationFn: () => {
       const amount = Number(quantity);
-      if (!productId) throw new Error("Choose a product.");
+      if (!productId || (!item && productId === receivingProductId && !preselected)) {
+        throw new Error("Choose a product.");
+      }
       if (!Number.isFinite(amount)) throw new Error("Enter a quantity.");
       const paid = cost.trim() === "" ? undefined : Number(cost);
       if (!item && paid === undefined) throw new Error("Enter the cost.");
@@ -524,7 +645,7 @@ function StockDialog({
   });
 
   return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
+    <Dialog open onOpenChange={onOpenChange}>
       <DialogContent>
         <DialogHeader>
           <DialogTitle>{item ? "Edit stock" : "Add stock"}</DialogTitle>
@@ -552,7 +673,11 @@ function StockDialog({
           <Field label="Product" id="stock-product">
             <Select {...(productId ? { value: productId } : {})} onValueChange={setProductId}>
               <SelectTrigger id="stock-product">
-                <SelectValue placeholder={products.isLoading ? "Loading…" : "Choose"} />
+                <SelectValue
+                  placeholder={
+                    products.isLoading || initialProduct.isLoading ? "Loading…" : "Choose"
+                  }
+                />
               </SelectTrigger>
               <SelectContent>
                 {item && !choices.some((product) => product.id === item.productId) ? (
@@ -560,7 +685,7 @@ function StockDialog({
                     {item.productCode} · {item.productName}
                   </SelectItem>
                 ) : null}
-                {choices.map((product) => (
+                {listing.map((product) => (
                   <SelectItem key={product.id} value={product.id}>
                     {product.code} · {product.name}
                   </SelectItem>
@@ -568,6 +693,12 @@ function StockDialog({
               </SelectContent>
             </Select>
           </Field>
+          {receivingProductId &&
+          (initialProduct.isError || (initialProduct.data && !preselected)) ? (
+            <p role="alert" className="text-sm text-destructive">
+              This product could not be loaded. Search by code or name to choose another product.
+            </p>
+          ) : null}
           {selected ? (
             <p className="text-xs text-muted-foreground">
               {selected.groupName} · {unitLabel(selected.unit)} · {formatRupees(selected.price)}
@@ -613,7 +744,13 @@ function StockDialog({
             />
           </Field>
           <DialogFooter>
-            <Button type="submit" className="rounded-full" disabled={save.isPending}>
+            <Button
+              type="submit"
+              className="rounded-full"
+              disabled={
+                save.isPending || (!item && productId === receivingProductId && !preselected)
+              }
+            >
               {save.isPending ? "Saving…" : item ? "Save" : "Add stock"}
             </Button>
           </DialogFooter>

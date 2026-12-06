@@ -384,21 +384,38 @@ const SidebarSeparator = React.forwardRef<
 });
 SidebarSeparator.displayName = "SidebarSeparator";
 
-const SidebarContent = React.forwardRef<HTMLDivElement, React.ComponentProps<"div">>(
-  ({ className, ...props }, ref) => {
-    return (
-      <div
-        ref={ref}
-        data-sidebar="content"
-        className={cn(
-          "flex min-h-0 flex-1 flex-col gap-2 overflow-auto group-data-[collapsible=icon]:overflow-hidden",
-          className,
-        )}
-        {...props}
-      />
-    );
-  },
-);
+const SidebarContent = React.forwardRef<
+  HTMLDivElement,
+  React.ComponentProps<"div"> & { closeOnLink?: boolean }
+>(({ className, onClick, closeOnLink, ...props }, ref) => {
+  const { isMobile, setOpenMobile } = useSidebar();
+  return (
+    <div
+      ref={ref}
+      data-sidebar="content"
+      className={cn(
+        "flex min-h-0 flex-1 flex-col gap-2 overflow-auto group-data-[collapsible=icon]:overflow-hidden",
+        className,
+      )}
+      onClick={(event) => {
+        onClick?.(event);
+        if (
+          closeOnLink &&
+          isMobile &&
+          event.button === 0 &&
+          !event.metaKey &&
+          !event.ctrlKey &&
+          !event.shiftKey &&
+          !event.altKey &&
+          event.target instanceof Element &&
+          event.target.closest("a[href]")
+        )
+          setOpenMobile(false);
+      }}
+      {...props}
+    />
+  );
+});
 SidebarContent.displayName = "SidebarContent";
 
 const SidebarGroup = React.forwardRef<HTMLDivElement, React.ComponentProps<"div">>(

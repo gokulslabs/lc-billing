@@ -1,7 +1,10 @@
+import { z } from "zod";
+import { denyUnlessAdmin } from "@/server/guard";
 import { Hono } from "hono";
 import type { User } from "@supabase/supabase-js";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { passwordProblem } from "@/lib/password";
+import { counterWorkspaceRoutes } from "@/server/counter-workspace";
 import { customerRoutes } from "@/server/customers";
 import { expenseRoutes } from "@/server/expenses";
 import { dashboardRoutes } from "@/server/dashboard";
@@ -62,34 +65,63 @@ api.use("/api/*", async (c, next) => {
 const employees = new Hono<{ Variables: Variables }>();
 
 employees.use("*", async (c, next) => {
-  const userId = c.get("userId");
-  const { data, error } = await supabaseAdmin
-    .from("user_roles")
-    .select("role")
-    .eq("user_id", userId);
-  if (error) return c.json({ error: "Could not check access." }, 500);
-  if (!data?.some((row) => row.role === "admin")) {
-    return c.json({ error: "Only an admin can manage employees." }, 403);
-  }
-  return next();
+  const denied = await denyUnlessAdmin(c, "Only an admin can manage employees.");
+  return denied ?? next();
 });
 
 employees.get("/", async (c) => {
-  const loaded = await readAll<EmployeeRow>((from, to) =>
-    supabaseAdmin
-      .from("employees")
-      .select("id, full_name, email, mobile, department, gender, address, created_at")
-      .order("full_name")
-      .order("id")
-      .range(from, to),
-  );
-  if (!loaded) return c.json({ error: "Could not load employees." }, 500);
+  const [loaded, roles, archived] = await Promise.all([
+    readAll<EmployeeRow>((from, to) =>
+      supabaseAdmin
+        .from("employees")
+        .select("id, full_name, email, mobile, department, gender, address, created_at")
+        .order("full_name")
+        .order("id")
+        .range(from, to),
+    ),
+    loadRoles(),
+    readAll<{ id: string; archived_at: string | null }>((from, to) =>
+      supabaseAdmin
+        .from("employees")
+        .select("id,archived_at")
+        .not("archived_at", "is", null)
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+  if (!loaded || !roles) return c.json({ error: "Could not load employees." }, 500);
+  const archivedById = new Map(archived?.rows.map(({ id, archived_at }) => [id, archived_at]));
+  return c.json({
+    accessAvailable: roles.available && archived !== null,
+    employees: loaded.rows.map((row) => {
+      const role = roles.entries.get(row.id);
+      return {
+        ...toEmployee(row, role?.role ?? null),
+        loginEnabled: role?.enabled ?? false,
+        archivedAt: archivedById.get(row.id) ?? null,
+      };
+    }),
+  });
+});
 
-  const roles = await loadRoles();
-  if (!roles) return c.json({ error: "Could not load access." }, 500);
-
-  const rows = loaded.rows;
-  return c.json({ employees: rows.map((row) => toEmployee(row, roles.get(row.id) ?? "staff")) });
+employees.patch("/:id/access", async (c) => {
+  const member = z.uuid().safeParse(c.req.param("id"));
+  const input = z
+    .object({ action: z.enum(["allow", "block", "archive"]) })
+    .safeParse(await readJson(c));
+  if (!member.success || !input.success)
+    return c.json({ error: "Choose a team member and access action." }, 400);
+  const { error } = await supabaseAdmin.rpc("shop_update_team_access", {
+    actor: c.get("userId"),
+    member: member.data,
+    next_role: null,
+    access_action: input.data.action,
+  });
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
+  if (error?.code === "PGRST202")
+    return c.json({ error: "Login controls need the database update." }, 503);
+  if (error) return c.json({ error: "Could not update login access." }, 500);
+  return c.json({ ok: true });
 });
 
 employees.post("/", async (c) => {
@@ -115,7 +147,7 @@ employees.post("/", async (c) => {
   }
 
   const user = created.user;
-  const saved = await saveEmployee(user, {
+  const saved = await saveEmployee(user, c.get("userId"), {
     fullName: input.fullName,
     email,
     mobile: blankToNull(input.mobile),
@@ -143,7 +175,7 @@ employees.patch("/:id", async (c) => {
   if (!isDepartment(input.department) && input.department !== existing.department) {
     return c.json({ error: "Choose a department." }, 400);
   }
-  const roleChange = await setRole(id, input.role);
+  const roleChange = await setRole(c.get("userId"), id, input.role);
   if (roleChange) return c.json({ error: roleChange }, 400);
 
   const { error: profileError } = await supabaseAdmin
@@ -202,6 +234,7 @@ employees.post("/:id/password", async (c) => {
   return c.json({ ok: true });
 });
 
+api.route("/api/counter", counterWorkspaceRoutes);
 api.route("/api/dashboard", dashboardRoutes);
 api.route("/api/employees", employees);
 api.route("/api/product-groups", productGroupRoutes);
@@ -222,15 +255,28 @@ async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<u
   }
 }
 
-async function loadRoles(): Promise<Map<string, AppRole> | null> {
-  const { data, error } = await supabaseAdmin.from("user_roles").select("user_id, role");
-  if (error) return null;
-  const roles = new Map<string, AppRole>();
-  for (const row of data ?? []) {
-    const current = roles.get(row.user_id);
-    if (row.role === "admin" || !current) roles.set(row.user_id, row.role);
+async function loadRoles() {
+  const access = await supabaseAdmin.from("user_roles").select("user_id, role, login_enabled");
+  const fallback =
+    access.error?.code === "42703"
+      ? await supabaseAdmin.from("user_roles").select("user_id, role")
+      : null;
+  const rows = fallback
+    ? fallback.data?.map((row) => ({ ...row, login_enabled: true }))
+    : access.data;
+  if (!rows) return null;
+  const entries = new Map<string, { role: AppRole; enabled: boolean }>();
+  for (const row of rows) {
+    const prior = entries.get(row.user_id);
+    if (
+      !prior ||
+      (!prior.enabled && row.login_enabled) ||
+      (prior.enabled === row.login_enabled && row.role === "admin")
+    ) {
+      entries.set(row.user_id, { role: row.role, enabled: row.login_enabled });
+    }
   }
-  return roles;
+  return { available: !fallback, entries };
 }
 
 async function adminIds(): Promise<string[] | null> {
@@ -242,7 +288,19 @@ async function adminIds(): Promise<string[] | null> {
   return (data ?? []).map((row) => row.user_id);
 }
 
-async function setRole(userId: string, role: AppRole): Promise<string | null> {
+async function setRole(actor: string, userId: string, role: AppRole): Promise<string | null> {
+  if (actor === userId && role !== "admin") return "You cannot demote your own account.";
+  const updated = await supabaseAdmin.rpc("shop_update_team_access", {
+    actor,
+    member: userId,
+    next_role: role,
+    access_action: null,
+  });
+  if (!updated.error) return null;
+  if (updated.error.code !== "PGRST202")
+    return updated.error.code === "PT409" ? updated.error.message : "Could not update access.";
+  const schema = await supabaseAdmin.from("user_roles").select("login_enabled").limit(1);
+  if (schema.error?.code !== "42703") return "Login controls need the database update.";
   const admins = await adminIds();
   if (!admins) return "Could not check access.";
   if (wouldRemoveLastAdmin(admins, userId, role)) return "The shop needs at least one admin.";
@@ -269,6 +327,7 @@ async function findEmployee(id: string): Promise<EmployeeRow | null> {
 
 async function saveEmployee(
   user: User,
+  actor: string,
   input: {
     fullName: string;
     email: string;
@@ -296,7 +355,7 @@ async function saveEmployee(
   });
   if (insertError) return { error: "Could not save the employee." };
 
-  const roleError = await setRole(user.id, input.role);
+  const roleError = await setRole(actor, user.id, input.role);
   if (roleError) return { error: roleError };
 
   return {
@@ -316,7 +375,7 @@ async function saveEmployee(
   };
 }
 
-function toEmployee(row: EmployeeRow, role: AppRole): Employee {
+function toEmployee(row: EmployeeRow, role: AppRole | null): Employee {
   return {
     id: row.id,
     fullName: row.full_name,
@@ -326,6 +385,8 @@ function toEmployee(row: EmployeeRow, role: AppRole): Employee {
     gender: row.gender,
     address: row.address,
     role,
+    loginEnabled: role !== null,
+    archivedAt: null,
   };
 }
 

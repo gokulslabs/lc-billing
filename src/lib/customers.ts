@@ -8,6 +8,15 @@ export type Customer = {
   bookNo: string | null;
 };
 
+export type CustomerActivity = {
+  purchaseDays: number;
+  billed: number;
+  firstPurchase: string | null;
+  lastPurchase: string | null;
+  orderCount: number;
+  openOrders: number;
+};
+
 export type CustomerBillLine = {
   inventoryNo: string;
   productName: string;
@@ -34,6 +43,7 @@ export type CustomerBill = {
 };
 
 export type CustomerOrder = {
+  customerRecord?: boolean;
   id: string;
   orderNo: string;
   garment: string;
@@ -42,6 +52,25 @@ export type CustomerOrder = {
   deliveryOn: string | null;
   status: string;
   amount: number;
+};
+
+export type CustomerMeasurementCard = {
+  personName?: string | null;
+  id: string;
+  orderNo: string;
+  orderedOn: string;
+  garment: string;
+  productId: string;
+  measurements: { label: string; value: string }[];
+};
+
+export type CustomerProfileActivity = Pick<
+  CustomerActivity,
+  "purchaseDays" | "firstPurchase" | "lastPurchase"
+> & {
+  tailoringOrders: { total: number; open: number } | null;
+  productsBought: number | null;
+  recordedReturns: number | null;
 };
 
 export type CustomerHistory = {
@@ -54,6 +83,7 @@ export type CustomerHistory = {
   orders: CustomerOrder[];
   orderTotal: number;
   orderPage: number;
+  activity?: CustomerProfileActivity | null;
 };
 
 const optionalText = (max: number) => z.string().trim().max(max);

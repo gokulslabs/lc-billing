@@ -1,6 +1,7 @@
 import { useDeferredValue, useState, type ReactNode } from "react";
-import { createFileRoute } from "@tanstack/react-router";
+import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { Pencil, Plus, Tags, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import {
@@ -10,6 +11,7 @@ import {
   unitLabel,
   type Product,
   type ProductSort,
+  type CategoryStock,
   type ProductGroup,
   type Unit,
 } from "@/lib/products";
@@ -59,7 +61,9 @@ export const Route = createFileRoute("/_authenticated/admin/products")({
   component: ProductsPage,
 });
 
-function ProductsPage() {
+export function ProductsPage({ categories = false }: { categories?: boolean } = {}) {
+  const [tab, setTab] = useState(categories ? "groups" : "products");
+  const [categoryOpen, setCategoryOpen] = useState(false);
   const [q, setQ] = useState("");
   const deferred = useDeferredValue(q);
   const [groupId, setGroupId] = useState("");
@@ -71,6 +75,7 @@ function ProductsPage() {
   });
   const products = useQuery({
     queryKey: ["products", deferred, groupId, sort, page],
+    enabled: tab === "products",
     queryFn: () => {
       const params = new URLSearchParams();
       if (deferred.trim()) params.set("q", deferred.trim());
@@ -82,18 +87,33 @@ function ProductsPage() {
   });
 
   return (
-    <div className="mx-auto max-w-[100rem] space-y-8 p-4 md:p-10">
-      <div>
-        <h1 className="text-3xl font-semibold md:text-4xl">Products</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Groups, prices, and the discount for each group.
-        </p>
-      </div>
+    <div className="mx-auto w-full min-w-0 max-w-[100rem] space-y-5 p-4 md:p-8">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-semibold">{categories ? "Categories" : "Products"}</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            {categories
+              ? "Manage product groups, discounts, and stock availability."
+              : "Manage products, codes, and prices."}
+          </p>
+        </div>
 
-      <Tabs defaultValue="products">
+        {categories ? (
+          <Button
+            type="button"
+            onClick={() => {
+              setTab("groups");
+              setCategoryOpen(true);
+            }}
+          >
+            <Plus aria-hidden /> Add category
+          </Button>
+        ) : null}
+      </header>
+      <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="h-auto w-full justify-start overflow-x-auto">
           <TabsTrigger value="products">Products</TabsTrigger>
-          <TabsTrigger value="groups">Groups</TabsTrigger>
+          <TabsTrigger value="groups">Categories</TabsTrigger>
           <TabsTrigger value="discounts">Group discounts</TabsTrigger>
         </TabsList>
         <TabsContent value="products" className="space-y-4">
@@ -127,6 +147,14 @@ function ProductsPage() {
             groups={groups.data?.groups ?? []}
             loading={groups.isLoading}
             error={groups.error instanceof Error ? groups.error.message : null}
+            addCategory={categoryOpen}
+            onCloseAdd={() => setCategoryOpen(false)}
+            hideAddButton={categories}
+            onProducts={(id) => {
+              setGroupId(id);
+              setPage(1);
+              setTab("products");
+            }}
           />
         </TabsContent>
         <TabsContent value="discounts">
@@ -276,6 +304,11 @@ function ProductPanel({
                 title={product.name || product.code}
                 detail={`${product.code} · ${product.groupName} · ${unitLabel(product.unit)} · ${formatRupees(product.price)}${product.discountPercent ? ` · ${product.discountPercent}%` : ""}`}
               >
+                <Button asChild variant="outline" size="sm" className="rounded-full">
+                  <Link to="/admin/inventory" search={{ receive: product.id }}>
+                    Add stock
+                  </Link>
+                </Button>
                 <Button
                   variant="outline"
                   size="sm"
@@ -333,6 +366,11 @@ function ProductPanel({
                       {product.discountPercent ? `${product.discountPercent}%` : ""}
                     </TableCell>
                     <TableCell className="space-x-2 text-right">
+                      <Button asChild variant="outline" size="sm" className="rounded-full">
+                        <Link to="/admin/inventory" search={{ receive: product.id }}>
+                          Add stock
+                        </Link>
+                      </Button>
                       <Button
                         variant="outline"
                         size="sm"
@@ -460,49 +498,109 @@ function GroupPanel({
   groups,
   loading,
   error,
+  addCategory,
+  onCloseAdd,
+  hideAddButton,
+  onProducts,
 }: {
   groups: ProductGroup[];
   loading: boolean;
   error: string | null;
+  addCategory: boolean;
+  onCloseAdd: () => void;
+  hideAddButton: boolean;
+  onProducts: (id: string) => void;
 }) {
   const queryClient = useQueryClient();
+  const [search, setSearch] = useState("");
+  const visible = groups.filter((group) =>
+    `${group.name} ${group.code}`.toLowerCase().includes(search.trim().toLowerCase()),
+  );
   const [editor, setEditor] = useState<ProductGroup | "new" | null>(null);
+  const stock = useQuery({
+    queryKey: ["inventory", "category-stock"],
+    queryFn: () =>
+      apiFetch<{ summaries: Record<string, CategoryStock> }>("/api/product-groups/stock-summary"),
+  });
+  function remove(group: ProductGroup) {
+    if (!window.confirm(`Remove ${group.name}? This cannot be undone.`)) return;
+    void apiFetch(`/api/product-groups/${group.id}`, { method: "DELETE" })
+      .then(() => queryClient.invalidateQueries({ queryKey: ["product-groups"] }))
+      .catch((reason: Error) => toast.error(reason.message));
+  }
   return (
-    <div className="space-y-4">
-      <div className="flex justify-end gap-2">
-        <ExportExcelButton
-          filename="product-groups"
-          load={async () => [
-            {
-              name: "Groups",
-              columns: ["Group", "Code", "Discount %", "Products"],
-              rows: groups.map((group) => [
-                group.name,
-                group.code,
-                group.discountPercent || "",
-                group.productCount,
-              ]),
-            },
-          ]}
+    <section className="min-w-0 space-y-3 rounded-xl border bg-card" aria-label="Category list">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-4">
+        <h2 className="w-full font-semibold">Category list</h2>
+        <Input
+          aria-label="Search categories"
+          placeholder="Search categories"
+          className="max-w-xs"
+          value={search}
+          onChange={(event) => setSearch(event.target.value)}
         />
-        <Button className="rounded-full" onClick={() => setEditor("new")}>
-          Add group
-        </Button>
+        <div className="flex flex-wrap gap-2">
+          <ExportExcelButton
+            filename="product-groups"
+            load={async () => [
+              {
+                name: "Groups",
+                columns: ["Group", "Code", "Discount %", "Products"],
+                rows: groups.map((group) => [
+                  group.name,
+                  group.code,
+                  group.discountPercent || "",
+                  group.productCount,
+                ]),
+              },
+            ]}
+          />
+          {!hideAddButton ? (
+            <Button type="button" onClick={() => setEditor("new")}>
+              <Plus aria-hidden /> Add category
+            </Button>
+          ) : null}
+          {!loading && !error ? (
+            <p className="self-center text-sm text-muted-foreground">{visible.length} records</p>
+          ) : null}
+        </div>
       </div>
+      {stock.isError ? (
+        <p role="status" className="px-4 text-sm text-muted-foreground">
+          Stock totals are temporarily unavailable.
+        </p>
+      ) : null}
       {loading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
       {error ? <p className="text-sm text-destructive">{error}</p> : null}
-      {!loading && groups.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No groups yet.</p>
+      {!loading && visible.length === 0 ? (
+        <p className="text-sm text-muted-foreground">
+          {search.trim() ? "No categories match." : "No categories yet."}
+        </p>
       ) : null}
-      {groups.length > 0 ? (
+      {visible.length > 0 ? (
         <>
           <PhoneCards>
-            {groups.map((group) => (
+            {visible.map((group) => (
               <PhoneCard
                 key={group.id}
                 title={group.name}
                 detail={`${group.code}${group.discountPercent ? ` · ${group.discountPercent}%` : ""} · ${group.productCount} products`}
               >
+                {stock.data?.summaries[group.id] ? (
+                  <p className="w-full text-xs text-muted-foreground">
+                    {stock.data.summaries[group.id]?.availableProducts} available ·{" "}
+                    {stock.data.summaries[group.id]?.pieces} pcs ·{" "}
+                    {stock.data.summaries[group.id]?.metres} m
+                  </p>
+                ) : null}
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onProducts(group.id)}
+                >
+                  Products
+                </Button>
                 <Button
                   variant="outline"
                   size="sm"
@@ -515,12 +613,7 @@ function GroupPanel({
                   variant="outline"
                   size="sm"
                   className="rounded-full"
-                  onClick={() => {
-                    if (!window.confirm(`Remove ${group.name}? This cannot be undone.`)) return;
-                    void apiFetch(`/api/product-groups/${group.id}`, { method: "DELETE" })
-                      .then(() => queryClient.invalidateQueries({ queryKey: ["product-groups"] }))
-                      .catch((reason: Error) => toast.error(reason.message));
-                  }}
+                  onClick={() => remove(group)}
                 >
                   Remove
                 </Button>
@@ -530,68 +623,107 @@ function GroupPanel({
           <DeskTable>
             <Table>
               <TableHeader>
-                <TableRow>
-                  <TableHead>Group</TableHead>
+                <TableRow className="bg-muted/40">
+                  <TableHead>Category</TableHead>
                   <TableHead>Code</TableHead>
                   <TableHead>Discount</TableHead>
                   <TableHead>Products</TableHead>
+                  <TableHead>Available products</TableHead>
+                  <TableHead>Units in stock</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {groups.map((group) => (
-                  <TableRow key={group.id}>
-                    <TableCell className="font-medium">{group.name}</TableCell>
-                    <TableCell>{group.code}</TableCell>
-                    <TableCell>
-                      {group.discountPercent ? `${group.discountPercent}%` : ""}
-                    </TableCell>
-                    <TableCell>{group.productCount}</TableCell>
-                    <TableCell className="space-x-2 text-right">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="rounded-full"
-                        onClick={() => setEditor(group)}
-                      >
-                        Edit
-                      </Button>
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="rounded-full"
-                        onClick={() => {
-                          if (!window.confirm(`Remove ${group.name}? This cannot be undone.`))
-                            return;
-                          void apiFetch(`/api/product-groups/${group.id}`, { method: "DELETE" })
-                            .then(() =>
-                              queryClient.invalidateQueries({ queryKey: ["product-groups"] }),
-                            )
-                            .catch((reason: Error) => toast.error(reason.message));
-                        }}
-                      >
-                        Remove
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
+                {visible.map((group) => {
+                  const summary =
+                    stock.data?.summaries[group.id] ??
+                    (stock.isSuccess ? { availableProducts: 0, pieces: 0, metres: 0 } : null);
+                  return (
+                    <TableRow key={group.id}>
+                      <TableCell className="font-medium">
+                        <span className="flex items-center gap-2">
+                          <Tags className="size-4 text-primary" aria-hidden /> {group.name}
+                        </span>
+                      </TableCell>
+                      <TableCell>{group.code}</TableCell>
+                      <TableCell>
+                        {group.discountPercent ? `${group.discountPercent}%` : ""}
+                      </TableCell>
+                      <TableCell>
+                        <Button
+                          variant="link"
+                          size="sm"
+                          className="h-auto p-0"
+                          aria-label={`View products in ${group.name}`}
+                          onClick={() => onProducts(group.id)}
+                        >
+                          {group.productCount}
+                        </Button>
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap">
+                        {summary ? (
+                          <span className="rounded-full bg-emerald-500/10 px-2 py-1 text-xs">
+                            {summary.availableProducts} of {group.productCount}
+                          </span>
+                        ) : (
+                          "—"
+                        )}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap tabular-nums">
+                        {summary
+                          ? [
+                              summary.pieces ? `${summary.pieces.toLocaleString("en-IN")} pcs` : "",
+                              summary.metres ? `${summary.metres.toLocaleString("en-IN")} m` : "",
+                            ]
+                              .filter(Boolean)
+                              .join(" · ") || "0"
+                          : "—"}
+                      </TableCell>
+                      <TableCell>
+                        <div className="flex justify-end">
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Edit category ${group.name}`}
+                            onClick={() => setEditor(group)}
+                          >
+                            <Pencil aria-hidden />
+                          </Button>
+                          <Button
+                            variant="ghost"
+                            size="icon"
+                            aria-label={`Remove category ${group.name}`}
+                            onClick={() => remove(group)}
+                          >
+                            <Trash2 aria-hidden />
+                          </Button>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  );
+                })}
               </TableBody>
             </Table>
           </DeskTable>
         </>
       ) : null}
       <GroupDialog
-        open={editor !== null}
+        open={addCategory || editor !== null}
         group={editor === "new" ? null : editor}
         onOpenChange={(open) => {
-          if (!open) setEditor(null);
+          if (!open) {
+            setEditor(null);
+            onCloseAdd();
+          }
         }}
         onSaved={() => {
           setEditor(null);
+          onCloseAdd();
+          void queryClient.invalidateQueries({ queryKey: ["inventory", "category-stock"] });
           void queryClient.invalidateQueries({ queryKey: ["product-groups"] });
         }}
       />
-    </div>
+    </section>
   );
 }
 

@@ -6,6 +6,8 @@ import {
   UNRECORDED_BILL_ERROR,
   UNRECORDED_NAME,
 } from "@/lib/customers";
+import { TAILORING_SERVICE_PRODUCT } from "@/lib/tailoring-workflow";
+import { checkoutSchema } from "@/lib/checkout";
 import { quantityForUnit } from "@/lib/inventory";
 import type { Unit } from "@/lib/products";
 import {
@@ -32,6 +34,7 @@ import {
   type InvoiceDetail,
   type InvoiceItem,
   type InvoiceLine,
+  type InvoiceListRow,
   type InvoicePayment,
   type InvoiceSummary,
 } from "@/lib/sales";
@@ -157,7 +160,8 @@ sales.get("/items", async (c) => {
     exporting,
   );
   if ("error" in invoices) return c.json({ error: invoices.error }, 500);
-  if (invoices.rows.length === 0) return c.json({ items: [], total: 0 });
+  if (invoices.rows.length === 0)
+    return c.json({ items: [], total: 0, invoiceTotal: invoices.total });
   const byId = new Map(invoices.rows.map((row) => [row.id, row]));
   const columns = await invoiceLineColumns();
   const data = await readIn<LineRow>([...byId.keys()], (chunk, from, to) =>
@@ -192,7 +196,7 @@ sales.get("/items", async (c) => {
     };
     return [item];
   });
-  return c.json({ items, total: items.length });
+  return c.json({ items, total: items.length, invoiceTotal: invoices.total });
 });
 
 sales.get("/preview", async (c) => {
@@ -206,6 +210,7 @@ sales.get("/preview", async (c) => {
   return c.json({
     preview: {
       inventoryNo: stock.inventory_no,
+      productId: stock.product_id,
       productCode: product.code,
       groupName: product.groupName,
       productName: product.name,
@@ -336,7 +341,8 @@ sales.get("/", async (c) => {
     if (error || !data) return c.json({ error: "Could not load bills." }, 500);
     const summaries = await summarize(data.rows);
     if ("error" in summaries) return c.json({ error: summaries.error }, 500);
-    return c.json({ invoices: summaries.invoices, total: data.total, page });
+    const invoices = await invoiceListDetails(summaries.invoices);
+    return c.json({ invoices, total: data.total, page });
   }
   const loaded = await loadInvoices(range.from, range.to, q, page, true);
   if ("error" in loaded) return c.json({ error: loaded.error }, 500);
@@ -347,7 +353,31 @@ sales.get("/", async (c) => {
     return c.json({ invoices: chosen, total: chosen.length, page: 1 });
   }
   const start = (page - 1) * PAGE_SIZE;
-  return c.json({ invoices: chosen.slice(start, start + PAGE_SIZE), total: chosen.length, page });
+  const invoices = await invoiceListDetails(chosen.slice(start, start + PAGE_SIZE));
+  return c.json({ invoices, total: chosen.length, page });
+});
+
+sales.post("/checkout", async (c) => {
+  const parsed = checkoutSchema.safeParse(await readJson(c));
+  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
+  const { idempotencyKey, tailoring, ...regularCheckout } = parsed.data;
+  const checkout = tailoring?.length ? { ...regularCheckout, tailoring } : regularCheckout;
+  const { data: invoiceId, error } = await supabaseAdmin.rpc("shop_checkout_invoice", {
+    p_key: idempotencyKey,
+    p_hash: requestHash([JSON.stringify(checkout)]),
+    p_actor: c.get("userId"),
+    p_day: shopToday(),
+    p_checkout: checkout,
+  });
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
+  if (missingOperation(error))
+    return c.json(
+      { error: "Checkout is unavailable on this database. Your draft is still saved." },
+      503,
+    );
+  if (error || !invoiceId)
+    return c.json({ error: "Could not confirm the sale. Retry the same draft." }, 500);
+  return c.json({ invoiceId }, 201);
 });
 
 sales.post("/", async (c) => {
@@ -442,6 +472,7 @@ sales.post("/:id/customer", async (c) => {
     .from("invoices")
     .update({ customer_id: customer.id })
     .eq("id", invoice.id);
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
   if (error) return c.json({ error: "Could not attach the customer." }, 500);
   const detail = await loadDetail(invoice.id);
   if ("error" in detail) return c.json({ error: detail.error }, detail.status);
@@ -778,6 +809,57 @@ async function summarize(
   };
 }
 
+// Detail fields are loaded for the visible page after the existing filtering and sorting.
+async function invoiceListDetails(bills: InvoiceSummary[]): Promise<InvoiceListRow[]> {
+  const ids = bills.map(({ id }) => id);
+  const [lines, payments, customers] = await Promise.all([
+    readIn<{ invoice_id: string }>(ids, (chunk, from, to) =>
+      supabaseAdmin
+        .from("invoice_lines")
+        .select("invoice_id")
+        .in("invoice_id", chunk)
+        .order("id")
+        .range(from, to),
+    ),
+    readIn<{ invoice_id: string; mode: string | null }>(ids, (chunk, from, to) =>
+      supabaseAdmin
+        .from("payments")
+        .select("invoice_id, mode")
+        .in("invoice_id", chunk)
+        .order("id")
+        .range(from, to),
+    ),
+    readIn<{ id: string; phone: string | null }>(
+      bills.map(({ customerId }) => customerId),
+      (chunk, from, to) =>
+        supabaseAdmin
+          .from("customers")
+          .select("id, phone")
+          .in("id", chunk)
+          .order("id")
+          .range(from, to),
+    ),
+  ]);
+  const counts = new Map<string, number>();
+  for (const line of lines ?? [])
+    counts.set(line.invoice_id, (counts.get(line.invoice_id) ?? 0) + 1);
+
+  const modes = new Map<string, Set<string>>();
+  for (const payment of payments ?? []) {
+    if (isPendingPayment(payment.mode)) continue;
+    const used = modes.get(payment.invoice_id) ?? new Set<string>();
+    used.add(payment.mode ?? "");
+    modes.set(payment.invoice_id, used);
+  }
+  const phones = new Map(customers?.map(({ id, phone }) => [id, phone]));
+  return bills.map((bill) => ({
+    ...bill,
+    itemCount: lines ? (counts.get(bill.id) ?? 0) : null,
+    paymentModes: [...(modes.get(bill.id) ?? [])].sort(),
+    customerPhone: phones.get(bill.customerId) ?? null,
+  }));
+}
+
 async function loadDetail(
   id: string,
 ): Promise<{ invoice: InvoiceDetail } | { error: string; status: 404 | 500 }> {
@@ -810,11 +892,21 @@ async function loadDetail(
   );
   const stock = await stockStatus(stockIds);
   if (!stock) return { error: "Could not load stock.", status: 500 };
+  const tailoringLinks = lineRows.some((row) => row.product_id === TAILORING_SERVICE_PRODUCT)
+    ? await supabaseAdmin
+        .from("invoice_lines")
+        .select("id, stitching_order_id")
+        .eq("invoice_id", id)
+        .not("stitching_order_id", "is", null)
+    : { data: [], error: null };
+  if (tailoringLinks.error) return { error: "Could not load tailoring links.", status: 500 };
+  const linkedOrders = new Map(tailoringLinks.data.map((row) => [row.id, row.stitching_order_id]));
   const mapped = lineRows.flatMap((row) => {
     const product = products.get(row.product_id);
     if (!product) return [];
     const status = row.inventory_item_id ? (stock.get(row.inventory_item_id) ?? "—") : "—";
-    return [toLine(row, product, status)];
+    const stitchingOrderId = linkedOrders.get(row.id);
+    return [{ ...toLine(row, product, status), ...(stitchingOrderId ? { stitchingOrderId } : {}) }];
   });
   const paymentRows = ((payments.data ?? []) as PaymentRow[]).map(toPayment);
   const total = round2(mapped.reduce((sum, line) => sum + line.amount, 0));

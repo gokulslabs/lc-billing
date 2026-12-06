@@ -37,12 +37,280 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       .filter((name) => name.endsWith(".sql"))
       .sort();
     for (const file of files) {
+      if (file === "0036_customer_tailoring_records.sql") {
+        await sql.unsafe(`
+          with customer as (insert into customers (name) values ('Imported tailoring customer') returning id)
+          insert into stitching_orders (customer_id, order_no, ordered_on, delivery_on, status, checkout_billable)
+          select id, 'IMPORTED-REFERENCE', '2026-10-01', '2026-10-20', 'PENDING', false from customer;
+          insert into stitching_order_measurements (order_id, label, value, sort_order)
+          select id, 'WAIST', '34+2', 0 from stitching_orders where order_no = 'IMPORTED-REFERENCE';
+        `);
+      }
       await sql.unsafe(readFileSync(join(dir, file), "utf8"));
     }
   }, 60_000);
 
   afterAll(async () => {
     await sql.end();
+  });
+
+  it("posts checkout and payment once, and rolls back a sale when another cashier takes stock", async () => {
+    const [group] = await sql<{ id: string }[]>`
+      insert into product_groups (code, name) values ('CO', 'Checkout test') returning id
+    `;
+    const [product] = await sql<{ id: string }[]>`
+      insert into products (code, name, group_id, unit, price)
+      values ('CO-1', 'Test piece', ${group!.id}, 'NO', 100) returning id
+    `;
+    await sql`
+      insert into inventory_items (product_id, inventory_no, quantity, status)
+      values (${product!.id}, 'IN9330001', 1, 'available'),
+        (${product!.id}, 'IN9330002', 1, 'available'), (${product!.id}, 'IN9330003', 1, 'available')
+    `;
+    const item = (inventoryNo: string) => ({
+      inventoryNo,
+      productId: product!.id,
+      quantity: 1,
+      rate: 100,
+    });
+    const checkout = {
+      customer: { kind: "walk-in" },
+      lines: [item("IN9330002")],
+      discount: 10,
+      total: 90,
+      paymentMode: "UPI",
+      received: 60,
+    };
+    const post = (
+      key: string,
+      data: {
+        customer: Record<string, string>;
+        lines: ReturnType<typeof item>[];
+        discount: number;
+        total: number;
+        paymentMode: string;
+        received: number;
+      },
+      client = sql,
+    ) => client<{ id: string }[]>`
+      select shop_checkout_invoice(${key}, ${JSON.stringify(data)}, null, current_date, ${client.json(data)}) id
+    `;
+    await sql.unsafe(`
+      alter role service_role bypassrls;
+      grant usage on schema public to service_role;
+      grant select, insert, update on customers, invoices, invoice_lines,
+        inventory_items, products, product_groups, payments to service_role;
+    `);
+    const [access] = await sql<{ allowed: boolean }[]>`
+      select has_function_privilege('authenticated', 'shop_checkout_invoice(text,text,uuid,date,jsonb)', 'execute') allowed
+    `;
+    expect(access?.allowed).toBe(false);
+    const other = postgres(url, { max: 1 });
+    try {
+      const winner = await sql.begin(async (tx) => {
+        await tx`set local role service_role`;
+        return tx<{ id: string }[]>`
+          select shop_checkout_invoice('checkout-test-first', ${JSON.stringify(checkout)}, null,
+            current_date, ${tx.json(checkout)}) id
+        `;
+      });
+      const replay = await post("checkout-test-first", checkout, other);
+      expect(replay[0]?.id).toBe(winner[0]?.id);
+      await expect(
+        post("checkout-test-first", { ...checkout, received: 55 }, other),
+      ).rejects.toThrow(/different sale/);
+      const billId = winner[0]!.id;
+      const [saved] = await sql`
+        select b.status, l.amount::text net, p.amount::text paid, l.product_name,
+          i.quantity::text on_hand
+        from invoices b join invoice_lines l on l.invoice_id = b.id
+        join payments p on p.invoice_id = b.id
+        join inventory_items i on i.id = l.inventory_item_id
+        where b.id = ${billId}
+      `;
+      expect(saved).toMatchObject({
+        status: "partial",
+        net: "90.00",
+        paid: "60.00",
+        product_name: "Test piece",
+        on_hand: "0.000",
+      });
+      const [invoiceReport] = await sql`
+        select "lineCount", "paymentModes", "recordedReturns"::text as returns, net::text as net
+        from shop_invoice_report_details(current_date, current_date)
+      `;
+      expect(invoiceReport).toMatchObject({
+        lineCount: 1,
+        paymentModes: ["UPI"],
+        returns: "0",
+        net: "90.00",
+      });
+      const [listed] = await sql<{ result: { products: object[]; productTotal: number } }[]>`
+        select shop_item_sales_report(current_date, current_date, 1, 1) as result
+      `;
+      expect(listed?.result.productTotal).toBe(1);
+      expect(listed?.result.products).toMatchObject([
+        { code: "CO-1", unit: "NO", quantity_sold: 1, net_sales: 90 },
+      ]);
+      await expect(
+        post(
+          "checkout-test-failed",
+          {
+            ...checkout,
+            customer: { kind: "new", name: "Rollback buyer", phone: "", address: "" },
+            lines: [item("IN9330001"), item("IN9330002")],
+            discount: 0,
+            total: 200,
+            received: 200,
+          },
+          other,
+        ),
+      ).rejects.toThrow(/Stock changed for IN9330002/);
+      const [rollback] = await sql`
+        select quantity::text, status from inventory_items where inventory_no = 'IN9330001'
+      `;
+      expect(rollback).toEqual({ quantity: "1.000", status: "available" });
+      expect(await sql`select id from customers where name = 'Rollback buyer'`).toHaveLength(0);
+      expect(await sql`select id from payments where invoice_id = ${billId}`).toHaveLength(1);
+      expect(
+        await sql`select id from shop_audit where action = 'checkout' and record_id = ${billId}`,
+      ).toHaveLength(1);
+
+      const due = { ...checkout, lines: [item("IN9330003")], received: 0, paymentMode: "DUE" };
+      const results = await Promise.allSettled([
+        post("checkout-test-due-a", due),
+        post("checkout-test-due-b", due, other),
+      ]);
+      expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+      expect(results.filter((result) => result.status === "rejected")).toHaveLength(1);
+      const walkInBills = await sql`
+        select b.status, b.customer_id from invoices b join customers c on c.id = b.customer_id
+        where c.is_walk_in order by b.status
+      `;
+      expect(walkInBills.map(({ status }) => status)).toEqual(["open", "partial"]);
+      expect(new Set(walkInBills.map(({ customer_id }) => customer_id)).size).toBe(1);
+    } finally {
+      await other.end();
+    }
+  });
+
+  it("links a tailoring-only or mixed invoice once and preserves earlier measurement snapshots", async () => {
+    const [buyer] = await sql<
+      { id: string }[]
+    >`insert into customers(name) values ('Tailoring buyer') returning id`;
+    const [different] = await sql<
+      { id: string }[]
+    >`insert into customers(name) values ('Other tailoring buyer') returning id`;
+    const [garment] = await sql<
+      { id: string }[]
+    >`insert into stitching_products(name) values ('Test garment') returning id`;
+    const tailor = "d3fe7ad3-238e-4521-a944-71235c65ff36";
+    await sql`insert into auth.users(id,email,raw_user_meta_data) values (${tailor}, 'tailor@example.test', '{}')`;
+    await sql`
+      insert into employees(id, full_name, email, department) values (${tailor}, 'Test Tailor', 'tailor@example.test', 'TAILORING')
+      on conflict (id) do update set department = excluded.department
+    `;
+    const [savedOrder] = await sql<{ order_id: string }[]>`
+      select shop_save_stitching_assignment(null,
+        ${sql.json({
+          customer_id: buyer!.id,
+          stitching_product_id: garment!.id,
+          ordered_on: "2026-12-06",
+          status: "PENDING",
+          amount: 300,
+          tailor_id: tailor,
+        })},
+        '[{"label":"Waist","value":"34+2"}]') order_id
+    `;
+    const orderId = savedOrder!.order_id;
+    const [older] = await sql<{ id: string }[]>`
+      insert into stitching_orders(customer_id,stitching_product_id,status,amount,checkout_billable)
+      values (${buyer!.id},${garment!.id},'PENDING',300,false) returning id
+    `;
+    const [card] = await sql<{ id: string }[]>`
+      insert into customer_measurement_profiles(customer_id,product_id,person_name,measurements)
+      values (${buyer!.id},${garment!.id},'Family member','[{"label":"Waist","value":"34+2"}]') returning id
+    `;
+    await sql`update customer_measurement_profiles set measurements = '[{"label":"Waist","value":"36"}]' where id = ${card!.id}`;
+    expect(
+      await sql`select value from stitching_order_measurements where order_id = ${orderId}`,
+    ).toEqual([{ value: "34+2" }]);
+
+    const quote = {
+      customer: { kind: "existing", id: buyer!.id },
+      lines: [],
+      tailoring: [{ orderId, rate: 300 }],
+      discount: 0,
+      total: 300,
+      received: 0,
+      paymentMode: "DUE",
+    };
+    const run = (
+      key: string,
+      data: Omit<typeof quote, "lines"> & {
+        lines: { inventoryNo: string; productId: string; quantity: number; rate: number }[];
+      },
+    ) => sql<{ id: string }[]>`
+      select shop_checkout_invoice(${key}, ${JSON.stringify(data)}, null, current_date, ${sql.json(data)}) id
+    `;
+    expect(await sql`select id from shop_billable_stitching(${buyer!.id}, '')`).toEqual([
+      { id: orderId },
+    ]);
+    await expect(
+      run("tailoring-wrong-customer", {
+        ...quote,
+        customer: { kind: "existing", id: different!.id },
+      }),
+    ).rejects.toThrow(/selected customer/);
+    await expect(
+      run("tailoring-legacy-order", { ...quote, tailoring: [{ orderId: older!.id, rate: 300 }] }),
+    ).rejects.toThrow(/selected customer/);
+
+    const posted = await run("tailoring-only", quote);
+    expect(await run("tailoring-only", quote)).toEqual(posted);
+    await expect(run("tailoring-duplicate", quote)).rejects.toThrow(/already billed/);
+    expect(await sql`select id from shop_billable_stitching(${buyer!.id}, '')`).toHaveLength(0);
+    expect(
+      await sql`select quantity::text, inventory_item_id, stitching_order_id from invoice_lines where invoice_id = ${posted[0]!.id}`,
+    ).toEqual([{ quantity: "1.000", inventory_item_id: null, stitching_order_id: orderId }]);
+    await expect(sql`update stitching_orders set amount=350 where id = ${orderId}`).rejects.toThrow(
+      /order is billed/,
+    );
+    await expect(
+      sql`update invoices set customer_id = ${different!.id} where id = ${posted[0]!.id}`,
+    ).rejects.toThrow(/current customer/);
+    const [billing] = await sql`select shop_stitching_billing(${orderId}) as result`;
+    expect(billing?.["result"]).toMatchObject({
+      bill: { id: posted[0]!.id, amount: 300 },
+      tailorId: tailor,
+    });
+    expect(await sql`select shop_cancel_invoice(${posted[0]!.id}, 'Test cancellation') ok`).toEqual(
+      [{ ok: "ok" }],
+    );
+
+    const [group] = await sql<{ id: string }[]>`
+      insert into product_groups(code,name) values ('MIX','Test mixed invoice') returning id
+    `;
+    const [product] = await sql<{ id: string }[]>`
+      insert into products(code,name,group_id,unit,price) values ('MIX-01','Test fabric',${group!.id},'MT',100) returning id
+    `;
+    await sql`insert into inventory_items(product_id,inventory_no,quantity,status) values(${product!.id},'IN9330044',4,'available')`;
+    const [mixed] = await run("tailoring-mixed", {
+      ...quote,
+      lines: [{ inventoryNo: "IN9330044", productId: product!.id, quantity: 2, rate: 100 }],
+      total: 500,
+      received: 500,
+      paymentMode: "CASH",
+    });
+    expect(await sql`select status from invoices where id = ${mixed!.id}`).toEqual([
+      { status: "paid" },
+    ]);
+    expect(
+      await sql`select quantity::text from inventory_items where inventory_no='IN9330044'`,
+    ).toEqual([{ quantity: "2.000" }]);
+    expect(await sql`select amount::text from payments where invoice_id=${mixed!.id}`).toEqual([
+      { amount: "500.00" },
+    ]);
   });
 
   it("keeps one sale, one payment, and one return when the same operation repeats", async () => {
@@ -352,5 +620,142 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       /cannot be changed/i,
     );
     await expect(sql`delete from shop_audit`).rejects.toThrow(/cannot be changed/i);
+  });
+
+  it("blocks and restores team access while preserving role and attendance history", async () => {
+    const admin = "d75b62a6-6f20-4414-9e25-ea6d27142355";
+    const staff = "f0b74eb5-cb17-43b0-9c13-7d1b938d8f53";
+    await sql`insert into auth.users (id, email, raw_user_meta_data)
+      values (${admin}, 'admin-team@example.test', '{}'), (${staff}, 'staff-team@example.test', '{}')`;
+    await sql`insert into employees (id, full_name, email, department)
+      values (${admin}, 'Team Admin', 'admin-team@example.test', 'SALES'),
+        (${staff}, 'Team Staff', 'staff-team@example.test', 'TAILORING')`;
+    await sql`insert into user_roles (user_id, role) values (${admin}, 'admin'), (${staff}, 'staff')
+      on conflict do nothing`;
+    await sql`insert into staff_attendance (employee_id, work_date, status, updated_by)
+      values (${staff}, current_date, 'present', ${admin})`;
+    const update = (
+      actor: string,
+      member: string,
+      nextRole: string | null,
+      action: string | null,
+    ) => sql`select shop_update_team_access(${actor}, ${member}, ${nextRole}, ${action})`;
+    const access = () => sql`select has_role(${staff}, 'staff') as active`;
+    await expect(update(staff, admin, null, "block")).rejects.toMatchObject({ code: "PT409" });
+    await expect(update(admin, admin, null, "block")).rejects.toMatchObject({ code: "PT409" });
+    await update(admin, staff, null, "block");
+    await update(admin, staff, "staff", null);
+    expect(await access()).toEqual([{ active: false }]);
+    await update(admin, staff, null, "allow");
+    expect(await access()).toEqual([{ active: true }]);
+    await update(admin, staff, null, "archive");
+    expect(await access()).toEqual([{ active: false }]);
+    expect(
+      await sql`select e.archived_at is not null as archived, a.status
+      from employees e join staff_attendance a on a.employee_id = e.id where e.id = ${staff}`,
+    ).toEqual([{ archived: true, status: "present" }]);
+    await expect(update(admin, staff, null, "allow")).rejects.toMatchObject({ code: "PT409" });
+    expect(
+      await sql`select has_function_privilege('authenticated',
+      'shop_update_team_access(uuid,uuid,app_role,text)', 'execute') as allowed`,
+    ).toEqual([{ allowed: false }]);
+  });
+
+  it("keeps imported measurements out of the live queue and saves new tailoring details atomically", async () => {
+    const [record] = await sql<{ id: string; customer_id: string; customer_record: boolean }[]>`
+      select id, customer_id, customer_record from stitching_orders where order_no = 'IMPORTED-REFERENCE'
+    `;
+    expect(record?.customer_record).toBe(true);
+    expect(
+      await sql`select value from stitching_order_measurements where order_id = ${record!.id}`,
+    ).toEqual([{ value: "34+2" }]);
+    await expect(
+      sql`update stitching_orders set status = 'READY' where id = ${record!.id}`,
+    ).rejects.toMatchObject({ code: "PT409" });
+    await expect(sql`delete from stitching_orders where id = ${record!.id}`).rejects.toMatchObject({
+      code: "PT409",
+    });
+    const [product] = await sql<{ id: string }[]>`
+      insert into stitching_products (name) values ('Tailoring workflow test garment') returning id
+    `;
+    const order = {
+      customer_id: record!.customer_id,
+      stitching_product_id: product!.id,
+      ordered_on: "2026-10-22",
+      delivery_on: "2026-10-31",
+      status: "PENDING",
+      amount: 220,
+      wearer: "Family member",
+      garment_category: "Women",
+      design_details: "Fitting sample",
+      garment_size: "M",
+      tailoring_notes: "Confirm fitting",
+      other_measurements: "Side zip",
+    };
+    const [fresh] = await sql<{ id: string }[]>`
+      select shop_save_tailoring_order(null, ${sql.json(order)}, '[{"label":"WAIST","value":"30"}]') as id
+    `;
+    expect(
+      await sql`
+      select customer_record, wearer, garment_category, design_details, garment_size, tailoring_notes, other_measurements
+      from stitching_orders where id = ${fresh!.id}
+    `,
+    ).toEqual([
+      {
+        customer_record: false,
+        wearer: order.wearer,
+        garment_category: order.garment_category,
+        design_details: order.design_details,
+        garment_size: order.garment_size,
+        tailoring_notes: order.tailoring_notes,
+        other_measurements: order.other_measurements,
+      },
+    ]);
+    const [board] = await sql<{ order_ids: string[] }[]>`
+      select array(select e ->> 'id' from jsonb_array_elements(shop_stitching_board('2026-11-01')->'overdue'->'orders') e) as order_ids
+    `;
+    expect(board?.order_ids).toContain(fresh!.id);
+    expect(board?.order_ids).not.toContain(record!.id);
+    const [report] = await sql<
+      {
+        result: {
+          rows: { id: string }[];
+          summary: { received: number; overdue: number; customerRecords: number };
+        };
+      }[]
+    >`
+      select shop_tailoring_analytics('2026-10-01', '2026-11-01', '2026-11-01', 1, 25, '') as result
+    `;
+    expect(report?.result.summary.received).toBe(1);
+    expect(report?.result.summary.overdue).toBe(1);
+    expect(report?.result.summary.customerRecords).toBe(1);
+    expect(report?.result.rows.map(({ id }) => id)).toEqual([fresh!.id]);
+
+    await expect(sql`
+      select shop_save_tailoring_order(${fresh!.id}, ${sql.json({ ...order, garment_category: "invalid" })},
+        '[{"label":"WAIST","value":"99"}]')
+    `).rejects.toMatchObject({ code: "23514" });
+    expect(
+      await sql`select value from stitching_order_measurements where order_id = ${fresh!.id}`,
+    ).toEqual([{ value: "30" }]);
+  });
+
+  it("removes a standalone expense and preserves a row that also records a sale", async () => {
+    const [simple, mixed] = await sql<{ id: string; category: string | null }[]>`
+      insert into expense_records (sheet, entry_date, details, category, payee)
+      values ('ledger', '2026-11-01', '{"cells":["Tea","","120"]}', 'Refreshments', 'Test supplier'),
+        ('ledger', '2026-11-01', '{"cells":["Materials","","500","","TEST-SALE-1"]}', null, null)
+      returning id, category
+    `;
+    expect(simple?.category).toBe("Refreshments");
+    expect(await sql`select shop_delete_expense_only(${mixed!.id}) as removed`).toEqual([
+      { removed: false },
+    ]);
+    expect(
+      await sql`select details -> 'cells' ->> 4 as bill from expense_records where id = ${mixed!.id}`,
+    ).toEqual([{ bill: "TEST-SALE-1" }]);
+    expect(await sql`select shop_delete_expense_only(${simple!.id}) as removed`).toEqual([
+      { removed: true },
+    ]);
   });
 });

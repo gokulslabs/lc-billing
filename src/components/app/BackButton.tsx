@@ -7,15 +7,17 @@ export function BackButton() {
   return (
     <Button
       type="button"
-      variant="outline"
-      className="rounded-full"
+      variant="ghost"
+      size="icon"
+      aria-label="Back"
+      title="Back"
+      className="size-8 shrink-0"
       onClick={() => {
         if (router.history.canGoBack()) router.history.back();
         else void router.navigate({ to: "/admin/dashboard", replace: true });
       }}
     >
       <ArrowLeft className="h-4 w-4" />
-      Back
     </Button>
   );
 }

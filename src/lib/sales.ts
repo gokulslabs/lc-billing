@@ -52,6 +52,7 @@ export type InvoiceLine = {
   discount: number;
   amount: number;
   status: string;
+  stitchingOrderId?: string;
 };
 
 export type InvoicePayment = {
@@ -75,6 +76,12 @@ export type InvoiceSummary = {
   total: number;
   collected: number;
   balance: number;
+};
+
+export type InvoiceListRow = InvoiceSummary & {
+  itemCount: number | null;
+  paymentModes: string[];
+  customerPhone: string | null;
 };
 
 export const BILL_SORTS = [

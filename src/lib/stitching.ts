@@ -1,6 +1,9 @@
 import { z } from "zod";
 
 export const STITCHING_STATUSES = ["PENDING", "TRIAL", "READY", "DELIVERED"] as const;
+export const TAILORING_CATEGORIES = ["Women", "Men", "Other"] as const;
+export type TailoringCategory = (typeof TAILORING_CATEGORIES)[number];
+
 export type StitchingStatus = (typeof STITCHING_STATUSES)[number];
 export const STITCHING_DESCRIPTIONS = [
   "STITCHING",
@@ -40,6 +43,14 @@ export type StitchingOrder = {
   amount: number;
   description?: string | null;
   processes?: string[];
+  customerRecord?: boolean;
+  tailorName?: string | null;
+  wearer?: string | null;
+  category?: TailoringCategory | null;
+  design?: string | null;
+  size?: string | null;
+  notes?: string | null;
+  otherMeasurements?: string | null;
   measurements: StitchingMeasurement[];
 };
 
@@ -68,6 +79,13 @@ export const stitchingOrderSchema = z.object({
   measurements: z.array(measurementSchema).max(40, "Too many measurements."),
   description: z.enum(STITCHING_DESCRIPTIONS).nullable().optional(),
   processes: z.array(z.string().trim().min(1).max(40)).max(100).optional(),
+  tailorId: z.string().uuid().nullable().optional(),
+  wearer: z.string().trim().max(80).nullable().optional(),
+  category: z.enum(TAILORING_CATEGORIES).nullable().optional(),
+  design: z.string().trim().max(160).nullable().optional(),
+  size: z.string().trim().max(40).nullable().optional(),
+  notes: z.string().trim().max(1000).nullable().optional(),
+  otherMeasurements: z.string().trim().max(1000).nullable().optional(),
 });
 
 export type StitchingOrderInput = z.infer<typeof stitchingOrderSchema>;

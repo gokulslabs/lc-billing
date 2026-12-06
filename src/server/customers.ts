@@ -7,12 +7,17 @@ import {
   UNRECORDED_NAME,
   zodMessage,
   type Customer,
+  type CustomerActivity,
   type CustomerBill,
   type CustomerOrder,
 } from "@/lib/customers";
+import { familyMeasurementSchema, TAILORING_SERVICE_PRODUCT } from "@/lib/tailoring-workflow";
+import { cleanMeasurements } from "@/lib/stitching";
 import { pageRange, readPage } from "@/lib/paging";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
 import { readAll, readIn } from "@/server/read-all";
+
+import { tailoringRecordsAvailable } from "@/server/stitching";
 
 type Env = { Variables: { userId: string } };
 
@@ -85,12 +90,235 @@ customers.get("/", async (c) => {
     : ranked;
   const { data, error, count } = await filtered.range(from, to);
   if (error) return c.json({ error: "Could not load customers." }, 500);
+  const rows = ((data ?? []) as CustomerRow[]).map(toCustomer);
+  const activity =
+    c.req.query("activity") === "1" && !picker
+      ? await customerActivity(rows.map(({ id }) => id))
+      : null;
+  return c.json({ customers: rows, total: count ?? 0, page, activity });
+});
+
+async function customerActivity(
+  ids: string[],
+  includeBilled = true,
+): Promise<Record<string, CustomerActivity> | null> {
+  const hasRecords = await tailoringRecordsAvailable();
+  const [bills, orders] = await Promise.all([
+    readIn<{ id: string; customer_id: string; billed_on: string }>(ids, (chunk, from, to) =>
+      supabaseAdmin
+        .from("invoices")
+        .select("id, customer_id, billed_on")
+        .in("customer_id", chunk)
+        .not("status", "in", "(draft,cancelled)")
+        .order("id")
+        .range(from, to),
+    ),
+    hasRecords
+      ? readIn<{ customer_id: string; status: string }>(ids, (chunk, from, to) =>
+          supabaseAdmin
+            .from("stitching_orders")
+            .select("customer_id, status")
+            .eq("customer_record", false)
+            .in("customer_id", chunk)
+            .order("id")
+            .range(from, to),
+        )
+      : [],
+  ]);
+  if (!bills || !orders) return null;
+  const amounts = includeBilled
+    ? await readIn(
+        bills.map(({ id }) => id),
+        (chunk, from, to) =>
+          supabaseAdmin.rpc("shop_bill_amounts", { p_ids: chunk }).range(from, to),
+      )
+    : [];
+  if (!amounts) return null;
+  const totals = new Map(
+    amounts.map(({ invoice_id, net }) => [invoice_id, Math.round(Number(net) * 100)]),
+  );
+  const result: Record<string, CustomerActivity> = Object.fromEntries(
+    ids.map((id) => [
+      id,
+      {
+        purchaseDays: 0,
+        billed: 0,
+        firstPurchase: null,
+        lastPurchase: null,
+        orderCount: 0,
+        openOrders: 0,
+      },
+    ]),
+  );
+  const purchaseDays = new Map<string, Set<string>>();
+  for (const bill of bills) {
+    const entry = result[bill.customer_id];
+    if (!entry) continue;
+    const days = purchaseDays.get(bill.customer_id) ?? new Set<string>();
+    days.add(bill.billed_on);
+    purchaseDays.set(bill.customer_id, days);
+    entry.purchaseDays = days.size;
+    entry.billed += totals.get(bill.id) ?? 0;
+    if (!entry.firstPurchase || bill.billed_on < entry.firstPurchase)
+      entry.firstPurchase = bill.billed_on;
+    if (!entry.lastPurchase || bill.billed_on > entry.lastPurchase)
+      entry.lastPurchase = bill.billed_on;
+  }
+  for (const order of orders) {
+    const entry = result[order.customer_id];
+    if (!entry) continue;
+    entry.orderCount += 1;
+    if (["PENDING", "TRIAL", "READY"].includes(order.status)) entry.openOrders += 1;
+  }
+  for (const entry of Object.values(result)) entry.billed /= 100;
+  return result;
+}
+
+customers.get("/:id/measurement-cards", async (c) => {
+  const id = c.req.param("id");
+  const hasRecords = await tailoringRecordsAvailable();
+  const cardFields = "id,order_no,ordered_on,stitching_product_id";
+  const orders = await readAll((from, to) =>
+    supabaseAdmin
+      .from("stitching_orders")
+      .select(hasRecords ? `${cardFields},wearer` : cardFields)
+      .eq("customer_id", id)
+      .order("ordered_on", { ascending: false })
+      .order("created_at", { ascending: false })
+      .order("id")
+      .range(from, to)
+      .overrideTypes<
+        {
+          id: string;
+          order_no: string;
+          ordered_on: string;
+          stitching_product_id: string | null;
+          wearer?: string | null;
+        }[],
+        { merge: false }
+      >(),
+  );
+  if (!orders) return c.json({ error: "Could not load measurement cards." }, 500);
+  const [names, rows] = await Promise.all([
+    garmentNames(orders.rows.map((order) => order.stitching_product_id)),
+    readIn(
+      orders.rows.map((order) => order.id),
+      (ids, from, to) =>
+        supabaseAdmin
+          .from("stitching_order_measurements")
+          .select("order_id, label, value")
+          .in("order_id", ids)
+          .order("order_id")
+          .order("sort_order")
+          .order("id")
+          .range(from, to),
+    ),
+  ]);
+  if (!names || !rows) return c.json({ error: "Could not load measurement cards." }, 500);
+  const byOrder = new Map<string, { label: string; value: string }[]>();
+  for (const { order_id, label, value } of rows) {
+    if (!label.trim() || !value.trim()) continue;
+    const values = byOrder.get(order_id) ?? [];
+    values.push({ label, value });
+    byOrder.set(order_id, values);
+  }
+  const seen = new Set<string>();
+  const cards = orders.rows.flatMap((order) => {
+    const garment = order.stitching_product_id ?? "";
+    const measurements = byOrder.get(order.id);
+    const personName = order.wearer?.trim() || null;
+    const key = `${garment}:${personName?.toLowerCase() ?? ""}`;
+    if (!measurements || seen.has(key)) return [];
+    seen.add(key);
+    return [
+      {
+        id: order.id,
+        orderNo: order.order_no,
+        orderedOn: order.ordered_on,
+        garment: names.get(garment) ?? "Other tailoring",
+        productId: garment,
+        personName,
+        measurements,
+      },
+    ];
+  });
+  return c.json({ cards });
+});
+
+customers.get("/:id/measurement-profiles", async (c) => {
+  const { data, error } = await supabaseAdmin
+    .from("customer_measurement_profiles")
+    .select("id, product_id, person_name, measurements")
+    .eq("customer_id", c.req.param("id"))
+    .order("person_name")
+    .order("id")
+    .limit(200);
+  if (error?.code === "PGRST205" || error?.code === "42P01")
+    return c.json({ available: false, profiles: [] });
+  if (error) return c.json({ error: "Could not load family measurements." }, 500);
   return c.json({
-    customers: ((data ?? []) as CustomerRow[]).map(toCustomer),
-    total: count ?? 0,
-    page,
+    available: true,
+    profiles: data.map((profile) => ({
+      id: profile.id,
+      productId: profile.product_id,
+      personName: profile.person_name,
+      measurements: profile.measurements,
+    })),
   });
 });
+
+customers.post("/:id/measurement-profiles", async (c) => {
+  const input = await familyMeasurementInput(c);
+  if ("error" in input) return c.json(input, 400);
+  const { error } = await supabaseAdmin
+    .from("customer_measurement_profiles")
+    .insert({ ...input.data, customer_id: c.req.param("id") });
+  if (error?.code === "23505")
+    return c.json({ error: "This person already has a card for that garment." }, 409);
+  if (error) return c.json({ error: "Could not save the measurement card." }, 500);
+  return c.json({ ok: true }, 201);
+});
+
+customers.patch("/:id/measurement-profiles/:profileId", async (c) => {
+  const input = await familyMeasurementInput(c);
+  if ("error" in input) return c.json(input, 400);
+  const { data, error } = await supabaseAdmin
+    .from("customer_measurement_profiles")
+    .update({ ...input.data, updated_at: new Date().toISOString() })
+    .eq("id", c.req.param("profileId"))
+    .eq("customer_id", c.req.param("id"))
+    .select("id")
+    .maybeSingle();
+  if (error?.code === "23505")
+    return c.json({ error: "This person already has a card for that garment." }, 409);
+  if (error) return c.json({ error: "Could not update the measurement card." }, 500);
+  if (!data) return c.json({ error: "Measurement card not found for this customer." }, 404);
+  return c.json({ ok: true });
+});
+
+customers.delete("/:id/measurement-profiles/:profileId", async (c) => {
+  const { data, error } = await supabaseAdmin
+    .from("customer_measurement_profiles")
+    .delete()
+    .eq("id", c.req.param("profileId"))
+    .eq("customer_id", c.req.param("id"))
+    .select("id")
+    .maybeSingle();
+  if (error) return c.json({ error: "Could not delete the measurement card." }, 500);
+  if (!data) return c.json({ error: "Measurement card not found for this customer." }, 404);
+  return c.json({ ok: true });
+});
+
+async function familyMeasurementInput(c: { req: { json: () => Promise<unknown> } }) {
+  const parsed = familyMeasurementSchema.safeParse(await readJson(c));
+  if (!parsed.success) return { error: zodMessage(parsed.error) };
+  const measurements = cleanMeasurements(parsed.data.measurements);
+  if (typeof measurements === "string") return { error: measurements };
+  if (!measurements.length) return { error: "Add at least one measurement." };
+  return {
+    data: { person_name: parsed.data.personName, product_id: parsed.data.productId, measurements },
+  };
+}
 
 customers.get("/:id/history", async (c) => {
   const exporting = c.req.query("export") === "1";
@@ -109,6 +337,10 @@ customers.get("/:id/history", async (c) => {
   if (error) return c.json({ error: "Could not load this customer." }, 500);
   if (!data) return c.json({ error: "Customer not found." }, 404);
 
+  const hasRecords = await tailoringRecordsAvailable();
+  const orderFields =
+    "id,order_no,bag_no,stitching_product_id,ordered_on,delivery_on,status,amount";
+  const orderSelection = hasRecords ? `${orderFields},customer_record` : orderFields;
   if (exporting) {
     const [billLoaded, orderLoaded, totals] = await Promise.all([
       readAll<BillRow>((from, to) =>
@@ -123,13 +355,12 @@ customers.get("/:id/history", async (c) => {
       readAll<OrderRow>((from, to) =>
         supabaseAdmin
           .from("stitching_orders")
-          .select(
-            "id, order_no, bag_no, stitching_product_id, ordered_on, delivery_on, status, amount",
-          )
+          .select(orderSelection)
           .eq("customer_id", id)
           .order("ordered_on", { ascending: false })
           .order("id", { ascending: false })
-          .range(from, to),
+          .range(from, to)
+          .overrideTypes<OrderRow[], { merge: false }>(),
       ),
       customerTotals(id),
     ]);
@@ -147,7 +378,7 @@ customers.get("/:id/history", async (c) => {
       billed: totals.billed,
       collected: totals.collected,
       orders: orderLoaded.rows.map((row) =>
-        toOrder(row, garments.get(row.stitching_product_id ?? "") ?? ""),
+        toOrder(row, garments.get(row.stitching_product_id ?? "") ?? "", !hasRecords),
       ),
       orderTotal: orderLoaded.rows.length,
       orderPage: 1,
@@ -156,7 +387,7 @@ customers.get("/:id/history", async (c) => {
 
   const billsRange = pageRange(billPage);
   const ordersRange = pageRange(orderPage);
-  const [bills, orders, totals] = await Promise.all([
+  const [bills, orders, totals, activityById, purchases] = await Promise.all([
     supabaseAdmin
       .from("invoices")
       .select("id, bill_no, billed_on, status", { count: "exact" })
@@ -166,26 +397,26 @@ customers.get("/:id/history", async (c) => {
       .range(billsRange.from, billsRange.to),
     supabaseAdmin
       .from("stitching_orders")
-      .select(
-        "id, order_no, bag_no, stitching_product_id, ordered_on, delivery_on, status, amount",
-        { count: "exact" },
-      )
+      .select(orderSelection, { count: "exact" })
       .eq("customer_id", id)
       .order("ordered_on", { ascending: false })
       .order("id", { ascending: false })
       .range(ordersRange.from, ordersRange.to),
     customerTotals(id),
+    customerActivity([id], false),
+    customerPurchases(id),
   ]);
   if (bills.error || orders.error || !totals)
     return c.json({ error: "Could not load this customer's history." }, 500);
 
   const billRows = (bills.data ?? []) as BillRow[];
-  const orderRows = (orders.data ?? []) as OrderRow[];
+  const orderRows = (orders.data ?? []) as unknown as OrderRow[];
   const detailed = await billDetails(billRows);
   const garments = await garmentNames(orderRows.map((row) => row.stitching_product_id));
   if (!detailed || !garments)
     return c.json({ error: "Could not load this customer's history." }, 500);
 
+  const activity = activityById?.[id];
   return c.json({
     customer: toCustomer(data as CustomerRow),
     bills: billRows.map((row) => detailed.get(row.id) ?? emptyBill(row)),
@@ -194,10 +425,21 @@ customers.get("/:id/history", async (c) => {
     billed: totals.billed,
     collected: totals.collected,
     orders: orderRows.map((row) =>
-      toOrder(row, garments.get(row.stitching_product_id ?? "") ?? ""),
+      toOrder(row, garments.get(row.stitching_product_id ?? "") ?? "", !hasRecords),
     ),
     orderTotal: orders.count ?? orderRows.length,
     orderPage,
+    activity: activity
+      ? {
+          purchaseDays: activity.purchaseDays,
+          firstPurchase: activity.firstPurchase,
+          lastPurchase: activity.lastPurchase,
+          ...purchases,
+          tailoringOrders: hasRecords
+            ? { total: activity.orderCount, open: activity.openOrders }
+            : null,
+        }
+      : null,
   });
 });
 
@@ -287,6 +529,7 @@ function toRow(input: { name: string; address: string; phone: string; bookNo: st
 
 type BillRow = { id: string; bill_no: string; billed_on: string; status: string };
 type OrderRow = {
+  customer_record?: boolean;
   id: string;
   order_no: string;
   bag_no: string | null;
@@ -330,6 +573,43 @@ async function customerTotals(
   return {
     billed: round2(Number(data[0].billed)),
     collected: round2(Number(data[0].collected)),
+  };
+}
+
+async function customerPurchases(customerId: string) {
+  const [products, returns] = await Promise.all([
+    readAll<{ product_id: string }>((from, to) =>
+      supabaseAdmin
+        .from("invoice_lines")
+        .select("product_id,invoices!inner()")
+        .eq("invoices.customer_id", customerId)
+        .not("invoices.status", "in", "(draft,cancelled)")
+        .neq("product_id", TAILORING_SERVICE_PRODUCT)
+        .gt("quantity", 0)
+        .order("id")
+        .range(from, to),
+    ),
+    readAll<{ amount: number }>((from, to) =>
+      supabaseAdmin
+        .from("payments")
+        .select("amount,invoices!inner()")
+        .eq("invoices.customer_id", customerId)
+        .not("invoices.status", "in", "(draft,cancelled)")
+        .eq("mode", "SALES RETURN")
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+  return {
+    productsBought:
+      products && !products.truncated
+        ? new Set(products.rows.map((line) => line.product_id)).size
+        : null,
+    recordedReturns:
+      returns && !returns.truncated
+        ? returns.rows.reduce((sum, payment) => sum + Math.round(Number(payment.amount) * 100), 0) /
+          100
+        : null,
   };
 }
 
@@ -422,8 +702,9 @@ function emptyBill(row: BillRow): CustomerBill {
   };
 }
 
-function toOrder(row: OrderRow, garment: string): CustomerOrder {
+function toOrder(row: OrderRow, garment: string, legacy: boolean): CustomerOrder {
   return {
+    customerRecord: row.customer_record ?? legacy,
     id: row.id,
     orderNo: row.order_no,
     garment,

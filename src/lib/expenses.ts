@@ -28,6 +28,8 @@ export type ExpenseRecord = {
   sheet: "ledger" | "target";
   entryDate: string;
   details: string[];
+  category?: string | null;
+  payee?: string | null;
 };
 export const expenseColumns = (sheet: "ledger" | "target") =>
   sheet === "ledger" ? LEDGER_COLUMNS : TARGET_COLUMNS;
@@ -194,4 +196,32 @@ export function expenseLedgerTotals(records: readonly ExpenseRecord[]) {
   }
   totals.handCash = totals.cashReceipts - totals.cashExpenses;
   return totals;
+}
+
+export function expenseListEntry(record: ExpenseRecord) {
+  if (record.sheet !== "ledger" || isImportedFooter(record) || isOpeningBalance(record))
+    return null;
+  const gpayCheque = amount(record.details[1] ?? "");
+  const cash = amount(record.details[2] ?? "");
+  if (!gpayCheque && !cash) return null;
+  return {
+    record,
+    description: record.details[0]?.trim() || "Unspecified",
+    gpayCheque,
+    cash,
+    total: (Math.round(gpayCheque * 100) + Math.round(cash * 100)) / 100,
+  };
+}
+
+export function expensesByCategory(records: readonly ExpenseRecord[]) {
+  const groups = new Map<string, { name: string; value: number }>();
+  for (const record of records) {
+    const entry = expenseListEntry(record);
+    if (!entry) continue;
+    const name = record.category?.trim() || "Uncategorised";
+    const key = name.toLowerCase().replace(/\s+/g, " ");
+    const existing = groups.get(key);
+    groups.set(key, { name: existing?.name ?? name, value: (existing?.value ?? 0) + entry.total });
+  }
+  return [...groups.values()].sort((a, b) => b.value - a.value);
 }

@@ -4,8 +4,12 @@ import { useQuery } from "@tanstack/react-query";
 import { apiFetch } from "@/lib/api";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { PrintTableButton } from "@/components/app/PrintTableButton";
+import { MonthYearSelect } from "@/components/app/MonthYearSelect";
 import { ListFooter } from "@/components/app/ListFooter";
-import { monthStart } from "@/lib/reports";
+import { PAGE_SIZE } from "@/lib/paging";
+import { expenseListEntry, type ExpenseRecord } from "@/lib/expenses";
+import type { StitchingOrder } from "@/lib/stitching";
+import { monthStart, rangeProblem } from "@/lib/reports";
 import { billStatusLabel, paymentModeLabel, shopToday } from "@/lib/sales";
 import { formatRupees } from "@/lib/products";
 import type { ReportAnalytics } from "@/lib/report-analytics";
@@ -45,14 +49,39 @@ export const Route = createFileRoute("/_authenticated/admin/reports")({
 });
 
 const REPORTS = [
-  { id: "invoices", label: "Invoice list (date)" },
-  { id: "items", label: "Invoice list (items)" },
+  {
+    id: "invoices",
+    label: "Sales (bills)",
+    description: "Customer, discounts, and invoice totals",
+  },
+  {
+    id: "itemSales",
+    label: "Item-wise sales",
+    description: "Net billed quantities and sales by product and unit",
+  },
+  {
+    id: "stitching",
+    label: "Tailoring orders",
+    description: "Orders placed, due dates, status, and charges",
+  },
+  { id: "expenses", label: "Expenses", description: "Recorded cash and GPay / cheque expenses" },
+  {
+    id: "returnEntries",
+    label: "Recorded sales returns",
+    description: "Entries marked Sales return on bills",
+  },
+  {
+    id: "salesExpenses",
+    label: "Sales less expenses",
+    description: "Daily net sales, recorded expenses and the difference",
+  },
+  { id: "returns", label: "Cancelled invoices" },
+  { id: "items", label: "Bill items" },
   { id: "extract", label: "Invoice list (extract)" },
   { id: "collections", label: "Collection list (date)" },
   { id: "showrooms", label: "Collection list (showroom)" },
   { id: "pending", label: "Payment pending" },
   { id: "mismatch", label: "Inventory mismatch" },
-  { id: "returns", label: "Invoice list (return)" },
 ] as const;
 
 type ReportId = (typeof REPORTS)[number]["id"];
@@ -64,8 +93,16 @@ const AnalyticsVisualizations = lazy(() =>
 );
 
 const REPORT_NOTES: Record<ReportId, string> = {
+  expenses:
+    "Expense amounts from the cash and GPay / cheque ledger columns. Opening balances and imported totals are excluded.",
+  stitching:
+    "Orders placed in the selected period. Find imported measurements under Customer tailoring records.",
   invoices:
     "One row per bill in the dates, excluding drafts and cancelled bills. Gross, discount and net are on the bill. For legacy comparisons, use these bill-level discounts: the old site's date report was observed to show ₹0 discounts and gross as net; verify older totals against the bill details or this report.",
+  itemSales:
+    "Quantities and value from eligible invoice lines. Pieces and metres are shown on separate rows.",
+  salesExpenses:
+    "Net billed sales minus recorded ledger expenses. Purchase costs are excluded from this calculation.",
   items: "One row per line on those bills. This is the same list as Extract, without the customer.",
   extract: "The same lines as Items, with the customer name added.",
   collections: "Payments taken on the chosen date, one row per payment.",
@@ -76,6 +113,8 @@ const REPORT_NOTES: Record<ReportId, string> = {
   mismatch:
     "Inventory numbers whose shelf quantity does not equal what was received minus what was billed. Matching numbers stay on the stock list.",
   returns: "Cancelled bills in the dates, one row per bill.",
+  returnEntries:
+    "Shows recorded Sales return payment entries. Item-only returns and store credit balances are outside this report.",
 };
 
 function ReportsRoute() {
@@ -88,7 +127,12 @@ function ReportsRoute() {
 
 function ReportsPage() {
   const today = shopToday();
+  const [periodMode, setPeriodMode] = useState<"month" | "year" | "range">("month");
+  const [month, setMonth] = useState(today.slice(0, 7));
+  const [year, setYear] = useState(Number(today.slice(0, 4)));
+  const [periodError, setPeriodError] = useState<string | null>(null);
   const [report, setReport] = useState<ReportId>("invoices");
+  const [showAnalytics, setShowAnalytics] = useState(false);
   const [from, setFrom] = useState(monthStart(today));
   const [to, setTo] = useState(today);
   const [date, setDate] = useState(today);
@@ -101,12 +145,25 @@ function ReportsPage() {
     books: "new" as "new" | "old",
   });
   function applyRange(start: string, end = today) {
+    setPeriodError(null);
     setFrom(start);
     setTo(end);
     setApplied((current) => ({ ...current, from: start, to: end }));
     setPage(1);
   }
-  const lastWeek = dateOffset(today, -7);
+  function chooseMonth(value: string) {
+    if (!/^\d{4}-(0[1-9]|1[0-2])$/.test(value)) return;
+    setMonth(value);
+    setPeriodMode("month");
+    const end = dateOffset(`${value}-28`, 4).slice(0, 7);
+    applyRange(`${value}-01`, value === today.slice(0, 7) ? today : dateOffset(`${end}-01`, -1));
+  }
+  function chooseYear(value: number) {
+    setYear(value);
+    setPeriodMode("year");
+    applyRange(`${value}-01-01`, value === Number(today.slice(0, 4)) ? today : `${value}-12-31`);
+  }
+  const lastWeek = dateOffset(today, -6);
   const yesterday = dateOffset(today, -1);
   const lastMonth = previousMonth(today);
   const needsRange = report !== "collections" && report !== "pending" && report !== "mismatch";
@@ -118,271 +175,391 @@ function ReportsPage() {
   });
   const analytics = useQuery({
     queryKey: ["report-analytics", applied.from, applied.to],
+    enabled: showAnalytics,
     queryFn: () =>
       apiFetch<ReportAnalytics>(
         `/api/reports/analytics?from=${encodeURIComponent(applied.from)}&to=${encodeURIComponent(applied.to)}`,
       ),
   });
 
+  const reportLabel = REPORTS.find(({ id }) => id === report)?.label ?? "Report";
+  const periodLines = needsDate
+    ? [`Date: ${legacyReportDate(applied.date)}`]
+    : needsRange
+      ? [`From: ${legacyReportDate(applied.from)}`, `To: ${legacyReportDate(applied.to)}`]
+      : [];
+  const paged = report === "pending" || report === "stitching" || report === "itemSales";
+  async function exportSheet() {
+    const sheet = paged ? await loadReport(report, applied, 1, true) : result.data;
+    if (!sheet) throw new Error("Load the report before exporting.");
+    return {
+      columns: sheet.columns,
+      rows: [...sheet.rows, ...(sheet.totalRow ? [sheet.totalRow] : [])],
+    };
+  }
+
+  function reportButton(item: (typeof REPORTS)[number]) {
+    return (
+      <Button
+        key={item.id}
+        type="button"
+        className={`h-auto min-h-14 flex-col items-start justify-center gap-1 whitespace-normal rounded-xl px-4 py-3 text-left ${report === item.id ? "border border-primary bg-primary/10" : "bg-card"}`}
+        aria-pressed={report === item.id}
+        variant={report === item.id ? "secondary" : "outline"}
+        onClick={() => {
+          setReport(item.id);
+          setPage(1);
+          setPeriodError(null);
+        }}
+      >
+        <span className="font-semibold">{item.label}</span>
+        {"description" in item ? (
+          <span className="text-xs font-normal text-muted-foreground">{item.description}</span>
+        ) : null}
+      </Button>
+    );
+  }
+
   return (
-    <div className="mx-auto max-w-[100rem] space-y-8 p-6 md:p-10">
-      <div>
-        <h1 className="text-4xl font-semibold">Reports</h1>
-        <p className="mt-2 text-sm text-muted-foreground">
-          Bills, collections, pending payments, and stock.
-        </p>
-      </div>
-      <nav aria-label="Common reports" className="flex flex-wrap gap-2">
-        {(
-          [
-            ["invoices", "Daily sales"],
-            ["collections", "Collections"],
-            ["pending", "Unpaid bills"],
-            ["mismatch", "Stock mismatch"],
-          ] as const
-        ).map(([id, label]) => (
-          <Button
-            key={id}
-            variant={report === id ? "default" : "outline"}
-            onClick={() => {
-              setReport(id);
-              setPage(1);
-              if (id === "invoices") applyRange(today, today);
-              document.getElementById("report-filters")?.scrollIntoView({ block: "start" });
-            }}
-          >
-            {label}
-          </Button>
-        ))}
+    <div className="mx-auto w-full min-w-0 max-w-[100rem] space-y-6 p-4 md:p-8">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1 className="font-semibold">Reports</h1>
+          <p className="mt-2 text-sm text-muted-foreground">
+            Choose a report and period, then preview, print, or export.
+          </p>
+        </div>
         <Button asChild variant="outline">
           <Link to="/admin/reports/advanced-analytics">Advanced Analytics</Link>
         </Button>
+      </header>
+      <nav aria-label="Common reports" className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+        {REPORTS.filter((item) => "description" in item).map(reportButton)}
       </nav>
-      <section className="space-y-4 rounded-2xl border border-border bg-card p-4 md:p-6">
-        <div>
-          <h2 className="text-xl font-semibold">Store overview</h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Sales and collections use the selected dates. Product sales and customer lifetime
-            payments cover all available history; draft and cancelled bills are excluded. Stock
-            value uses current selling prices.
-          </p>
-        </div>
-        {analytics.isLoading ? (
-          <p className="text-sm text-muted-foreground">Loading analytics…</p>
-        ) : analytics.error instanceof Error ? (
-          <p className="text-sm text-destructive">{analytics.error.message}</p>
-        ) : analytics.data ? (
-          <Tabs defaultValue="overview" className="space-y-4">
-            <TabsList className="h-auto flex-wrap justify-start">
-              <TabsTrigger value="overview">Overview</TabsTrigger>
-              <TabsTrigger value="products">Products &amp; inventory</TabsTrigger>
-              <TabsTrigger value="customers">Customers</TabsTrigger>
-            </TabsList>
-            <TabsContent value="overview" className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
-                <AnalyticsMetric
-                  label="Bills in range"
-                  value={String(analytics.data.summary.bill_count)}
-                />
-                <AnalyticsMetric
-                  label="Net sales in range"
-                  value={formatRupees(analytics.data.summary.net_sales)}
-                />
-                <AnalyticsMetric
-                  label="Collected in range"
-                  value={formatRupees(analytics.data.summary.collected)}
-                />
-                <AnalyticsMetric
-                  label="Paying customers · lifetime"
-                  value={String(analytics.data.summary.paying_customers)}
-                />
-                <AnalyticsMetric
-                  label="Styles in stock"
-                  value={`${analytics.data.summary.stocked_styles} / ${analytics.data.summary.catalogue_styles}`}
-                />
-                <AnalyticsMetric
-                  label="Stock value at retail price"
-                  value={formatRupees(analytics.data.summary.retail_stock_value)}
-                />
-                <AnalyticsMetric
-                  label="Customers in database"
-                  value={String(analytics.data.summary.customer_count)}
-                />
-              </div>
-              <DeferredAnalyticsVisualizations data={analytics.data} view="overview" />
-            </TabsContent>
-            <TabsContent value="products" className="space-y-4">
-              <DeferredAnalyticsVisualizations data={analytics.data} view="products" />
-            </TabsContent>
-            <TabsContent value="customers" className="space-y-4">
-              <div className="grid gap-3 sm:grid-cols-2">
-                <AnalyticsMetric
-                  label="Paying customers · lifetime"
-                  value={String(analytics.data.summary.paying_customers)}
-                />
-                <AnalyticsMetric
-                  label="Customers in database"
-                  value={String(analytics.data.summary.customer_count)}
-                />
-              </div>
-              <DeferredAnalyticsVisualizations data={analytics.data} view="customers" />
-            </TabsContent>
-          </Tabs>
-        ) : null}
-      </section>
-      <div id="report-filters" />
-      <Select
-        value={report}
-        onValueChange={(value) => {
-          setReport(value as ReportId);
-          setPage(1);
-        }}
+      <details
+        className="rounded-xl border bg-card px-4 py-2"
+        open={!REPORTS.some((item) => item.id === report && "description" in item) || undefined}
       >
-        <SelectTrigger className="w-full max-w-sm">
-          <SelectValue />
-        </SelectTrigger>
-        <SelectContent>
-          {REPORTS.map((item) => (
-            <SelectItem key={item.id} value={item.id}>
-              {item.label}
-            </SelectItem>
-          ))}
-        </SelectContent>
-      </Select>
-      <p className="text-sm text-muted-foreground">{REPORT_NOTES[report]}</p>
-      {needsRange || needsDate ? (
-        <form
-          className="flex flex-wrap items-end gap-3"
-          onSubmit={(event) => {
-            event.preventDefault();
-            setApplied({ from, to, date, books });
-          }}
-        >
-          {needsDate ? (
-            <div className="space-y-2">
-              <Label htmlFor="report-date">Date</Label>
-              <Input
-                id="report-date"
-                type="date"
-                value={date}
-                onChange={(event) => setDate(event.target.value)}
-                required
+        <summary className="cursor-pointer text-sm font-medium">More reports</summary>
+        <nav aria-label="Operational reports" className="mt-3 flex flex-wrap gap-2">
+          {REPORTS.filter((item) => !("description" in item)).map(reportButton)}
+        </nav>
+      </details>
+      <section aria-label="Report filters" className="min-w-0 rounded-xl border bg-card p-4">
+        <div className="flex flex-wrap items-end justify-between gap-3">
+          {needsRange || needsDate ? (
+            <form
+              className="flex flex-wrap items-end gap-3"
+              onSubmit={(event) => {
+                event.preventDefault();
+                const problem = needsRange ? rangeProblem(from, to) : rangeProblem(date, date);
+                setPeriodError(problem);
+                if (!problem) {
+                  setApplied({ from, to, date, books });
+                  setPage(1);
+                }
+              }}
+            >
+              {needsDate ? (
+                <div className="space-y-2">
+                  <Label htmlFor="report-date">Date</Label>
+                  <Input
+                    id="report-date"
+                    type="date"
+                    value={date}
+                    onChange={(event) => setDate(event.target.value)}
+                    required
+                  />
+                </div>
+              ) : (
+                <>
+                  <div className="space-y-1">
+                    <p className="text-sm font-medium">Period</p>
+                    <div className="flex flex-wrap gap-1 rounded-lg bg-muted p-1">
+                      {(
+                        [
+                          ["range", "Date range"],
+                          ["month", "Month"],
+                          ["year", "Year"],
+                        ] as const
+                      ).map(([mode, label]) => (
+                        <Button
+                          key={mode}
+                          size="sm"
+                          type="button"
+                          aria-pressed={periodMode === mode}
+                          variant={periodMode === mode ? "secondary" : "ghost"}
+                          onClick={() => {
+                            if (mode === "month") chooseMonth(month);
+                            else if (mode === "year") chooseYear(year);
+                            else setPeriodMode("range");
+                          }}
+                        >
+                          {label}
+                        </Button>
+                      ))}
+                    </div>
+                  </div>
+                  {periodMode === "month" ? (
+                    <MonthYearSelect
+                      label="Report"
+                      value={month}
+                      currentYear={Number(today.slice(0, 4))}
+                      onChange={chooseMonth}
+                    />
+                  ) : periodMode === "year" ? (
+                    <div className="space-y-1">
+                      <Label htmlFor="report-year">Report year</Label>
+                      <select
+                        id="report-year"
+                        className="block h-9 rounded-md border bg-background px-2"
+                        value={year}
+                        onChange={(event) => chooseYear(Number(event.target.value))}
+                      >
+                        {Array.from(
+                          { length: Number(today.slice(0, 4)) - 1999 },
+                          (_, index) => Number(today.slice(0, 4)) - index,
+                        ).map((option) => (
+                          <option key={option} value={option}>
+                            {option}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="flex flex-wrap gap-2">
+                        <Button
+                          type="button"
+                          variant={
+                            applied.from === yesterday && applied.to === yesterday
+                              ? "default"
+                              : "outline"
+                          }
+                          className="rounded-full"
+                          onClick={() => {
+                            setPeriodMode("range");
+                            applyRange(yesterday, yesterday);
+                          }}
+                        >
+                          Yesterday
+                        </Button>
+                        <Button
+                          type="button"
+                          variant={
+                            applied.from === lastWeek && applied.to === today
+                              ? "default"
+                              : "outline"
+                          }
+                          className="rounded-full"
+                          onClick={() => {
+                            setPeriodMode("range");
+                            applyRange(lastWeek);
+                          }}
+                        >
+                          Last 7 days
+                        </Button>
+                        <Button
+                          type="button"
+                          variant={
+                            applied.from === lastMonth.from && applied.to === lastMonth.to
+                              ? "default"
+                              : "outline"
+                          }
+                          className="rounded-full"
+                          onClick={() => chooseMonth(lastMonth.from.slice(0, 7))}
+                        >
+                          Last month
+                        </Button>
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="report-from">From date</Label>
+                        <Input
+                          id="report-from"
+                          type="date"
+                          value={from}
+                          onChange={(event) => setFrom(event.target.value)}
+                          required
+                        />
+                      </div>
+                      <div className="space-y-2">
+                        <Label htmlFor="report-to">To date</Label>
+                        <Input
+                          id="report-to"
+                          type="date"
+                          value={to}
+                          onChange={(event) => setTo(event.target.value)}
+                          required
+                        />
+                      </div>
+                    </>
+                  )}
+                </>
+              )}
+              {needsDate || periodMode === "range" ? <Button type="submit">Apply</Button> : null}
+            </form>
+          ) : null}
+          {report === "pending" ? (
+            <div className="flex flex-wrap items-center gap-3">
+              <Select
+                value={books}
+                onValueChange={(value) => {
+                  const next = value === "old" ? "old" : "new";
+                  setBooks(next);
+                  setPage(1);
+                  setApplied((current) => ({ ...current, books: next }));
+                }}
+              >
+                <SelectTrigger className="w-64" aria-label="Which books">
+                  <SelectValue />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="new">Live book</SelectItem>
+                  <SelectItem value="old">Old book — copied balances</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          ) : null}
+          {result.data && (result.data.rows.length > 0 || result.data.totalRow) ? (
+            <div className="flex flex-wrap gap-2">
+              <PrintTableButton
+                title={reportLabel}
+                load={async () => ({ ...(await exportSheet()), lines: periodLines })}
+              />
+              <ExportExcelButton
+                filename={[
+                  report,
+                  ...(needsDate ? [applied.date] : needsRange ? [applied.from, applied.to] : []),
+                ].join("-")}
+                load={async () => [{ name: "Report", ...(await exportSheet()) }]}
               />
             </div>
-          ) : (
-            <>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant={
-                    applied.from === yesterday && applied.to === yesterday ? "default" : "outline"
-                  }
-                  className="rounded-full"
-                  onClick={() => applyRange(yesterday, yesterday)}
-                >
-                  Yesterday
-                </Button>
-                <Button
-                  type="button"
-                  variant={
-                    applied.from === lastWeek && applied.to === today ? "default" : "outline"
-                  }
-                  className="rounded-full"
-                  onClick={() => applyRange(lastWeek)}
-                >
-                  Last 7 days
-                </Button>
-                <Button
-                  type="button"
-                  variant={
-                    applied.from === lastMonth.from && applied.to === lastMonth.to
-                      ? "default"
-                      : "outline"
-                  }
-                  className="rounded-full"
-                  onClick={() => applyRange(lastMonth.from, lastMonth.to)}
-                >
-                  Last month
-                </Button>
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="report-from">From date</Label>
-                <Input
-                  id="report-from"
-                  type="date"
-                  value={from}
-                  onChange={(event) => setFrom(event.target.value)}
-                  required
-                />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="report-to">To date</Label>
-                <Input
-                  id="report-to"
-                  type="date"
-                  value={to}
-                  onChange={(event) => setTo(event.target.value)}
-                  required
-                />
-              </div>
-            </>
-          )}
-          <Button type="submit" className="rounded-full">
-            Get
-          </Button>
-        </form>
-      ) : null}
-      {report === "pending" ? (
-        <div className="flex flex-wrap items-center gap-3">
-          <Select
-            value={books}
-            onValueChange={(value) => {
-              const next = value === "old" ? "old" : "new";
-              setBooks(next);
-              setPage(1);
-              setApplied((current) => ({ ...current, books: next }));
-            }}
-          >
-            <SelectTrigger className="w-64" aria-label="Which books">
-              <SelectValue />
-            </SelectTrigger>
-            <SelectContent>
-              <SelectItem value="new">Live book</SelectItem>
-              <SelectItem value="old">Old book — copied balances</SelectItem>
-            </SelectContent>
-          </Select>
+          ) : null}
         </div>
-      ) : null}
-      {result.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
-      {result.error instanceof Error ? (
-        <p className="text-sm text-destructive">{result.error.message}</p>
-      ) : null}
-      {result.data?.note ? (
-        <p className="text-sm text-muted-foreground">{result.data.note}</p>
-      ) : null}
-      {result.data ? (
-        <ReportTable
-          sheet={result.data}
-          report={report}
-          period={
-            needsDate
-              ? `Date : ${legacyReportDate(applied.date)}`
-              : needsRange
-                ? `From date : ${legacyReportDate(applied.from)}\nTo date : ${legacyReportDate(applied.to)}`
-                : undefined
-          }
-          {...(report === "pending"
-            ? { onExport: () => loadReport("pending", applied, 1, true) }
-            : {})}
-        />
-      ) : null}
-      {report === "pending" && result.data ? (
-        <ListFooter
-          page={page}
-          total={result.data.total ?? 0}
-          shown={result.data.rows.length}
-          onPage={setPage}
-        />
+        {periodError ? (
+          <p role="alert" className="text-sm text-destructive">
+            {periodError}
+          </p>
+        ) : null}
+      </section>
+      <section
+        aria-label="Report preview"
+        className="min-w-0 space-y-3 rounded-xl border bg-card p-4 md:p-6"
+      >
+        <header>
+          <h2 className="text-lg font-semibold">{reportLabel}</h2>
+          <p className="text-sm text-muted-foreground">{REPORT_NOTES[report]}</p>
+          {result.data ? (
+            <p className="mt-1 text-sm text-muted-foreground">
+              {[
+                ...periodLines,
+                `${(result.data.total ?? result.data.rows.length).toLocaleString("en-IN")} rows`,
+              ].join(" · ")}
+            </p>
+          ) : null}
+        </header>
+        {result.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
+        {result.error instanceof Error ? (
+          <p className="text-sm text-destructive">{result.error.message}</p>
+        ) : null}
+        {result.data?.note ? (
+          <p className="text-sm text-muted-foreground">{result.data.note}</p>
+        ) : null}
+        {result.data ? <ReportTable sheet={result.data} /> : null}
+        {paged && result.data ? (
+          <ListFooter
+            page={page}
+            total={result.data.total ?? 0}
+            shown={result.data.rows.length}
+            onPage={setPage}
+          />
+        ) : null}
+      </section>
+      <Button
+        type="button"
+        variant="outline"
+        aria-expanded={showAnalytics}
+        aria-controls="report-overview"
+        onClick={() => setShowAnalytics(!showAnalytics)}
+      >
+        {showAnalytics ? "Hide store overview" : "Show store overview"}
+      </Button>
+      {showAnalytics ? (
+        <section
+          id="report-overview"
+          className="space-y-4 rounded-2xl border border-border bg-card p-4 md:p-6"
+        >
+          <div>
+            <h2 className="text-xl font-semibold">Store overview</h2>
+            <p className="mt-1 text-sm text-muted-foreground">
+              Sales and collections use the selected dates. Product sales and customer lifetime
+              payments cover all available history; draft and cancelled bills are excluded. Stock
+              value uses current selling prices.
+            </p>
+          </div>
+          {analytics.isLoading ? (
+            <p className="text-sm text-muted-foreground">Loading analytics…</p>
+          ) : analytics.error instanceof Error ? (
+            <p className="text-sm text-destructive">{analytics.error.message}</p>
+          ) : analytics.data ? (
+            <Tabs defaultValue="overview" className="space-y-4">
+              <TabsList className="h-auto flex-wrap justify-start">
+                <TabsTrigger value="overview">Overview</TabsTrigger>
+                <TabsTrigger value="products">Products &amp; inventory</TabsTrigger>
+                <TabsTrigger value="customers">Customers</TabsTrigger>
+              </TabsList>
+              <TabsContent value="overview" className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+                  <AnalyticsMetric
+                    label="Bills in range"
+                    value={String(analytics.data.summary.bill_count)}
+                  />
+                  <AnalyticsMetric
+                    label="Net sales in range"
+                    value={formatRupees(analytics.data.summary.net_sales)}
+                  />
+                  <AnalyticsMetric
+                    label="Collected in range"
+                    value={formatRupees(analytics.data.summary.collected)}
+                  />
+                  <AnalyticsMetric
+                    label="Paying customers · lifetime"
+                    value={String(analytics.data.summary.paying_customers)}
+                  />
+                  <AnalyticsMetric
+                    label="Styles in stock"
+                    value={`${analytics.data.summary.stocked_styles} / ${analytics.data.summary.catalogue_styles}`}
+                  />
+                  <AnalyticsMetric
+                    label="Stock value at retail price"
+                    value={formatRupees(analytics.data.summary.retail_stock_value)}
+                  />
+                  <AnalyticsMetric
+                    label="Customers in database"
+                    value={String(analytics.data.summary.customer_count)}
+                  />
+                </div>
+                <DeferredAnalyticsVisualizations data={analytics.data} view="overview" />
+              </TabsContent>
+              <TabsContent value="products" className="space-y-4">
+                <DeferredAnalyticsVisualizations data={analytics.data} view="products" />
+              </TabsContent>
+              <TabsContent value="customers" className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <AnalyticsMetric
+                    label="Paying customers · lifetime"
+                    value={String(analytics.data.summary.paying_customers)}
+                  />
+                  <AnalyticsMetric
+                    label="Customers in database"
+                    value={String(analytics.data.summary.customer_count)}
+                  />
+                </div>
+                <DeferredAnalyticsVisualizations data={analytics.data} view="customers" />
+              </TabsContent>
+            </Tabs>
+          ) : null}
+        </section>
       ) : null}
     </div>
   );
@@ -449,6 +626,12 @@ function DeferredAnalyticsVisualizations({
 }
 
 const MONEY = new Set([
+  "Net sales",
+  "Recorded expenses",
+  "Recorded returns",
+  "Difference",
+  "Cash",
+  "GPay / cheque",
   "Gross",
   "Disc.",
   "Net",
@@ -472,89 +655,43 @@ function showCell(column: string, value: SheetCell): string {
   return MONEY.has(column) ? formatRupees(value) : String(value);
 }
 
-function ReportTable({
-  sheet,
-  report,
-  period,
-  onExport,
-}: {
-  sheet: Sheet;
-  report: ReportId;
-  period: string | undefined;
-  onExport?: () => Promise<Sheet>;
-}) {
-  const label = REPORTS.find((entry) => entry.id === report)?.label ?? "Report";
-  const title = [label, period].filter(Boolean).join(" — ");
+function ReportTable({ sheet }: { sheet: Sheet }) {
+  if (sheet.rows.length === 0 && !sheet.totalRow) {
+    return <p className="text-sm text-muted-foreground">Nothing in this report.</p>;
+  }
   return (
-    <div className="space-y-3">
-      {sheet.rows.length > 0 || sheet.totalRow ? (
-        <div className="flex flex-wrap gap-2">
-          <ExportExcelButton
-            filename={[report, period?.replaceAll(/[\s:]+/g, "-")].filter(Boolean).join("-")}
-            load={async () => {
-              const chosen = onExport ? await onExport() : sheet;
-              return [
-                {
-                  name: "Report",
-                  columns: chosen.columns,
-                  rows: [...chosen.rows, ...(chosen.totalRow ? [chosen.totalRow] : [])],
-                },
-              ];
-            }}
-          />
-          <PrintTableButton
-            title={label}
-            load={async () => {
-              const chosen = onExport ? await onExport() : sheet;
-              return {
-                columns: chosen.columns,
-                lines: period ? period.split("\n") : [],
-                rows: [...chosen.rows, ...(chosen.totalRow ? [chosen.totalRow] : [])],
-              };
-            }}
-          />
-        </div>
-      ) : (
-        <p className="text-sm text-muted-foreground">Nothing in this report.</p>
-      )}
-      {sheet.rows.length > 0 || sheet.totalRow ? (
-        <div className="rounded-2xl border border-border bg-card">
-          <Table>
-            <TableHeader>
-              <TableRow>
-                {sheet.columns.map((column) => (
-                  <TableHead key={column}>{column}</TableHead>
-                ))}
-              </TableRow>
-            </TableHeader>
-            <TableBody>
-              {sheet.rows.map((row, index) => (
-                <TableRow key={index}>
-                  {row.map((cell, cellIndex) => (
-                    <TableCell
-                      key={cellIndex}
-                      className={cellIndex === 0 ? "font-medium" : undefined}
-                    >
-                      {showCell(sheet.columns[cellIndex] ?? "", cell)}
-                    </TableCell>
-                  ))}
-                </TableRow>
+    <div className="rounded-xl border border-border bg-card">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            {sheet.columns.map((column) => (
+              <TableHead key={column}>{column}</TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {sheet.rows.map((row, index) => (
+            <TableRow key={index}>
+              {row.map((cell, cellIndex) => (
+                <TableCell key={cellIndex} className={cellIndex === 0 ? "font-medium" : undefined}>
+                  {showCell(sheet.columns[cellIndex] ?? "", cell)}
+                </TableCell>
               ))}
-            </TableBody>
-            {sheet.totalRow ? (
-              <TableFooter>
-                <TableRow>
-                  {sheet.totalRow.map((cell, cellIndex) => (
-                    <TableCell key={cellIndex}>
-                      {showCell(sheet.columns[cellIndex] ?? "", cell)}
-                    </TableCell>
-                  ))}
-                </TableRow>
-              </TableFooter>
-            ) : null}
-          </Table>
-        </div>
-      ) : null}
+            </TableRow>
+          ))}
+        </TableBody>
+        {sheet.totalRow ? (
+          <TableFooter>
+            <TableRow>
+              {sheet.totalRow.map((cell, cellIndex) => (
+                <TableCell key={cellIndex}>
+                  {showCell(sheet.columns[cellIndex] ?? "", cell)}
+                </TableCell>
+              ))}
+            </TableRow>
+          </TableFooter>
+        ) : null}
+      </Table>
     </div>
   );
 }
@@ -585,12 +722,166 @@ async function loadReport(
   full = false,
 ): Promise<Sheet> {
   const dates = `from=${range.from}&to=${range.to}`;
+  if (report === "returnEntries") {
+    const { payments } = await apiFetch<{
+      payments: { paidOn: string; billNo: string; customerName: string; amount: number }[];
+    }>(`/api/reports/showrooms?${dates}&salesReturns=1`);
+    return {
+      columns: ["Date", "Bill no.", "Customer", "Amount"],
+      rows: payments.map(({ paidOn, billNo, customerName, amount }) => [
+        legacyReportDate(paidOn),
+        billNo,
+        customerName,
+        amount,
+      ]),
+      totalRow: ["Total", "", "", sumRupees(payments.map(({ amount }) => amount))],
+    };
+  }
+  if (report === "itemSales") {
+    type Items = {
+      products: {
+        code: string;
+        name: string;
+        unit: string;
+        quantity_sold: number;
+        net_sales: number;
+      }[];
+      productTotal: number;
+    };
+    const load = (index: number) =>
+      apiFetch<Items>(`/api/reports/item-sales?${dates}&page=${index}${full ? "&export=1" : ""}`);
+    const size = full ? 100 : PAGE_SIZE;
+    const first = await load(full ? 1 : page);
+    const products = [...first.products];
+    if (full) {
+      for (let next = 2; next <= Math.ceil(first.productTotal / size); next += 1) {
+        products.push(...(await load(next)).products);
+      }
+    }
+    return {
+      columns: ["Product code", "Product", "Unit", "Quantity", "Net sales"],
+      rows: products.map((row) => [
+        row.code,
+        row.name,
+        row.unit === "NO" ? "Pieces" : row.unit === "MT" ? "Metres" : row.unit,
+        row.quantity_sold,
+        row.net_sales,
+      ]),
+      total: first.productTotal,
+    };
+  }
+  if (report === "salesExpenses") {
+    const [sales, expenses] = await Promise.all([
+      apiFetch<ReportAnalytics>(`/api/reports/analytics?${dates}`),
+      apiFetch<{ records: ExpenseRecord[] }>(`/api/expenses?${dates}`),
+    ]);
+    const byDay = new Map<string, { sales: number; expenses: number }>();
+    const day = (date: string) => {
+      const row = byDay.get(date) ?? { sales: 0, expenses: 0 };
+      byDay.set(date, row);
+      return row;
+    };
+    for (const row of sales.trend) day(row.date).sales = row.sales;
+    for (const record of expenses.records) {
+      const row = expenseListEntry(record);
+      if (row) day(record.entryDate).expenses += row.total;
+    }
+    const entries = [...byDay.entries()].sort(([left], [right]) => left.localeCompare(right));
+    const totalExpenses = sumRupees(entries.map(([, row]) => row.expenses));
+    return {
+      columns: ["Date", "Net sales", "Recorded expenses", "Difference"],
+      rows: entries.map(([date, row]) => [
+        legacyReportDate(date),
+        row.sales,
+        sumRupees([row.expenses]),
+        sumRupees([row.sales, -row.expenses]),
+      ]),
+      totalRow: [
+        "Total",
+        sales.summary.net_sales,
+        totalExpenses,
+        sumRupees([sales.summary.net_sales, -totalExpenses]),
+      ],
+    };
+  }
+  if (report === "expenses") {
+    const { records } = await apiFetch<{ records: ExpenseRecord[] }>(`/api/expenses?${dates}`);
+    const rows = records
+      .flatMap((record) => {
+        const row = expenseListEntry(record);
+        return row ? [row] : [];
+      })
+      .sort((a, b) => b.record.entryDate.localeCompare(a.record.entryDate));
+    return {
+      columns: ["Date", "Category", "Description", "Paid to", "Cash", "GPay / cheque", "Amount"],
+      rows: rows.map((row) => [
+        legacyReportDate(row.record.entryDate),
+        row.record.category ?? "",
+        row.description,
+        row.record.payee ?? "",
+        row.cash,
+        row.gpayCheque,
+        row.total,
+      ]),
+      totalRow: [
+        "Total",
+        "",
+        "",
+        "",
+        sumRupees(rows.map(({ cash }) => cash)),
+        sumRupees(rows.map(({ gpayCheque }) => gpayCheque)),
+        sumRupees(rows.map(({ total }) => total)),
+      ],
+    };
+  }
+  if (report === "stitching") {
+    const { orders, total } = await apiFetch<{ orders: StitchingOrder[]; total: number }>(
+      `/api/stitching-orders?view=orders&${dates}&dateBy=ordered&page=${page}${full ? "&export=1" : ""}`,
+    );
+    return {
+      columns: [
+        "Order no.",
+        "Order date",
+        "Customer",
+        "Phone",
+        "Stitching for",
+        "Garment",
+        "Design",
+        "Size",
+        "Bag no.",
+        "Tailor",
+        "Due date",
+        "Status",
+        "Amount",
+      ],
+      rows: orders.map((order) => [
+        order.orderNo,
+        legacyReportDate(order.orderedOn),
+        order.customerName,
+        order.customerPhone || "",
+        order.wearer || order.customerName,
+        order.productName,
+        order.design ?? "",
+        order.size ?? "",
+        order.bagNo ?? "—",
+        order.tailorName || "Unassigned",
+        order.deliveryOn ? legacyReportDate(order.deliveryOn) : "—",
+        order.status,
+        order.amount,
+      ]),
+      total,
+    };
+  }
   if (report === "invoices") {
     const data = await apiFetch<{
       invoices: {
         billNo: string;
         billedOn: string;
         customerName: string;
+        customerPhone?: string | null;
+        lineCount?: number;
+        paymentModes?: string[];
+        recordedReturns?: number;
         gross: number;
         discount: number;
         net: number;
@@ -599,26 +890,46 @@ async function loadReport(
     const gross = sumRupees(data.invoices.map((row) => row.gross));
     const discount = sumRupees(data.invoices.map((row) => row.discount));
     const net = sumRupees(data.invoices.map((row) => row.net));
+    const detailed = data.invoices.some((row) => row.lineCount !== undefined);
     return {
       columns: [
         "Sl.No.",
         "Invoice No.",
         "Date",
         "Customer Name",
+        ...(detailed ? ["Phone", "Items"] : []),
         "Gross Amount",
         "Disc. Amount",
         "Net Amount",
+        ...(detailed ? ["Payment", "Recorded returns"] : []),
       ],
       rows: data.invoices.map((row, index) => [
         index + 1,
         row.billNo,
         legacyReportDate(row.billedOn),
         row.customerName,
+        ...(detailed ? [row.customerPhone ?? "", row.lineCount ?? ""] : []),
         row.gross,
         row.discount,
         row.net,
+        ...(detailed
+          ? [
+              (row.paymentModes ?? []).map(paymentModeLabel).join(", ") || "—",
+              row.recordedReturns ?? "",
+            ]
+          : []),
       ]),
-      totalRow: ["Total", "", "", "", gross, discount, net],
+      totalRow: [
+        "Total",
+        "",
+        "",
+        "",
+        ...(detailed ? ["", ""] : []),
+        gross,
+        discount,
+        net,
+        ...(detailed ? ["", sumRupees(data.invoices.map((row) => row.recordedReturns ?? 0))] : []),
+      ],
     };
   }
   if (report === "items" || report === "extract") {

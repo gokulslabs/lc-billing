@@ -7,11 +7,22 @@ import type { Json } from "@/integrations/supabase/types";
 import { expenseLedgerTotals, LEDGER_COLUMNS, type ExpenseRecord } from "@/lib/expenses";
 
 type Env = { Variables: { userId: string } };
-type Row = { id: string; sheet: string; entry_date: string; details: Json };
+type Row = {
+  id: string;
+  sheet: string;
+  entry_date: string;
+  details: Json;
+  category?: string | null;
+  payee?: string | null;
+};
+const baseFields = "id,sheet,entry_date,details";
+const expenseFields = `${baseFields},category,payee`;
 const input = z.object({
   sheet: z.enum(["ledger", "target"]),
   entryDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   details: z.array(z.string().max(300)).max(LEDGER_COLUMNS.length),
+  category: z.string().trim().max(80).nullable().optional(),
+  payee: z.string().trim().max(120).nullable().optional(),
 });
 const expenses = new Hono<Env>();
 expenses.use("*", requireShop);
@@ -26,17 +37,28 @@ expenses.get("/", async (c) => {
       : !/^\d{4}-\d{2}$/.test(month)
   )
     return c.json({ error: "Choose a valid month or date range." }, 400);
-  const loaded = await readAll<Row>((from, to) => {
-    let request = supabaseAdmin
-      .from("expense_records")
-      .select("id,sheet,entry_date,details")
-      .gte("entry_date", range ? fromDate : `${month}-01`);
-    request = range
-      ? request.lte("entry_date", toDate)
-      : request.lt("entry_date", nextMonth(month));
-    return request.order("entry_date").order("sort_order").range(from, to);
-  });
-  if (!loaded) return c.json({ error: "Could not load expenses." }, 500);
+  const list = (fields: string) =>
+    readAll<Row>((from, to) => {
+      let request = supabaseAdmin
+        .from("expense_records")
+        .select(fields)
+        .gte("entry_date", range ? fromDate : `${month}-01`);
+      request = range
+        ? request.lte("entry_date", toDate)
+        : request.lt("entry_date", nextMonth(month));
+      return request
+        .order("entry_date")
+        .order("sort_order")
+        .order("id")
+        .range(from, to)
+        .overrideTypes<Row[], { merge: false }>();
+    });
+  let loaded = await list(expenseFields);
+  if (!loaded) {
+    const probe = await supabaseAdmin.from("expense_records").select("category,payee").limit(0);
+    if (probe.error?.code === "42703") loaded = await list(baseFields);
+  }
+  if (!loaded || loaded.truncated) return c.json({ error: "Could not load expenses." }, 500);
   const previousClosingBalance = await closingBalanceBefore(range ? fromDate : `${month}-01`);
   return c.json({ records: loaded.rows.map(record), previousClosingBalance });
 });
@@ -44,11 +66,21 @@ expenses.post("/", async (c) => {
   const parsed = input.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "Enter a valid date and row." }, 400);
   const x = parsed.data;
+  const metadata = {
+    ...(x.category !== undefined ? { category: x.category || null } : {}),
+    ...(x.payee !== undefined ? { payee: x.payee || null } : {}),
+  };
   const { data, error } = await supabaseAdmin
     .from("expense_records")
-    .insert({ sheet: x.sheet, entry_date: x.entryDate, details: { cells: x.details } })
-    .select("id,sheet,entry_date,details")
-    .single();
+    .insert({ sheet: x.sheet, entry_date: x.entryDate, details: { cells: x.details }, ...metadata })
+    .select(Object.keys(metadata).length ? expenseFields : baseFields)
+    .single()
+    .overrideTypes<Row, { merge: false }>();
+  if (error?.code === "42703" || error?.code === "PGRST204")
+    return c.json(
+      { error: "Expense categories and payees need the reporting database update." },
+      503,
+    );
   if (error || !data)
     return c.json(
       { error: "Could not save the row. Apply the expense_records migration first." },
@@ -60,14 +92,35 @@ expenses.patch("/:id", async (c) => {
   const parsed = input.safeParse(await c.req.json().catch(() => null));
   if (!parsed.success) return c.json({ error: "Enter a valid date and row." }, 400);
   const x = parsed.data;
+  const metadata = {
+    ...(x.category !== undefined ? { category: x.category || null } : {}),
+    ...(x.payee !== undefined ? { payee: x.payee || null } : {}),
+  };
   const { data, error } = await supabaseAdmin
     .from("expense_records")
-    .update({ sheet: x.sheet, entry_date: x.entryDate, details: { cells: x.details } })
+    .update({ sheet: x.sheet, entry_date: x.entryDate, details: { cells: x.details }, ...metadata })
     .eq("id", c.req.param("id"))
-    .select("id,sheet,entry_date,details")
-    .single();
+    .select(Object.keys(metadata).length ? expenseFields : baseFields)
+    .single()
+    .overrideTypes<Row, { merge: false }>();
+  if (error?.code === "42703" || error?.code === "PGRST204")
+    return c.json(
+      { error: "Expense categories and payees need the reporting database update." },
+      503,
+    );
   if (error || !data) return c.json({ error: "Could not update the row." }, 500);
   return c.json({ record: record(data as Row) });
+});
+expenses.delete("/:id/expense-only", async (c) => {
+  const id = z.uuid().safeParse(c.req.param("id"));
+  if (!id.success) return c.json({ error: "Choose an expense." }, 400);
+  const { data, error } = await supabaseAdmin.rpc("shop_delete_expense_only", { p_id: id.data });
+  if (error?.code === "PGRST202")
+    return c.json({ error: "Expense removal needs the reporting database update." }, 503);
+  if (error) return c.json({ error: "Could not remove the expense." }, 500);
+  if (!data)
+    return c.json({ error: "This row has other ledger entries or was already removed." }, 409);
+  return c.json({ ok: true });
 });
 expenses.delete("/:id", async (c) => {
   const { error } = await supabaseAdmin
@@ -85,6 +138,8 @@ function record(x: Row) {
     sheet: x.sheet,
     entryDate: x.entry_date,
     details: Array.isArray(detail["cells"]) ? detail["cells"] : [],
+    category: x.category ?? null,
+    payee: x.payee ?? null,
   };
 }
 function nextMonth(value: string) {
