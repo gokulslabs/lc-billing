@@ -38,6 +38,7 @@ export type Product = {
   name: string;
   unit: Unit;
   price: number;
+  size?: string | null;
 };
 
 const groupCode = z
@@ -65,6 +66,7 @@ export const productSchema = z.object({
     .trim()
     .max(40, "Product code is too long.")
     .transform((value) => value.toUpperCase()),
+  size: z.string().trim().max(40, "Use at most 40 characters for size.").optional(),
   unit: z.enum(UNITS, { message: "Choose NO or MT." }),
   price: z.number().min(0, "Price cannot be negative.").max(9_999_999, "Price is too large."),
 });

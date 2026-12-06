@@ -92,6 +92,66 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     expect(moved).toEqual({ group_id: child!.id, parent_id: other!.id });
   });
 
+  it("reports product availability by SKU, size and category, without counting sold stock", async () => {
+    const [main] = await sql<{ id: string }[]>`
+      insert into product_groups (name, code) values ('Stock view test', 'STOCKVIEW') returning id
+    `;
+    const [child] = await sql<{ id: string }[]>`
+      insert into product_groups (name, code, parent_id)
+      values ('Stock view child', 'STOCKCHILD', ${main!.id}) returning id
+    `;
+    const [roll] = await sql<{ id: string }[]>`
+      insert into products (name, code, group_id, unit, price, size_label)
+      values ('Test fabric roll', 'ROLL-STOCK', ${child!.id}, 'MT', 110, '58 inch') returning id
+    `;
+    await sql`
+      insert into products (name, code, group_id, unit, price)
+      values ('Test shirt', 'SHIRT-STOCK', ${main!.id}, 'NO', 200)
+    `;
+    await sql`
+      insert into inventory_items (product_id, inventory_no, quantity, status)
+      values (${roll!.id}, 'IN9410001', 1.25, 'available'),
+        (${roll!.id}, 'IN9410002', 1.5, 'available'),
+        (${roll!.id}, 'IN9410003', 3, 'sold')
+    `;
+    async function list(search: string, group: string, status: string) {
+      const [row] = await sql<{ data: unknown }[]>`
+        select public.shop_stock_by_product(${search}, ${group}, ${status}, 1) as data
+      `;
+      return row?.data;
+    }
+
+    expect(await list("", main!.id, "all")).toMatchObject({
+      total: 2,
+      products: [
+        {
+          code: "ROLL-STOCK",
+          size: "58 inch",
+          availableQuantity: 2.75,
+          unit: "MT",
+          categoryName: "Stock view test",
+          subcategoryName: "Stock view child",
+        },
+        { code: "SHIRT-STOCK", size: null, availableQuantity: 0, unit: "NO" },
+      ],
+    });
+    expect(await list("58 INCH", child!.id, "available")).toMatchObject({
+      total: 1,
+      products: [{ code: "ROLL-STOCK", availableQuantity: 2.75 }],
+    });
+    expect(await list("", main!.id, "sold-out")).toMatchObject({
+      total: 1,
+      products: [{ code: "SHIRT-STOCK", availableQuantity: 0 }],
+    });
+    expect(await list("", child!.id, "sold-out")).toEqual({ total: 0, products: [] });
+    const [access] = await sql<{ authenticated: boolean; server: boolean }[]>`
+      select
+        has_function_privilege('authenticated', 'shop_stock_by_product(text,uuid,text,integer)', 'execute') as authenticated,
+        has_function_privilege('service_role', 'shop_stock_by_product(text,uuid,text,integer)', 'execute') as server
+    `;
+    expect(access).toEqual({ authenticated: false, server: true });
+  });
+
   it("posts checkout and payment once, and rolls back a sale when another cashier takes stock", async () => {
     const [group] = await sql<{ id: string }[]>`
       insert into product_groups (code, name) values ('CO', 'Checkout test') returning id

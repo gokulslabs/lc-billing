@@ -1,5 +1,12 @@
+import type { Product } from "@/lib/products";
 import { z } from "zod";
 import type { Unit } from "@/lib/products";
+
+export type ProductStock = Product & {
+  categoryName: string;
+  subcategoryName: string | null;
+  availableQuantity: number;
+};
 
 export type InventoryItem = {
   id: string;

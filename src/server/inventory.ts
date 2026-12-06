@@ -1,4 +1,5 @@
 import { Hono } from "hono";
+import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   barcodeNumbers,
@@ -15,6 +16,7 @@ import {
   zodMessage,
   type InventoryItem,
   type PurchaseRow,
+  type ProductStock,
 } from "@/lib/inventory";
 import { categoryGroupIds } from "@/lib/products";
 import { shopToday } from "@/lib/sales";
@@ -262,6 +264,31 @@ inventory.get("/purchases", async (c) => {
     catalogue,
   );
   return c.json({ purchases, truncated: loaded.truncated });
+});
+
+inventory.get("/products", async (c) => {
+  let search = (c.req.query("q") ?? "").trim().slice(0, 80);
+  let stock = c.req.query("stock") ?? "all";
+  const groupId = c.req.query("groupId") || null;
+  if (groupId && !z.string().uuid().safeParse(groupId).success) {
+    return c.json({ error: "Choose a valid category." }, 400);
+  }
+  if (search.toLowerCase() === "sold out") {
+    search = "";
+    stock = "sold-out";
+  }
+  if (!["all", "available", "sold-out"].includes(stock)) {
+    return c.json({ error: "Choose a valid stock status." }, 400);
+  }
+  const page = readPage(c.req.query("page"));
+  const { data, error } = await supabaseAdmin.rpc("shop_stock_by_product", {
+    p_search: search,
+    p_category_id: groupId,
+    p_stock: stock,
+    p_page: page,
+  });
+  if (error || !data) return c.json({ error: "Could not load stock by product." }, 500);
+  return c.json(data as { products: ProductStock[]; total: number });
 });
 
 inventory.get("/summary", async (c) => {

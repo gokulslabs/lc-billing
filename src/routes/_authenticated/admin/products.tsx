@@ -5,7 +5,6 @@ import { Pencil, Plus, Tags, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import {
-  UNITS,
   formatRupees,
   PRODUCT_SORTS,
   unitLabel,
@@ -13,11 +12,11 @@ import {
   type ProductSort,
   type CategoryStock,
   type ProductGroup,
-  type Unit,
 } from "@/lib/products";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { DownloadPdfButton } from "@/components/app/DownloadPdfButton";
 import { PrintTableButton } from "@/components/app/PrintTableButton";
+import { ProductDialog } from "@/components/app/ProductDialog";
 import { ListFooter } from "@/components/app/ListFooter";
 import { DeskTable, PhoneCard, PhoneCards } from "@/components/app/PhoneList";
 import { Button } from "@/components/ui/button";
@@ -260,11 +259,20 @@ function ProductPanel({
               return [
                 {
                   name: "Products",
-                  columns: ["Code", "Group", "Name", "Measurement", "Price", "Group discount %"],
+                  columns: [
+                    "Code",
+                    "Group",
+                    "Name",
+                    "Size",
+                    "Measurement",
+                    "Price",
+                    "Group discount %",
+                  ],
                   rows: data.products.map((product) => [
                     product.code,
                     product.groupName,
                     product.name,
+                    product.size ?? "",
                     product.unit,
                     product.price,
                     product.discountPercent || "",
@@ -350,6 +358,7 @@ function ProductPanel({
                   <TableHead>Name</TableHead>
                   <TableHead>Group</TableHead>
                   <TableHead>Measurement</TableHead>
+                  <TableHead>Size</TableHead>
                   <TableHead>Price</TableHead>
                   <TableHead>Discount</TableHead>
                   <TableHead className="text-right">Actions</TableHead>
@@ -364,6 +373,7 @@ function ProductPanel({
                     <TableCell>{product.name}</TableCell>
                     <TableCell>{product.groupName}</TableCell>
                     <TableCell>{unitLabel(product.unit)}</TableCell>
+                    <TableCell>{product.size || "—"}</TableCell>
                     <TableCell>{formatRupees(product.price)}</TableCell>
                     <TableCell>
                       {product.discountPercent ? `${product.discountPercent}%` : ""}
@@ -419,11 +429,7 @@ function ProductPanel({
         onOpenChange={(open) => {
           if (!open) setEditor(null);
         }}
-        onSaved={() => {
-          setEditor(null);
-          void queryClient.invalidateQueries({ queryKey: ["products"] });
-          void queryClient.invalidateQueries({ queryKey: ["product-groups"] });
-        }}
+        onSaved={() => setEditor(null)}
       />
     </>
   );
@@ -782,143 +788,6 @@ function GroupPanel({
   );
 }
 
-function ProductDialog({
-  open,
-  product,
-  groups,
-  onOpenChange,
-  onSaved,
-}: {
-  open: boolean;
-  product: Product | null;
-  groups: ProductGroup[];
-  onOpenChange: (open: boolean) => void;
-  onSaved: () => void;
-}) {
-  const [groupId, setGroupId] = useState(product?.groupId ?? groups[0]?.id ?? "");
-  const [name, setName] = useState(product?.name ?? "");
-  const [code, setCode] = useState(product?.code ?? "");
-  const [unit, setUnit] = useState<Unit>(product?.unit ?? "NO");
-  const [price, setPrice] = useState(product ? String(product.price) : "");
-  const [seen, setSeen] = useState<string | null>(null);
-  const mode = open ? (product?.id ?? "new") : null;
-  if (mode && seen !== mode) {
-    setSeen(mode);
-    setGroupId(product?.groupId ?? groups[0]?.id ?? "");
-    setName(product?.name ?? "");
-    setCode(product?.code ?? "");
-    setUnit(product?.unit ?? "NO");
-    setPrice(product ? String(product.price) : "");
-  }
-
-  const save = useMutation({
-    mutationFn: async () => {
-      const amount = Number(price);
-      if (!groupId) throw new Error("Choose a product group.");
-      if (!Number.isFinite(amount)) throw new Error("Enter a price.");
-      const body = { groupId, name, code, unit, price: amount };
-      if (product) {
-        await apiFetch(`/api/products/${product.id}`, {
-          method: "PATCH",
-          body: JSON.stringify(body),
-        });
-        return;
-      }
-      await apiFetch("/api/products", { method: "POST", body: JSON.stringify(body) });
-    },
-    onSuccess: () => {
-      toast.success(product ? "Product updated." : "Product added.");
-      onSaved();
-    },
-    onError: (error: Error) => toast.error(error.message),
-  });
-
-  return (
-    <Dialog open={open} onOpenChange={onOpenChange}>
-      <DialogContent>
-        <DialogHeader>
-          <DialogTitle>{product ? "Edit product" : "Add product"}</DialogTitle>
-          <DialogDescription>
-            {product
-              ? "Update the price, unit or group."
-              : "Leave the code blank and the next code for that group is used."}
-          </DialogDescription>
-        </DialogHeader>
-        <form
-          className="space-y-4"
-          onSubmit={(event) => {
-            event.preventDefault();
-            save.mutate();
-          }}
-        >
-          <Field label="Group" id="product-group">
-            <Select {...(groupId ? { value: groupId } : {})} onValueChange={setGroupId}>
-              <SelectTrigger id="product-group">
-                <SelectValue placeholder="Choose" />
-              </SelectTrigger>
-              <SelectContent>
-                {groups.map((group) => (
-                  <SelectItem key={group.id} value={group.id}>
-                    {group.parentId
-                      ? `${groups.find(({ id }) => id === group.parentId)?.name ?? ""} / `
-                      : ""}
-                    {group.name} ({group.code})
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field label="Name" id="product-name">
-            <Input
-              id="product-name"
-              value={name}
-              onChange={(event) => setName(event.target.value)}
-              required
-              maxLength={120}
-            />
-          </Field>
-          <Field label="Code" id="product-code">
-            <Input
-              id="product-code"
-              value={code}
-              onChange={(event) => setCode(event.target.value)}
-              maxLength={40}
-            />
-          </Field>
-          <Field label="Measurement" id="product-unit">
-            <Select value={unit} onValueChange={(value) => setUnit(value as Unit)}>
-              <SelectTrigger id="product-unit">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {UNITS.map((item) => (
-                  <SelectItem key={item} value={item}>
-                    {unitLabel(item)}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-          <Field label="Price" id="product-price">
-            <Input
-              id="product-price"
-              inputMode="decimal"
-              value={price}
-              onChange={(event) => setPrice(event.target.value)}
-              required
-            />
-          </Field>
-          <DialogFooter>
-            <Button type="submit" className="rounded-full" disabled={save.isPending}>
-              {save.isPending ? "Saving…" : product ? "Save" : "Add product"}
-            </Button>
-          </DialogFooter>
-        </form>
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function GroupDialog({
   open,
   group,
@@ -1058,12 +927,13 @@ async function productPrintRows(q: string, groupId: string, sort: ProductSort) {
   if (sort !== "name-asc") params.set("sort", sort);
   const data = await apiFetch<{ products: Product[] }>(`/api/products?${params.toString()}`);
   return {
-    columns: ["SL.NO.", "PRODUCT CODE", "PRODUCT GROUP", "PRODUCT NAME", "UNIT", "PRICE"],
+    columns: ["SL.NO.", "PRODUCT CODE", "PRODUCT GROUP", "PRODUCT NAME", "SIZE", "UNIT", "PRICE"],
     rows: data.products.map((product, index) => [
       index + 1,
       product.code,
       product.groupName,
       product.name,
+      product.size ?? "",
       product.unit,
       product.price,
     ]),

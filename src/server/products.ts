@@ -11,7 +11,7 @@ import {
   type CategoryStock,
   type Product,
   type ProductGroup,
-  type Unit,
+  type ProductInput,
 } from "@/lib/products";
 import { PAGE_SIZE, pageRange, readPage } from "@/lib/paging";
 import { correctedSpelling } from "@/lib/settings";
@@ -37,6 +37,7 @@ type ProductRow = {
   name: string;
   unit: string;
   price: number | string;
+  size_label: string | null;
 };
 
 function rankProducts<
@@ -235,7 +236,7 @@ products.get("/", async (c) => {
   const sort = c.req.query("sort");
   const searchInventory = q.length > 0 && q.length <= 40;
   const columns =
-    "id, group_id, code, name, unit, price, product_groups!inner(name, discount_percent)";
+    "id, group_id, code, name, unit, price, size_label, product_groups!inner(name, discount_percent)";
 
   function matchingProducts() {
     let query = supabaseAdmin
@@ -319,9 +320,10 @@ products.patch("/:id", async (c) => {
       name: parsed.data.name,
       unit: parsed.data.unit,
       price: parsed.data.price,
+      ...(parsed.data.size === undefined ? {} : { size_label: parsed.data.size || null }),
     })
     .eq("id", id)
-    .select("id, group_id, code, name, unit, price")
+    .select("id, group_id, code, name, unit, price, size_label")
     .maybeSingle();
   if (isDuplicate(error)) return c.json({ error: "That product code is already used." }, 400);
   if (error) return c.json({ error: "Could not update the product." }, 500);
@@ -383,7 +385,7 @@ async function generatedCode(group: ProductGroup): Promise<string | null> {
 }
 
 async function insertProduct(
-  input: { groupId: string; name: string; code: string; unit: Unit; price: number },
+  input: ProductInput,
   group: ProductGroup,
 ): Promise<{ product: Product } | { error: string; status: 400 | 500 }> {
   const { data, error } = await supabaseAdmin
@@ -394,8 +396,9 @@ async function insertProduct(
       name: input.name,
       unit: input.unit,
       price: input.price,
+      size_label: input.size || null,
     })
-    .select("id, group_id, code, name, unit, price")
+    .select("id, group_id, code, name, unit, price, size_label")
     .single();
   if (isDuplicate(error)) return { error: "That product code is already used.", status: 400 };
   if (error || !data) return { error: "Could not save the product.", status: 500 };
@@ -432,5 +435,6 @@ function toProduct(row: ProductRow, group: ProductGroup): Product {
     name: row.name,
     unit: row.unit === "MT" ? "MT" : "NO",
     price: money(row.price),
+    size: row.size_label ?? null,
   };
 }

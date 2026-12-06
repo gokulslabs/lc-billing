@@ -114,6 +114,7 @@ export type Database = {
           id: string;
           name: string;
           price: number;
+          size_label: string | null;
           unit: string;
         };
         Insert: {
@@ -123,6 +124,7 @@ export type Database = {
           id?: string;
           name: string;
           price: number;
+          size_label?: string | null;
           unit: string;
         };
         Update: {
@@ -132,6 +134,7 @@ export type Database = {
           id?: string;
           name?: string;
           price?: number;
+          size_label?: string | null;
           unit?: string;
         };
         Relationships: [];
@@ -771,6 +774,10 @@ export type Database = {
           p_page_size?: number;
           p_search?: string;
         };
+        Returns: Json;
+      };
+      shop_stock_by_product: {
+        Args: { p_search: string; p_category_id: string | null; p_stock: string; p_page: number };
         Returns: Json;
       };
       shop_invoice_report_details: {
