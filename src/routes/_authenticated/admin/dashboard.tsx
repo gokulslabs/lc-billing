@@ -51,6 +51,7 @@ const shortDate = new Intl.DateTimeFormat("en-IN", {
 const number = new Intl.NumberFormat("en-IN");
 const compact = new Intl.NumberFormat("en-IN", { notation: "compact", maximumFractionDigits: 1 });
 const chartColors = ["#a93867", "#e67ca0", "#654688", "#397870", "#a76226", "#776372"];
+const overviewPieColors = ["#2875d0", "#ec5a2a", "#149b69", "#e9a900", "#e25491", "#686873"];
 const panelClass = "min-w-0 rounded-xl border border-border bg-card p-4 md:p-5";
 
 function Panel({
@@ -153,7 +154,11 @@ function Breakdown({
                   isAnimationActive={false}
                 >
                   {slices.map((row, index) => (
-                    <Cell key={row.name} fill={chartColors[index]} stroke="none" />
+                    <Cell
+                      key={row.name}
+                      fill={overviewPieColors[index % overviewPieColors.length]}
+                      stroke="none"
+                    />
                   ))}
                 </Pie>
               </PieChart>
@@ -164,7 +169,9 @@ function Breakdown({
               <li key={row.name} className="flex items-baseline gap-2">
                 <span
                   className="size-2.5 shrink-0 rounded-full"
-                  style={{ backgroundColor: chartColors[index] }}
+                  style={{
+                    backgroundColor: overviewPieColors[index % overviewPieColors.length],
+                  }}
                   aria-hidden
                 />
                 <span className="min-w-0 flex-1 break-words">{row.name}</span>
