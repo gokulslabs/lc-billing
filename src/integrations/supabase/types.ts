@@ -859,6 +859,18 @@ export type Database = {
         Args: { p_search: string; p_category_id: string | null; p_stock: string; p_page: number };
         Returns: Json;
       };
+      shop_dashboard_low_stock: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
+      shop_product_group_stock_summary: {
+        Args: Record<PropertyKey, never>;
+        Returns: Json;
+      };
+      shop_preview_inventory_item: {
+        Args: { p_inventory_no: string };
+        Returns: Json;
+      };
       shop_invoice_report_details: {
         Args: { p_from: string; p_to: string };
         Returns: {

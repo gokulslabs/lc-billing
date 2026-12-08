@@ -206,6 +206,14 @@ sales.get("/items", async (c) => {
 sales.get("/preview", async (c) => {
   const inventoryNo = (c.req.query("inventoryNo") ?? "").trim();
   if (!inventoryNo) return c.json({ error: "Enter an inventory number." }, 400);
+
+  // One indexed database lookup returns the stock row and its current product pricing.
+  const { data: preview, error: previewError } = await fastInventoryPreview(inventoryNo);
+  if (!previewError) {
+    if (preview) return c.json({ preview });
+    // Preserve the existing case-insensitive scan fallback for legacy codes.
+  }
+
   const stock = await findStock(inventoryNo);
   if (!stock) return c.json({ error: "Inventory number not found." }, 404);
   const products = await loadProducts([stock.product_id]);
@@ -1120,6 +1128,18 @@ async function findStock(inventoryNo: string): Promise<StockRow | null> {
     .ilike("inventory_no", inventoryNumberLikePattern(inventoryNo))
     .maybeSingle();
   return insensitive.error || !insensitive.data ? null : (insensitive.data as StockRow);
+}
+
+async function fastInventoryPreview(
+  inventoryNo: string,
+): Promise<{ data: unknown; error: unknown }> {
+  const client = supabaseAdmin as unknown as {
+    rpc: (
+      functionName: string,
+      args: Record<string, unknown>,
+    ) => Promise<{ data: unknown; error: unknown }>;
+  };
+  return client.rpc("shop_preview_inventory_item", { p_inventory_no: inventoryNo });
 }
 
 async function loadProducts(ids: string[]): Promise<Map<string, ProductInfo> | null> {

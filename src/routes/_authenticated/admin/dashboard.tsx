@@ -206,7 +206,8 @@ function Dashboard() {
   const sales = useQuery({
     queryKey: ["store-overview", "sales", from, to],
     queryFn: () =>
-      apiFetch<SalesDetails>(`/api/reports/advanced-analytics?${range}&section=sales&pageSize=100`),
+      // The dashboard only renders five recent bills; keep the response small.
+      apiFetch<SalesDetails>(`/api/reports/advanced-analytics?${range}&section=sales&pageSize=5`),
   });
   const tailoring = useQuery({
     queryKey: ["store-overview", "tailoring", from, to],

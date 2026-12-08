@@ -70,6 +70,10 @@ groups.get("/", async (c) => {
 });
 
 groups.get("/stock-summary", async (c) => {
+  const { data: summary, error } = await supabaseAdmin.rpc("shop_product_group_stock_summary");
+  if (!error && summary) return c.json({ summaries: summary as Record<string, CategoryStock> });
+
+  // Keep the endpoint working on a deployment before the matching migration is applied.
   const [catalogue, stock] = await Promise.all([
     getCatalogue(),
     readAll<{ product_id: string; quantity: number }>((from, to) =>

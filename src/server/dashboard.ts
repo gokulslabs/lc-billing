@@ -20,6 +20,13 @@ dashboard.get("/", async (c) => {
 });
 
 dashboard.get("/low-stock", async (c) => {
+  const { data, error } = await supabaseAdmin.rpc("shop_dashboard_low_stock");
+  if (!error && data)
+    return c.json(
+      data as { products: { code: string; name: string; quantity: number }[]; total: number },
+    );
+
+  // Keep the endpoint working on a deployment before the matching migration is applied.
   const [catalogue, stock] = await Promise.all([
     getCatalogue(),
     readAll<{ product_id: string; quantity: number }>((from, to) =>
