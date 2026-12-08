@@ -48,6 +48,13 @@ it("counts distinct eligible bill dates and excludes measurement records from li
     ["product-1", "product-1", "product-2"].map((product_id) => ({ product_id })),
   );
   const returns = query([{ amount: 130 }, { amount: 20.5 }]);
+  const billAmounts = query(
+    dates.map((_, index) => ({
+      invoice_id: `bill-${index}`,
+      net: 1250,
+      collected: 650,
+    })),
+  );
   from.mockImplementation((table: string) => {
     if (table === "customers") return query(customer);
     if (table === "invoice_lines") return products;
@@ -66,7 +73,11 @@ it("counts distinct eligible bill dates and excludes measurement records from li
     }
     throw new Error(`Unexpected table: ${table}`);
   });
-  rpc.mockResolvedValue({ data: [{ billed: 1250, collected: 650 }], error: null });
+  rpc.mockImplementation((name: string) =>
+    name === "shop_bill_amounts"
+      ? billAmounts
+      : Promise.resolve({ data: [{ billed: 1250, collected: 650 }], error: null }),
+  );
 
   const response = await customerRoutes.request("/customer-1/history");
   expect(response.status).toBe(200);
