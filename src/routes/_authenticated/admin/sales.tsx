@@ -20,6 +20,7 @@ import {
 import { PAGE_SIZE } from "@/lib/paging";
 import { rangeProblem } from "@/lib/reports";
 import { useUnsavedWork } from "@/hooks/use-unsaved-work";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import {
   CheckoutTailoringDialog,
   type DraftTailoringJob,
@@ -180,7 +181,7 @@ function SalesHome({
   const [tab, setTab] = useState(startTab);
   const [q, setQ] = useState("");
   const [billNumber, setBillNumber] = useState("");
-  const deferred = useDeferredValue(q);
+  const deferred = useDebouncedValue(q.trim());
   const [period, setPeriod] = useState<InvoicePeriod>("month");
   const [year, setYear] = useState(thisYear);
   const [month, setMonth] = useState(Number(today.slice(5, 7)));
@@ -1511,7 +1512,7 @@ function ChangeBillCustomer({ invoice, onSaved }: { invoice: InvoiceDetail; onSa
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [customerId, setCustomerId] = useState("");
-  const deferred = useDeferredValue(q);
+  const deferred = useDebouncedValue(q.trim());
   const customers = useQuery({
     queryKey: ["customers", "change-bill-customer", deferred],
     enabled: open && deferred.trim().length > 0,

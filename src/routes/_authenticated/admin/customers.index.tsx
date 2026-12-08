@@ -1,4 +1,4 @@
-import { useDeferredValue, useState } from "react";
+import { useState } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
@@ -13,6 +13,7 @@ import { DeskTable, PhoneCard, PhoneCards } from "@/components/app/PhoneList";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { CustomerDialog } from "@/components/app/CustomerDialog";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import {
   Select,
   SelectContent,
@@ -45,7 +46,7 @@ export const Route = createFileRoute("/_authenticated/admin/customers/")({
 function CustomersPage() {
   const queryClient = useQueryClient();
   const [q, setQ] = useState("");
-  const deferred = useDeferredValue(q);
+  const deferred = useDebouncedValue(q.trim());
   const [filter, setFilter] = useState("all");
   const [page, setPage] = useState(1);
   const [sort, setSort] = useState<{ column: string; direction: "asc" | "desc" }>({
@@ -56,7 +57,7 @@ function CustomersPage() {
   const [editor, setEditor] = useState<Customer | "new" | null>(null);
   function listParams() {
     const params = new URLSearchParams({ sort: sort.column, dir: sort.direction });
-    if (deferred.trim()) params.set("q", deferred.trim());
+    if (deferred) params.set("q", deferred);
     if (filter !== "all") params.set("filter", filter);
     return params;
   }

@@ -22,6 +22,7 @@ import { lineAmount, paymentModeLabel } from "@/lib/sales";
 import type { BillableStitching } from "@/lib/tailoring-workflow";
 import { useAuth } from "@/hooks/use-auth";
 import { useUnsavedWork } from "@/hooks/use-unsaved-work";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 
 const checkoutItem = z.object({
   inventoryNo: z.string(),
@@ -181,8 +182,9 @@ function CheckoutForm({
     "checkout",
     storageProblem || Boolean(inventoryNo.trim()) || tailoringEditor !== null,
   );
-  const query = useDeferredValue(search.trim());
-  const code = useDeferredValue(inventoryNo.trim());
+  const query = useDebouncedValue(search.trim());
+  // Scanned inventory codes remain immediate; do not debounce barcode lookups.
+  const code = useDebouncedValue(inventoryNo.trim(), 120);
   const matches = useQuery({
     queryKey: ["customers", "checkout", query],
     enabled: Boolean(query),

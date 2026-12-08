@@ -1,4 +1,4 @@
-import { useDeferredValue, useState } from "react";
+import { useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { Barcode, Pencil, Plus } from "lucide-react";
 import { apiFetch } from "@/lib/api";
@@ -8,6 +8,7 @@ import { ListFooter } from "@/components/app/ListFooter";
 import { DeskTable, PhoneCard, PhoneCards } from "@/components/app/PhoneList";
 import { ProductDialog } from "@/components/app/ProductDialog";
 import { InventoryCategoryFilters } from "@/components/app/InventoryCategoryFilters";
+import { useDebouncedValue } from "@/hooks/use-debounced-value";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -51,7 +52,7 @@ export function InventoryProducts({
   onAddStock: (product: ProductStock) => void;
 }) {
   const [search, setSearch] = useState("");
-  const q = useDeferredValue(search.trim());
+  const q = useDebouncedValue(search.trim());
   const [categoryId, setCategoryId] = useState("");
   const [subcategoryId, setSubcategoryId] = useState("");
   const [stock, setStock] = useState("all");
