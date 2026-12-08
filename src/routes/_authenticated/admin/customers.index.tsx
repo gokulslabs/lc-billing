@@ -389,7 +389,7 @@ function CustomersPage() {
                     <TableHead>Bills</TableHead>
                     <TableHead>Billed visit days</TableHead>
                     <TableHead>Net billed</TableHead>
-                    <TableHead>Returns / credit</TableHead>
+                    <TableHead>Recorded returns</TableHead>
                     <TableHead>Outstanding</TableHead>
                     <TableHead>Bills due</TableHead>
                     <TableHead>Tailoring orders</TableHead>

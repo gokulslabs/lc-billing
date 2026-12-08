@@ -143,6 +143,12 @@ function CheckoutForm({
   const [quantity, setQuantity] = useState("1");
   const [lookingUp, setLookingUp] = useState(false);
   const adding = useRef(false);
+  const addScannedStockRef = useRef<(stock: Stock) => void>(() => {});
+  const autoAddedInventoryNo = useRef("");
+  const [scanUndo, setScanUndo] = useState<{
+    inventoryNo: string;
+    previousQuantity: number | null;
+  } | null>(null);
   const [itemError, setItemError] = useState("");
   const [validation, setValidation] = useState("");
   const inventoryInput = useRef<HTMLInputElement>(null);
@@ -185,11 +191,14 @@ function CheckoutForm({
         `/api/customers?q=${encodeURIComponent(query)}&picker=1`,
       ),
   });
+  const historyCustomerId = draft.customer?.kind === "existing" ? draft.customer.id : customerId;
   const suggested = useQuery({
-    queryKey: ["customer-history", customerId, 1, 1],
-    enabled: Boolean(customerId),
+    queryKey: ["customer-history", historyCustomerId, 1, 1],
+    enabled: Boolean(historyCustomerId),
     queryFn: () =>
-      apiFetch<CustomerHistory>(`/api/customers/${customerId}/history?billsPage=1&ordersPage=1`),
+      apiFetch<CustomerHistory>(
+        `/api/customers/${historyCustomerId}/history?billsPage=1&ordersPage=1`,
+      ),
   });
   const stockQuery = useQuery({
     queryKey: ["checkout-stock", code],
@@ -322,13 +331,14 @@ function CheckoutForm({
     adding.current = true;
     setLookingUp(true);
     setItemError("");
+    setScanUndo(null);
     try {
       const result = await client.fetchQuery({
         queryKey: ["checkout-stock", scanned],
         queryFn: () => lookupStock(scanned),
         retry: false,
       });
-      addItem(result.preview);
+      addScannedStock(result.preview);
     } catch (error) {
       setItemError(error instanceof Error ? error.message : "Could not find the item.");
     } finally {
@@ -338,10 +348,35 @@ function CheckoutForm({
     }
   }
 
-  function addItem(stock: Stock) {
+  function addScannedStock(stock: Stock) {
+    setScanUndo(null);
+    const previousQuantity =
+      draft.items.find((item) => item.inventoryNo === stock.inventoryNo)?.quantity ?? null;
+    if (addItem(stock)) setScanUndo({ inventoryNo: stock.inventoryNo, previousQuantity });
+  }
+  addScannedStockRef.current = addScannedStock;
+
+  function undoScannedItem() {
+    if (!scanUndo) return;
+    update((current) => ({
+      ...current,
+      items:
+        scanUndo.previousQuantity === null
+          ? current.items.filter((item) => item.inventoryNo !== scanUndo.inventoryNo)
+          : current.items.map((item) =>
+              item.inventoryNo === scanUndo.inventoryNo
+                ? { ...item, quantity: scanUndo.previousQuantity! }
+                : item,
+            ),
+    }));
+    setScanUndo(null);
+    requestAnimationFrame(() => inventoryInput.current?.focus());
+  }
+
+  function addItem(stock: Stock): boolean {
     if (stock.status !== "available" || stock.available <= 0) {
       setItemError("This inventory number has no available stock.");
-      return;
+      return false;
     }
     const value = Number(quantity);
     const existing = draft.items.find((item) => item.inventoryNo === stock.inventoryNo);
@@ -349,15 +384,15 @@ function CheckoutForm({
     const problem = quantityForUnit(stock.unit, value);
     if (!Number.isFinite(value) || value <= 0 || problem || combined > stock.available) {
       setItemError(problem ?? "Enter a quantity within the available stock.");
-      return;
+      return false;
     }
     if (existing && (existing.rate !== stock.rate || existing.productId !== stock.productId)) {
       setItemError("The product or rate changed. Remove the earlier line before scanning again.");
-      return;
+      return false;
     }
     if (!existing && itemCount >= 100) {
       setItemError("Use at most 100 items per invoice.");
-      return;
+      return false;
     }
     const item = {
       inventoryNo: stock.inventoryNo,
@@ -376,7 +411,26 @@ function CheckoutForm({
     setInventoryNo("");
     setQuantity("1");
     setItemError("");
+    return true;
   }
+  useEffect(() => {
+    const scanned = inventoryNo.trim();
+    if (
+      !scanned ||
+      !stock ||
+      stock.unit !== "NO" ||
+      lookingUp ||
+      adding.current ||
+      autoAddedInventoryNo.current === scanned
+    ) {
+      return;
+    }
+
+    // Piece barcodes imply one item; metre goods still need a measured quantity.
+    autoAddedInventoryNo.current = scanned;
+    addScannedStockRef.current(stock);
+    requestAnimationFrame(() => inventoryInput.current?.focus());
+  }, [inventoryNo, lookingUp, stock]);
 
   function submit() {
     if (submitting.current) return;
@@ -457,6 +511,33 @@ function CheckoutForm({
                 <span className="text-sm font-medium">{invoiceCustomerLabel}</span>
               ) : null}
             </div>
+            {invoiceCustomer?.kind === "existing" ? (
+              <div
+                role="status"
+                className="rounded-lg border bg-muted/30 px-3 py-2 text-sm"
+                aria-label="Selected customer card"
+              >
+                <p className="font-medium">Selected customer card</p>
+                <p>{invoiceCustomerLabel}</p>
+                {suggested.data?.customer.id === invoiceCustomer.id ? (
+                  <p className="text-xs text-muted-foreground">
+                    {[
+                      suggested.data.customer.phone,
+                      suggested.data.customer.bookNo && `Book ${suggested.data.customer.bookNo}`,
+                      suggested.data.customer.address,
+                    ]
+                      .filter(Boolean)
+                      .join(" · ") || "No phone, book number, or address on this card"}
+                  </p>
+                ) : suggested.isError ? (
+                  <p className="text-xs text-muted-foreground">
+                    Card selected; details could not be loaded.
+                  </p>
+                ) : (
+                  <p className="text-xs text-muted-foreground">Loading this card’s details…</p>
+                )}
+              </div>
+            ) : null}
             <div className="flex flex-wrap gap-2">
               <Button
                 type="button"
@@ -621,6 +702,7 @@ function CheckoutForm({
                   placeholder="Scan or type"
                   maxLength={40}
                   onChange={(e) => {
+                    autoAddedInventoryNo.current = "";
                     setInventoryNo(e.target.value);
                     setItemError("");
                   }}
@@ -642,6 +724,19 @@ function CheckoutForm({
                 {lookingUp ? "Adding…" : "Add item"}
               </Button>
             </form>
+            {scanUndo ? (
+              <p role="status" className="flex items-center gap-2 text-sm text-muted-foreground">
+                Added {scanUndo.inventoryNo}.
+                <Button
+                  type="button"
+                  variant="link"
+                  className="h-auto p-0"
+                  onClick={undoScannedItem}
+                >
+                  Undo
+                </Button>
+              </p>
+            ) : null}
             {stock ? (
               <p className="text-sm text-muted-foreground">
                 {stock.productName} · {stock.available} {stock.unit === "MT" ? "m" : "pieces"}{" "}
