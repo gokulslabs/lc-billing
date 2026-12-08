@@ -210,6 +210,16 @@ function CustomerHistoryPage() {
               <Summary label="Billed" value={formatRupees(data.billed)} />
               <Summary label="Collected" value={formatRupees(data.collected)} />
               <Summary
+                label="Outstanding balance"
+                value={data.activity ? formatRupees(data.activity.outstandingBalance) : "—"}
+                note="From bills with a remaining balance"
+              />
+              <Summary
+                label="Bills due"
+                value={data.activity ? String(data.activity.dueBillCount) : "—"}
+                note="Bills with an amount remaining"
+              />
+              <Summary
                 label="Billed visit days"
                 value={data.activity ? String(data.activity.purchaseDays) : "—"}
               />
@@ -232,6 +242,11 @@ function CustomerHistoryPage() {
                     ? formatRupees(data.activity.recordedReturns)
                     : "—"
                 }
+              />
+              <Summary
+                label="Store credit"
+                value="Not tracked"
+                note="There is no separate customer credit ledger"
               />
               {data.activity?.tailoringOrders ? (
                 <Summary
@@ -451,11 +466,12 @@ function CustomerHistoryPage() {
   );
 }
 
-function Summary({ label, value }: { label: string; value: string }) {
+function Summary({ label, value, note }: { label: string; value: string; note?: string }) {
   return (
     <div className="rounded-2xl border border-border bg-card p-5">
       <p className="text-sm text-muted-foreground">{label}</p>
       <p className="mt-2 text-2xl font-semibold tabular-nums">{value}</p>
+      {note ? <p className="mt-1 text-xs text-muted-foreground">{note}</p> : null}
     </div>
   );
 }

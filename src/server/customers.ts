@@ -52,13 +52,18 @@ customers.get("/", async (c) => {
   const pattern = `"%${escaped.replace(/[\\"]/g, "\\$&")}%"`;
   const page = readPage(c.req.query("page"));
   const sort = c.req.query("sort");
-  const activitySort = sort === "bill_count" || sort === "visit_days" || sort === "net_billed";
+  const activitySort =
+    sort === "bill_count" ||
+    sort === "visit_days" ||
+    sort === "net_billed" ||
+    sort === "outstanding";
   const column = sort === "address" || sort === "phone" || sort === "book_no" ? sort : "name";
   const ascending = c.req.query("dir") !== "desc";
   const picker = c.req.query("picker") === "1" && Boolean(q);
   const exporting = c.req.query("export") === "1";
   const notRecorded = c.req.query("filter") === "not-recorded";
-  if (activitySort && !picker) {
+  const hasBalance = c.req.query("filter") === "has-balance";
+  if ((activitySort || hasBalance) && !picker) {
     if (exporting) {
       const denied = await denyUnlessAdmin(c);
       if (denied) return denied;
@@ -87,9 +92,14 @@ customers.get("/", async (c) => {
       const entry = allActivity[row.id];
       if (sort === "bill_count") return entry?.billCount ?? 0;
       if (sort === "visit_days") return entry?.purchaseDays ?? 0;
-      return entry?.billed ?? 0;
+      if (sort === "outstanding") return entry?.outstandingBalance ?? 0;
+      if (sort === "net_billed") return entry?.billed ?? 0;
+      return 0;
     };
-    allRows.sort((a, b) => {
+    const matchingRows = hasBalance
+      ? allRows.filter((row) => (allActivity[row.id]?.dueBillCount ?? 0) > 0)
+      : allRows;
+    matchingRows.sort((a, b) => {
       const difference = metric(a) - metric(b);
       if (difference !== 0) return ascending ? difference : -difference;
       return (
@@ -97,12 +107,12 @@ customers.get("/", async (c) => {
       );
     });
     const selected = exporting
-      ? allRows
-      : allRows.slice(pageRange(page).from, pageRange(page).to + 1);
+      ? matchingRows
+      : matchingRows.slice(pageRange(page).from, pageRange(page).to + 1);
     const activity = Object.fromEntries(selected.map((row) => [row.id, allActivity[row.id]]));
     return c.json({
       customers: selected,
-      total: allRows.length,
+      total: matchingRows.length,
       page: exporting ? 1 : page,
       activity,
     });
@@ -125,7 +135,19 @@ customers.get("/", async (c) => {
       return filtered.range(from, to);
     });
     if (!loaded) return c.json({ error: "Could not load customers." }, 500);
-    return c.json({ customers: loaded.rows.map(toCustomer), total: loaded.rows.length, page: 1 });
+    const exportRows = loaded.rows.map(toCustomer);
+    const activity =
+      c.req.query("activity") === "1"
+        ? await customerActivity(exportRows.map(({ id }) => id))
+        : undefined;
+    if (c.req.query("activity") === "1" && !activity)
+      return c.json({ error: "Could not calculate customer purchase activity." }, 500);
+    return c.json({
+      customers: exportRows,
+      total: exportRows.length,
+      page: 1,
+      ...(activity ? { activity } : {}),
+    });
   }
   const { from, to } = picker ? { from: 0, to: 199 } : pageRange(page);
   const ranked = supabaseAdmin
@@ -154,14 +176,16 @@ async function customerActivity(
 ): Promise<Record<string, CustomerActivity> | null> {
   const hasRecords = await tailoringRecordsAvailable();
   const [bills, orders] = await Promise.all([
-    readIn<{ id: string; customer_id: string; billed_on: string }>(ids, (chunk, from, to) =>
-      supabaseAdmin
-        .from("invoices")
-        .select("id, customer_id, billed_on")
-        .in("customer_id", chunk)
-        .not("status", "in", "(draft,cancelled)")
-        .order("id")
-        .range(from, to),
+    readIn<{ id: string; customer_id: string; billed_on: string; status: string }>(
+      ids,
+      (chunk, from, to) =>
+        supabaseAdmin
+          .from("invoices")
+          .select("id, customer_id, billed_on, status")
+          .in("customer_id", chunk)
+          .not("status", "in", "(draft,cancelled)")
+          .order("id")
+          .range(from, to),
     ),
     hasRecords
       ? readIn<{ customer_id: string; status: string }>(ids, (chunk, from, to) =>
@@ -176,17 +200,31 @@ async function customerActivity(
       : [],
   ]);
   if (!bills || !orders) return null;
-  const amounts = includeBilled
-    ? await readIn(
+  const amounts = await readIn<{
+    invoice_id: string;
+    net: number | string;
+    collected: number | string;
+  }>(
+    bills.map(({ id }) => id),
+    (chunk, from, to) => supabaseAdmin.rpc("shop_bill_amounts", { p_ids: chunk }).range(from, to),
+  );
+  if (!amounts) return null;
+  const totals = new Map(amounts.map((row) => [row.invoice_id, row]));
+  const returns = includeBilled
+    ? await readIn<{ invoice_id: string; amount: number | string }>(
         bills.map(({ id }) => id),
         (chunk, from, to) =>
-          supabaseAdmin.rpc("shop_bill_amounts", { p_ids: chunk }).range(from, to),
+          supabaseAdmin
+            .from("payments")
+            .select("invoice_id,amount")
+            .in("invoice_id", chunk)
+            .eq("mode", "SALES RETURN")
+            .order("id")
+            .range(from, to),
       )
     : [];
-  if (!amounts) return null;
-  const totals = new Map(
-    amounts.map(({ invoice_id, net }) => [invoice_id, Math.round(Number(net) * 100)]),
-  );
+  if (!returns) return null;
+  const billCustomer = new Map(bills.map((bill) => [bill.id, bill.customer_id]));
   const result: Record<string, CustomerActivity> = Object.fromEntries(
     ids.map((id) => [
       id,
@@ -194,6 +232,9 @@ async function customerActivity(
         purchaseDays: 0,
         billCount: 0,
         billed: 0,
+        recordedReturns: 0,
+        outstandingBalance: 0,
+        dueBillCount: 0,
         firstPurchase: null,
         lastPurchase: null,
         orderCount: 0,
@@ -210,11 +251,23 @@ async function customerActivity(
     days.add(bill.billed_on);
     purchaseDays.set(bill.customer_id, days);
     entry.purchaseDays = days.size;
-    entry.billed += totals.get(bill.id) ?? 0;
+    const amount = totals.get(bill.id);
+    const net = Number(amount?.net ?? 0);
+    const balance = Math.round((net - Number(amount?.collected ?? 0)) * 100) / 100;
+    if (includeBilled) entry.billed += Math.round(net * 100);
+    if (balance > 0.001) {
+      entry.outstandingBalance += Math.round(balance * 100);
+      entry.dueBillCount += 1;
+    }
     if (!entry.firstPurchase || bill.billed_on < entry.firstPurchase)
       entry.firstPurchase = bill.billed_on;
     if (!entry.lastPurchase || bill.billed_on > entry.lastPurchase)
       entry.lastPurchase = bill.billed_on;
+  }
+  for (const payment of returns) {
+    const customerId = billCustomer.get(payment.invoice_id);
+    if (customerId && result[customerId])
+      result[customerId].recordedReturns += Math.round(Number(payment.amount) * 100);
   }
   for (const order of orders) {
     const entry = result[order.customer_id];
@@ -222,7 +275,11 @@ async function customerActivity(
     entry.orderCount += 1;
     if (["PENDING", "TRIAL", "READY"].includes(order.status)) entry.openOrders += 1;
   }
-  for (const entry of Object.values(result)) entry.billed /= 100;
+  for (const entry of Object.values(result)) {
+    entry.billed /= 100;
+    entry.recordedReturns /= 100;
+    entry.outstandingBalance /= 100;
+  }
   return result;
 }
 
@@ -486,6 +543,8 @@ customers.get("/:id/history", async (c) => {
           purchaseDays: activity.purchaseDays,
           firstPurchase: activity.firstPurchase,
           lastPurchase: activity.lastPurchase,
+          outstandingBalance: activity.outstandingBalance,
+          dueBillCount: activity.dueBillCount,
           ...purchases,
           tailoringOrders: hasRecords
             ? { total: activity.orderCount, open: activity.openOrders }

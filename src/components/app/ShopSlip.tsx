@@ -42,18 +42,18 @@ export function printLegacySlipInSameTab(body: string): boolean {
 export function printStitchingSlipInSameTab(body: string): boolean {
   return printHtmlInSameTab(`<!doctype html><html><head><meta charset="utf-8"><title>${LEGACY_PRINT_TITLE}</title><style>
     * { box-sizing: border-box; }
-    html, body { margin: 0; padding: 0; color: #333; font-family: Arial, sans-serif; }
-    body { width: 185mm; max-width: 100%; margin: 0 auto; font-size: 10pt; font-weight: 500; }
+    html, body { margin: 0; padding: 0; color: #000; font-family: Arial, sans-serif; }
+    body { width: 185mm; max-width: 100%; margin: 0 auto; font-size: 10pt; font-weight: 600; }
     table { width: 100%; border: 0; border-collapse: collapse; margin: 0 0 2mm; table-layout: fixed; break-inside: auto; }
     thead { display: table-header-group; }
     tr { break-inside: avoid; page-break-inside: avoid; }
-    th, td { border: 0; padding: 1.5mm 2mm; text-align: left; vertical-align: top; overflow-wrap: anywhere; color: #333; }
-    th { background: transparent; font-weight: 600; }
+    th, td { border: 0; padding: 1.5mm 2mm; text-align: left; vertical-align: top; overflow-wrap: anywhere; color: #000; font-weight: 600; }
+    th { background: transparent; }
     .center { text-align: center; }
     h3 { margin: 1mm 0; font-size: 14pt; font-weight: 600; line-height: 1.1; }
-    h4 { margin: 0.5mm 0; font-size: 9.5pt; font-weight: 500; line-height: 1.15; color: #333; }
+    h4 { margin: 0.5mm 0; font-size: 9.5pt; font-weight: 600; line-height: 1.15; color: #000; }
     @page { size: A4 portrait; margin: 6mm; }
-    @media print { html { width: 100%; } body { width: 185mm; max-width: 100%; margin: 0 auto; color: #333 !important; font-weight: 500; } }
+    @media print { html { width: 100%; } body { width: 185mm; max-width: 100%; margin: 0 auto; color: #000 !important; font-weight: 600; } th, td, h4 { color: #000 !important; font-weight: 600; } }
   </style></head><body>${body}</body></html>`);
 }
 

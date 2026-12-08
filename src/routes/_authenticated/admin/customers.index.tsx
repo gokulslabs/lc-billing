@@ -57,7 +57,7 @@ function CustomersPage() {
   function listParams() {
     const params = new URLSearchParams({ sort: sort.column, dir: sort.direction });
     if (deferred.trim()) params.set("q", deferred.trim());
-    if (filter === "not-recorded") params.set("filter", filter);
+    if (filter !== "all") params.set("filter", filter);
     return params;
   }
   const hasFilters = filter !== "all";
@@ -98,19 +98,43 @@ function CustomersPage() {
             load={async () => {
               const params = listParams();
               params.set("export", "1");
-              const data = await apiFetch<{ customers: Customer[] }>(
-                `/api/customers?${params.toString()}`,
-              );
+              params.set("activity", "1");
+              const data = await apiFetch<{
+                customers: Customer[];
+                activity?: Record<string, CustomerActivity> | null;
+              }>(`/api/customers?${params.toString()}`);
               return [
                 {
                   name: "Customers",
-                  columns: ["Name", "Phone", "Book no.", "Address"],
-                  rows: data.customers.map((customer) => [
-                    customer.name,
-                    customer.phone ?? "",
-                    customer.bookNo ?? "",
-                    customer.address ?? "",
-                  ]),
+                  columns: [
+                    "Name",
+                    "Phone",
+                    "Book no.",
+                    "Address",
+                    "Bills",
+                    "Billed visit days",
+                    "Net billed",
+                    "Recorded returns",
+                    "Outstanding balance",
+                    "Bills due",
+                    "Store credit",
+                  ],
+                  rows: data.customers.map((customer) => {
+                    const entry = data.activity?.[customer.id];
+                    return [
+                      customer.name,
+                      customer.phone ?? "",
+                      customer.bookNo ?? "",
+                      customer.address ?? "",
+                      entry?.billCount ?? "",
+                      entry?.purchaseDays ?? "",
+                      entry ? entry.billed : "",
+                      entry ? entry.recordedReturns : "",
+                      entry ? entry.outstandingBalance : "",
+                      entry?.dueBillCount ?? "",
+                      "Not tracked",
+                    ];
+                  }),
                 },
               ];
             }}
@@ -120,18 +144,43 @@ function CustomersPage() {
             load={async () => {
               const params = listParams();
               params.set("export", "1");
-              const data = await apiFetch<{ customers: Customer[] }>(
-                `/api/customers?${params.toString()}`,
-              );
+              params.set("activity", "1");
+              const data = await apiFetch<{
+                customers: Customer[];
+                activity?: Record<string, CustomerActivity> | null;
+              }>(`/api/customers?${params.toString()}`);
               return {
-                columns: ["SL.NO.", "NAME", "ADDRESS", "PHONE NO.", "BOOK NO."],
-                rows: data.customers.map((customer, index) => [
-                  index + 1,
-                  customer.name,
-                  customer.address ?? "",
-                  customer.phone ?? "",
-                  customer.bookNo ?? "",
-                ]),
+                columns: [
+                  "SL.NO.",
+                  "NAME",
+                  "ADDRESS",
+                  "PHONE NO.",
+                  "BOOK NO.",
+                  "BILLS",
+                  "BILLED VISIT DAYS",
+                  "NET BILLED",
+                  "RECORDED RETURNS",
+                  "OUTSTANDING BALANCE",
+                  "BILLS DUE",
+                  "STORE CREDIT",
+                ],
+                rows: data.customers.map((customer, index) => {
+                  const entry = data.activity?.[customer.id];
+                  return [
+                    index + 1,
+                    customer.name,
+                    customer.address ?? "",
+                    customer.phone ?? "",
+                    customer.bookNo ?? "",
+                    entry?.billCount ?? "",
+                    entry?.purchaseDays ?? "",
+                    entry?.billed ?? "",
+                    entry?.recordedReturns ?? "",
+                    entry?.outstandingBalance ?? "",
+                    entry?.dueBillCount ?? "",
+                    "Not tracked",
+                  ];
+                }),
               };
             }}
           />
@@ -176,6 +225,7 @@ function CustomersPage() {
               <SelectContent>
                 <SelectItem value="all">All customers</SelectItem>
                 <SelectItem value="not-recorded">Not recorded</SelectItem>
+                <SelectItem value="has-balance">Has balance due</SelectItem>
               </SelectContent>
             </Select>
             {hasFilters ? (
@@ -196,7 +246,9 @@ function CustomersPage() {
               onValueChange={(column) => {
                 setSort({
                   column,
-                  direction: ["bill_count", "visit_days", "net_billed"].includes(column)
+                  direction: ["bill_count", "visit_days", "net_billed", "outstanding"].includes(
+                    column,
+                  )
                     ? "desc"
                     : "asc",
                 });
@@ -215,6 +267,7 @@ function CustomersPage() {
                   ["bill_count", "Highest number of bills"],
                   ["visit_days", "Most billed visit days"],
                   ["net_billed", "Highest net billed"],
+                  ["outstanding", "Highest outstanding balance"],
                 ].map(([id, label]) => (
                   <SelectItem key={id} value={id!}>
                     {label}
@@ -274,7 +327,10 @@ function CustomersPage() {
                     <p className="w-full text-xs text-muted-foreground">
                       {activity[customer.id]?.billCount} bills ·{" "}
                       {activity[customer.id]?.purchaseDays} billed visit days ·{" "}
-                      {formatRupees(activity[customer.id]?.billed ?? 0)} net billed
+                      {formatRupees(activity[customer.id]?.billed ?? 0)} net billed ·{" "}
+                      {formatRupees(activity[customer.id]?.recordedReturns ?? 0)} returns ·{" "}
+                      {formatRupees(activity[customer.id]?.outstandingBalance ?? 0)} due on{" "}
+                      {activity[customer.id]?.dueBillCount ?? 0} bills
                     </p>
                   ) : null}
                   <Button
@@ -333,6 +389,9 @@ function CustomersPage() {
                     <TableHead>Bills</TableHead>
                     <TableHead>Billed visit days</TableHead>
                     <TableHead>Net billed</TableHead>
+                    <TableHead>Returns / credit</TableHead>
+                    <TableHead>Outstanding</TableHead>
+                    <TableHead>Bills due</TableHead>
                     <TableHead>Tailoring orders</TableHead>
                     <TableHead>Last purchase</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
@@ -387,6 +446,30 @@ function CustomersPage() {
                         <TableCell className="whitespace-nowrap font-medium tabular-nums">
                           {entry ? formatRupees(entry.billed) : "—"}
                         </TableCell>
+                        <TableCell className="whitespace-nowrap">
+                          <span className="font-medium tabular-nums">
+                            {entry ? formatRupees(entry.recordedReturns) : "—"}
+                          </span>
+                          <p className="text-xs text-muted-foreground">
+                            returns · credit not tracked
+                          </p>
+                        </TableCell>
+                        <TableCell className="whitespace-nowrap font-medium tabular-nums">
+                          {entry ? (
+                            <Link
+                              to="/admin/customers/$customerId"
+                              params={{ customerId: customer.id }}
+                              hash="customer-history"
+                              className="hover:underline"
+                              aria-label={`View bills and outstanding balance for ${customer.name}`}
+                            >
+                              {formatRupees(entry.outstandingBalance)}
+                            </Link>
+                          ) : (
+                            "—"
+                          )}
+                        </TableCell>
+                        <TableCell className="tabular-nums">{entry?.dueBillCount ?? "—"}</TableCell>
                         <TableCell>
                           {entry?.orderCount ?? "—"}{" "}
                           {entry?.openOrders ? (

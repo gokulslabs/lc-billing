@@ -12,6 +12,9 @@ export type CustomerActivity = {
   purchaseDays: number;
   billCount: number;
   billed: number;
+  recordedReturns: number;
+  outstandingBalance: number;
+  dueBillCount: number;
   firstPurchase: string | null;
   lastPurchase: string | null;
   orderCount: number;
@@ -67,7 +70,7 @@ export type CustomerMeasurementCard = {
 
 export type CustomerProfileActivity = Pick<
   CustomerActivity,
-  "purchaseDays" | "firstPurchase" | "lastPurchase"
+  "purchaseDays" | "firstPurchase" | "lastPurchase" | "outstandingBalance" | "dueBillCount"
 > & {
   tailoringOrders: { total: number; open: number } | null;
   productsBought: number | null;
