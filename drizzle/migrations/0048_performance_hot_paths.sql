@@ -6,7 +6,7 @@ create function public.shop_dashboard_low_stock()
 returns jsonb
 language sql stable security invoker set search_path = ''
 as $$
-with stock as materialized (
+with recursive stock as materialized (
   select i.product_id, sum(i.quantity) as quantity
   from public.inventory_items i
   where i.status = 'available' and i.quantity > 0
@@ -36,7 +36,7 @@ create function public.shop_product_group_stock_summary()
 returns jsonb
 language sql stable security invoker set search_path = ''
 as $$
-with stock as (
+with recursive stock as (
   select i.product_id, sum(i.quantity) as quantity
   from public.inventory_items i
   where i.status = 'available' and i.quantity > 0
