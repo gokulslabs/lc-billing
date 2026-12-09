@@ -11,7 +11,6 @@ import {
   INVENTORY_SORTS,
   type InventoryItem,
   type InventorySort,
-  type ProductStock,
   type PurchaseLine,
 } from "@/lib/inventory";
 import { formatRupees, unitLabel, type Product, type ProductGroup } from "@/lib/products";
@@ -22,7 +21,6 @@ import { barcodeLabelsDocument } from "@/lib/barcode-labels";
 import { printHtmlInSameTab } from "@/components/app/ShopSlip";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { InventoryCategoryFilters } from "@/components/app/InventoryCategoryFilters";
-import { InventoryProducts } from "@/components/app/InventoryProducts";
 import { ListFooter } from "@/components/app/ListFooter";
 import { PAGE_SIZE } from "@/lib/paging";
 import { DeskTable, PhoneCard, PhoneCards } from "@/components/app/PhoneList";
@@ -81,11 +79,10 @@ function printBarcodeSheet(labels: BarcodeLabel[]) {
 }
 
 function InventoryPage() {
-  const { q, receive } = Route.useSearch();
+  const { receive } = Route.useSearch();
   const navigate = Route.useNavigate();
-  const [tab, setTab] = useState(q || receive ? "stock" : "products");
+  const [tab, setTab] = useState("stock");
   const [addStock, setAddStock] = useState(false);
-  const [productScope, setProductScope] = useState<ProductStock | null>(null);
   const activeTab = receive ? "stock" : tab;
   return (
     <div className="mx-auto w-full min-w-0 max-w-[100rem] space-y-5 p-4 md:p-8">
@@ -93,7 +90,7 @@ function InventoryPage() {
         <div>
           <h1 className="font-semibold">Inventory</h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Manage product availability, stock numbers, purchase receipts, and barcode labels.
+            Manage stock numbers, purchase receipts, and barcode labels.
           </p>
         </div>
         <nav aria-label="Inventory shortcuts" className="flex flex-wrap gap-2">
@@ -115,32 +112,14 @@ function InventoryPage() {
       </div>
       <Tabs value={activeTab} onValueChange={setTab}>
         <TabsList className="h-auto w-full justify-start overflow-x-auto">
-          <TabsTrigger value="products">Stock by product</TabsTrigger>
           <TabsTrigger value="stock">Stock numbers</TabsTrigger>
-          <TabsTrigger value="current">Current stock</TabsTrigger>
           <TabsTrigger value="purchases">Purchases</TabsTrigger>
           <TabsTrigger value="barcodes">Barcodes</TabsTrigger>
         </TabsList>
-        <TabsContent value="products">
-          <InventoryProducts
-            onViewStock={(product) => {
-              setProductScope(product);
-              setTab("stock");
-            }}
-            onAddStock={(product) => {
-              setProductScope(product);
-              setTab("stock");
-              setAddStock(true);
-            }}
-          />
-        </TabsContent>
         <TabsContent value="stock">
           <StockPanel
-            key={productScope?.id ?? "all"}
-            productScope={productScope}
-            onClearProduct={() => setProductScope(null)}
             addStock={addStock || Boolean(receive)}
-            receivingProductId={receive ?? productScope?.id}
+            receivingProductId={receive}
             onCloseAdd={() => {
               setAddStock(false);
               if (receive) {
@@ -152,9 +131,6 @@ function InventoryPage() {
               }
             }}
           />
-        </TabsContent>
-        <TabsContent value="current">
-          <CurrentStockPanel />
         </TabsContent>
         <TabsContent value="purchases">
           <PurchasesPanel />
@@ -168,14 +144,10 @@ function InventoryPage() {
 }
 
 function StockPanel({
-  productScope,
-  onClearProduct,
   addStock,
   receivingProductId,
   onCloseAdd,
 }: {
-  productScope: ProductStock | null;
-  onClearProduct: () => void;
   addStock: boolean;
   receivingProductId: string | undefined;
   onCloseAdd: () => void;
@@ -188,7 +160,7 @@ function StockPanel({
   const [subcategoryId, setSubcategoryId] = useState("");
   const groupId = subcategoryId || categoryId;
   const [filteredProductId, setProductId] = useState("");
-  const productId = productScope?.id ?? filteredProductId;
+  const productId = filteredProductId;
   const [sort, setSort] = useState<InventorySort>("latest");
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState("all");
@@ -299,16 +271,6 @@ function StockPanel({
               ];
             }}
           />
-          {productScope && (
-            <div className="flex flex-wrap items-center gap-2">
-              <Badge variant="secondary">
-                {productScope.code} · {productScope.name}
-              </Badge>
-              <Button type="button" variant="ghost" size="sm" onClick={onClearProduct}>
-                Show all stock numbers
-              </Button>
-            </div>
-          )}
           <div className="grid items-center gap-2 md:grid-cols-2 2xl:grid-cols-[minmax(10rem,1fr)_10rem_10rem_11rem_10rem_auto]">
             <Input
               value={q}
@@ -319,41 +281,37 @@ function StockPanel({
               aria-label="Find stock"
               placeholder="Inventory no., product code or name"
             />
-            {!productScope && (
-              <>
-                <InventoryCategoryFilters
-                  groups={categories}
-                  categoryId={categoryId}
-                  subcategoryId={subcategoryId}
-                  onChange={(category, subcategory) => {
-                    setCategoryId(category);
-                    setSubcategoryId(subcategory);
-                    setProductId("");
-                    setPage(1);
-                  }}
-                />
-                <Select
-                  value={productId || "all"}
-                  onValueChange={(value) => {
-                    setProductId(value === "all" ? "" : value);
-                    setPage(1);
-                  }}
-                  disabled={!groupId}
-                >
-                  <SelectTrigger aria-label="Filter by product" className="w-full">
-                    <SelectValue placeholder={groupId ? "All products" : "Choose a group first"} />
-                  </SelectTrigger>
-                  <SelectContent>
-                    <SelectItem value="all">All products</SelectItem>
-                    {(products.data?.products ?? []).map((product) => (
-                      <SelectItem key={product.id} value={product.id}>
-                        {product.code} · {product.name}
-                      </SelectItem>
-                    ))}
-                  </SelectContent>
-                </Select>
-              </>
-            )}
+            <InventoryCategoryFilters
+              groups={categories}
+              categoryId={categoryId}
+              subcategoryId={subcategoryId}
+              onChange={(category, subcategory) => {
+                setCategoryId(category);
+                setSubcategoryId(subcategory);
+                setProductId("");
+                setPage(1);
+              }}
+            />
+            <Select
+              value={productId || "all"}
+              onValueChange={(value) => {
+                setProductId(value === "all" ? "" : value);
+                setPage(1);
+              }}
+              disabled={!groupId}
+            >
+              <SelectTrigger aria-label="Filter by product" className="w-full">
+                <SelectValue placeholder={groupId ? "All products" : "Choose a group first"} />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectItem value="all">All products</SelectItem>
+                {(products.data?.products ?? []).map((product) => (
+                  <SelectItem key={product.id} value={product.id}>
+                    {product.code} · {product.name}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
             <Select
               value={sort}
               onValueChange={(value) => {
@@ -452,37 +410,41 @@ function StockPanel({
               <Table>
                 <TableHeader className="bg-muted/40">
                   <TableRow>
-                    <TableHead>Product</TableHead>
                     <TableHead>Inventory no.</TableHead>
-                    <TableHead>Product code</TableHead>
-                    <TableHead>Category</TableHead>
+                    <TableHead>Code</TableHead>
+                    <TableHead>Product</TableHead>
+                    <TableHead>Group</TableHead>
                     <TableHead>Unit</TableHead>
-                    <TableHead>Rate</TableHead>
-                    <TableHead>Stock</TableHead>
+                    <TableHead>Price</TableHead>
+                    <TableHead>Quantity</TableHead>
+                    <TableHead>Status</TableHead>
                     <TableHead className="text-right">Actions</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {rows.map((item) => (
                     <TableRow key={item.id}>
-                      <TableCell className="font-medium">{item.productName}</TableCell>
                       <TableCell className="whitespace-nowrap font-mono text-sm">
                         {item.inventoryNo}
                       </TableCell>
                       <TableCell className="whitespace-nowrap font-mono text-sm text-primary">
                         {item.productCode}
                       </TableCell>
+                      <TableCell className="font-medium">{item.productName}</TableCell>
                       <TableCell>{item.groupName}</TableCell>
                       <TableCell>{unitLabel(item.unit)}</TableCell>
                       <TableCell className="whitespace-nowrap tabular-nums">
                         {formatRupees(item.price)}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap tabular-nums">
+                        {formatQty(item.quantity)}
                       </TableCell>
                       <TableCell>
                         <Badge
                           variant={item.status === "available" ? "secondary" : "outline"}
                           className="whitespace-nowrap capitalize"
                         >
-                          {formatQty(item.quantity)} · {item.status}
+                          {item.status}
                         </Badge>
                       </TableCell>
                       <TableCell className="text-right">
@@ -908,220 +870,6 @@ function BarcodePanel() {
 }
 
 type StockGroup = { id: string; name: string; quantity: number; amount: number };
-
-function CurrentStockPanel() {
-  const [groupId, setGroupId] = useState<string | null>(null);
-  const [page, setPage] = useState(1);
-  const summary = useQuery({
-    queryKey: ["inventory-summary"],
-    queryFn: () =>
-      apiFetch<{ groups: StockGroup[]; slips: number; quantity: number }>("/api/inventory/summary"),
-  });
-  const detail = useQuery({
-    queryKey: ["inventory", "available", groupId, page],
-    enabled: Boolean(groupId),
-    queryFn: () =>
-      apiFetch<{ items: InventoryItem[]; total: number }>(
-        `/api/inventory?groupId=${groupId}&available=1&directGroup=1&page=${page}`,
-      ),
-  });
-  const groups = summary.data?.groups ?? [];
-  const totalQuantity = summary.data?.quantity ?? 0;
-  const totalValue =
-    groups.reduce((paise, group) => paise + Math.round(group.amount * 100), 0) / 100;
-  const selected = groups.find((group) => group.id === groupId);
-
-  if (groupId) {
-    const rows = detail.data?.items ?? [];
-    return (
-      <div className="space-y-4">
-        <div className="flex items-center justify-between gap-3">
-          <Button
-            variant="outline"
-            className="rounded-full"
-            onClick={() => {
-              setGroupId(null);
-              setPage(1);
-            }}
-          >
-            Back
-          </Button>
-          <p className="text-sm text-muted-foreground">
-            {selected?.name ?? "Group"} · available stock
-          </p>
-          <ExportExcelButton
-            filename="current-stock"
-            load={async () => {
-              const data = await apiFetch<{ items: InventoryItem[] }>(
-                `/api/inventory?groupId=${groupId}&available=1&directGroup=1&export=1`,
-              );
-              return [
-                {
-                  name: "Current stock",
-                  columns: ["Inventory no.", "Code", "Product", "Qty", "Price", "Amount"],
-                  rows: data.items.map((item) => [
-                    item.inventoryNo,
-                    item.productCode,
-                    item.productName,
-                    item.quantity,
-                    item.price,
-                    lineAmount(item.quantity, item.price),
-                  ]),
-                },
-              ];
-            }}
-          />
-        </div>
-        {detail.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
-        {rows.length === 0 && !detail.isLoading ? (
-          <p className="text-sm text-muted-foreground">No available stock in this group.</p>
-        ) : null}
-        {rows.length > 0 ? (
-          <>
-            <PhoneCards>
-              {rows.map((item) => (
-                <PhoneCard
-                  key={item.id}
-                  title={item.inventoryNo}
-                  detail={`${item.productCode} · ${item.productName} · qty ${formatQty(item.quantity)} · ${formatRupees(item.price)} · ${formatRupees(lineAmount(item.quantity, item.price))}`}
-                />
-              ))}
-            </PhoneCards>
-            <DeskTable>
-              <Table>
-                <TableHeader>
-                  <TableRow>
-                    <TableHead>Inventory no.</TableHead>
-                    <TableHead>Code</TableHead>
-                    <TableHead>Product</TableHead>
-                    <TableHead>Qty</TableHead>
-                    <TableHead>Price</TableHead>
-                    <TableHead>Amount</TableHead>
-                  </TableRow>
-                </TableHeader>
-                <TableBody>
-                  {rows.map((item) => (
-                    <TableRow key={item.id}>
-                      <TableCell className="whitespace-nowrap font-mono text-sm font-medium">
-                        {item.inventoryNo}
-                      </TableCell>
-                      <TableCell className="whitespace-nowrap font-mono text-sm">
-                        {item.productCode}
-                      </TableCell>
-                      <TableCell>{item.productName}</TableCell>
-                      <TableCell>{formatQty(item.quantity)}</TableCell>
-                      <TableCell>{formatRupees(item.price)}</TableCell>
-                      <TableCell>{formatRupees(lineAmount(item.quantity, item.price))}</TableCell>
-                    </TableRow>
-                  ))}
-                </TableBody>
-              </Table>
-            </DeskTable>
-          </>
-        ) : null}
-        <ListFooter
-          page={page}
-          total={detail.data?.total ?? 0}
-          shown={rows.length}
-          onPage={setPage}
-        />
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      {summary.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
-      {summary.error instanceof Error ? (
-        <p className="text-sm text-destructive">{summary.error.message}</p>
-      ) : null}
-      {!summary.isLoading && groups.length === 0 ? (
-        <p className="text-sm text-muted-foreground">No available stock.</p>
-      ) : null}
-      {groups.length > 0 ? (
-        <div className="space-y-3">
-          <p className="text-sm text-muted-foreground">
-            {formatQty(totalQuantity)} on the shelf across{" "}
-            {summary.data?.slips.toLocaleString("en-IN")} inventory numbers. NO counts as 1 and
-            fabric counts as MT, so this is not the number of rows on the stock list. Sold numbers
-            stay on that list and are not in this total. Total stock value:{" "}
-            <strong>{formatRupees(totalValue)}</strong>.
-          </p>
-          <ExportExcelButton
-            filename="current-stock"
-            load={async () => [
-              {
-                name: "Current stock",
-                columns: ["Group", "Quantity", "Amount"],
-                rows: [
-                  ...groups.map((group) => [group.name, group.quantity, group.amount]),
-                  ["Total", totalQuantity, totalValue],
-                ],
-              },
-            ]}
-          />
-          <PhoneCards>
-            {groups.map((group) => (
-              <PhoneCard
-                key={group.id}
-                title={group.name}
-                detail={`${formatQty(group.quantity)} · ${formatRupees(group.amount)}`}
-              >
-                <Button
-                  variant="outline"
-                  size="sm"
-                  className="rounded-full"
-                  onClick={() => {
-                    setPage(1);
-                    setGroupId(group.id);
-                  }}
-                >
-                  Open
-                </Button>
-              </PhoneCard>
-            ))}
-          </PhoneCards>
-          <DeskTable>
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Sl.no.</TableHead>
-                  <TableHead>Product group</TableHead>
-                  <TableHead>Quantity</TableHead>
-                  <TableHead>Amount</TableHead>
-                  <TableHead />
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {groups.map((group, index) => (
-                  <TableRow key={group.id}>
-                    <TableCell>{index + 1}</TableCell>
-                    <TableCell className="font-medium">{group.name}</TableCell>
-                    <TableCell>{formatQty(group.quantity)}</TableCell>
-                    <TableCell>{formatRupees(group.amount)}</TableCell>
-                    <TableCell className="text-right">
-                      <Button
-                        variant="outline"
-                        size="sm"
-                        className="rounded-full"
-                        onClick={() => {
-                          setPage(1);
-                          setGroupId(group.id);
-                        }}
-                      >
-                        Open
-                      </Button>
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </DeskTable>
-        </div>
-      ) : null}
-    </div>
-  );
-}
 
 function PurchasesPanel() {
   const today = shopToday();

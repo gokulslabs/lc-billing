@@ -14,6 +14,8 @@ import {
   type ProductGroup,
 } from "@/lib/products";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
+import type { InventoryItem } from "@/lib/inventory";
+import { lineAmount } from "@/lib/sales";
 import { DownloadPdfButton } from "@/components/app/DownloadPdfButton";
 import { PrintTableButton } from "@/components/app/PrintTableButton";
 import { ProductDialog } from "@/components/app/ProductDialog";
@@ -93,7 +95,7 @@ export function ProductsPage({ categories = false }: { categories?: boolean } = 
           <p className="mt-2 text-sm text-muted-foreground">
             {categories
               ? "Organize products into categories and subcategories, and check stock availability."
-              : "Manage products, codes, and prices."}
+              : "Manage products, codes, prices, and availability."}
           </p>
         </div>
 
@@ -112,6 +114,7 @@ export function ProductsPage({ categories = false }: { categories?: boolean } = 
       <Tabs value={tab} onValueChange={setTab}>
         <TabsList className="h-auto w-full justify-start overflow-x-auto">
           <TabsTrigger value="products">Products</TabsTrigger>
+          <TabsTrigger value="availability">Availability</TabsTrigger>
           <TabsTrigger value="groups">Categories</TabsTrigger>
           <TabsTrigger value="discounts">Group discounts</TabsTrigger>
         </TabsList>
@@ -141,6 +144,9 @@ export function ProductsPage({ categories = false }: { categories?: boolean } = 
             onPage={setPage}
           />
         </TabsContent>
+        <TabsContent value="availability">
+          <AvailabilityPanel />
+        </TabsContent>
         <TabsContent value="groups">
           <GroupPanel
             groups={groups.data?.groups ?? []}
@@ -168,6 +174,227 @@ export function ProductsPage({ categories = false }: { categories?: boolean } = 
       </Tabs>
     </div>
   );
+}
+
+type StockGroup = { id: string; name: string; quantity: number; amount: number };
+
+function AvailabilityPanel() {
+  const [groupId, setGroupId] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const summary = useQuery({
+    queryKey: ["inventory-summary"],
+    queryFn: () =>
+      apiFetch<{ groups: StockGroup[]; slips: number; quantity: number }>("/api/inventory/summary"),
+  });
+  const detail = useQuery({
+    queryKey: ["inventory", "available", groupId, page],
+    enabled: Boolean(groupId),
+    queryFn: () =>
+      apiFetch<{ items: InventoryItem[]; total: number }>(
+        `/api/inventory?groupId=${groupId}&available=1&directGroup=1&page=${page}`,
+      ),
+  });
+  const groups = summary.data?.groups ?? [];
+  const totalQuantity = summary.data?.quantity ?? 0;
+  const totalValue =
+    groups.reduce((paise, group) => paise + Math.round(group.amount * 100), 0) / 100;
+  const selected = groups.find((group) => group.id === groupId);
+
+  if (groupId) {
+    const rows = detail.data?.items ?? [];
+    return (
+      <div className="space-y-4">
+        <div className="flex items-center justify-between gap-3">
+          <Button
+            variant="outline"
+            className="rounded-full"
+            onClick={() => {
+              setGroupId(null);
+              setPage(1);
+            }}
+          >
+            Back
+          </Button>
+          <p className="text-sm text-muted-foreground">
+            {selected?.name ?? "Group"} · available stock
+          </p>
+          <ExportExcelButton
+            filename="current-stock"
+            load={async () => {
+              const data = await apiFetch<{ items: InventoryItem[] }>(
+                `/api/inventory?groupId=${groupId}&available=1&directGroup=1&export=1`,
+              );
+              return [
+                {
+                  name: "Current stock",
+                  columns: ["Inventory no.", "Code", "Product", "Qty", "Price", "Amount"],
+                  rows: data.items.map((item) => [
+                    item.inventoryNo,
+                    item.productCode,
+                    item.productName,
+                    item.quantity,
+                    item.price,
+                    lineAmount(item.quantity, item.price),
+                  ]),
+                },
+              ];
+            }}
+          />
+        </div>
+        {detail.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
+        {rows.length === 0 && !detail.isLoading ? (
+          <p className="text-sm text-muted-foreground">No available stock in this group.</p>
+        ) : null}
+        {rows.length > 0 ? (
+          <>
+            <PhoneCards>
+              {rows.map((item) => (
+                <PhoneCard
+                  key={item.id}
+                  title={item.inventoryNo}
+                  detail={`${item.productCode} · ${item.productName} · qty ${availabilityQty(item.quantity)} · ${formatRupees(item.price)} · ${formatRupees(lineAmount(item.quantity, item.price))}`}
+                />
+              ))}
+            </PhoneCards>
+            <DeskTable>
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Inventory no.</TableHead>
+                    <TableHead>Code</TableHead>
+                    <TableHead>Product</TableHead>
+                    <TableHead>Qty</TableHead>
+                    <TableHead>Price</TableHead>
+                    <TableHead>Amount</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {rows.map((item) => (
+                    <TableRow key={item.id}>
+                      <TableCell className="whitespace-nowrap font-mono text-sm font-medium">
+                        {item.inventoryNo}
+                      </TableCell>
+                      <TableCell className="whitespace-nowrap font-mono text-sm">
+                        {item.productCode}
+                      </TableCell>
+                      <TableCell>{item.productName}</TableCell>
+                      <TableCell>{availabilityQty(item.quantity)}</TableCell>
+                      <TableCell>{formatRupees(item.price)}</TableCell>
+                      <TableCell>{formatRupees(lineAmount(item.quantity, item.price))}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            </DeskTable>
+          </>
+        ) : null}
+        <ListFooter
+          page={page}
+          total={detail.data?.total ?? 0}
+          shown={rows.length}
+          onPage={setPage}
+        />
+      </div>
+    );
+  }
+
+  return (
+    <div className="space-y-4">
+      {summary.isLoading ? <p className="text-sm text-muted-foreground">Loading…</p> : null}
+      {summary.error instanceof Error ? (
+        <p className="text-sm text-destructive">{summary.error.message}</p>
+      ) : null}
+      {!summary.isLoading && groups.length === 0 ? (
+        <p className="text-sm text-muted-foreground">No available stock.</p>
+      ) : null}
+      {groups.length > 0 ? (
+        <div className="space-y-3">
+          <p className="text-sm text-muted-foreground">
+            {availabilityQty(totalQuantity)} on the shelf across{" "}
+            {summary.data?.slips.toLocaleString("en-IN")} inventory numbers. NO counts as 1 and
+            fabric counts as MT, so this is not the number of rows on the stock list. Sold numbers
+            stay on that list and are not in this total. Total stock value:{" "}
+            <strong>{formatRupees(totalValue)}</strong>.
+          </p>
+          <ExportExcelButton
+            filename="current-stock"
+            load={async () => [
+              {
+                name: "Current stock",
+                columns: ["Group", "Quantity", "Amount"],
+                rows: [
+                  ...groups.map((group) => [group.name, group.quantity, group.amount]),
+                  ["Total", totalQuantity, totalValue],
+                ],
+              },
+            ]}
+          />
+          <PhoneCards>
+            {groups.map((group) => (
+              <PhoneCard
+                key={group.id}
+                title={group.name}
+                detail={`${availabilityQty(group.quantity)} · ${formatRupees(group.amount)}`}
+              >
+                <Button
+                  variant="outline"
+                  size="sm"
+                  className="rounded-full"
+                  onClick={() => {
+                    setPage(1);
+                    setGroupId(group.id);
+                  }}
+                >
+                  Open
+                </Button>
+              </PhoneCard>
+            ))}
+          </PhoneCards>
+          <DeskTable>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Sl.no.</TableHead>
+                  <TableHead>Product group</TableHead>
+                  <TableHead>Quantity</TableHead>
+                  <TableHead>Amount</TableHead>
+                  <TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {groups.map((group, index) => (
+                  <TableRow key={group.id}>
+                    <TableCell>{index + 1}</TableCell>
+                    <TableCell className="font-medium">{group.name}</TableCell>
+                    <TableCell>{availabilityQty(group.quantity)}</TableCell>
+                    <TableCell>{formatRupees(group.amount)}</TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="rounded-full"
+                        onClick={() => {
+                          setPage(1);
+                          setGroupId(group.id);
+                        }}
+                      >
+                        Open
+                      </Button>
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </DeskTable>
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
+
+function availabilityQty(value: number): string {
+  return Number.isInteger(value) ? String(value) : String(value);
 }
 
 function ProductPanel({

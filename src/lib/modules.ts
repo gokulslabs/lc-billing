@@ -2,7 +2,6 @@ import {
   Boxes,
   CalendarCheck,
   MessageSquare,
-  Tags,
   ClipboardCheck,
   FileBarChart,
   Receipt,
@@ -119,13 +118,6 @@ export const MODULES: AppModule[] = [
     to: "/admin/reports",
   },
   {
-    key: "categories",
-    label: "Categories",
-    blurb: "Product groups and discounts",
-    icon: Tags,
-    to: "/admin/categories",
-  },
-  {
     key: "attendance",
     label: "Attendance",
     blurb: "Daily staff attendance",
@@ -143,7 +135,7 @@ export const MODULES: AppModule[] = [
 
 export const MODULE_GROUPS = [
   { title: "Daily work", keys: ["dashboard", "sales", "customers", "stitching", "expenses"] },
-  { title: "Catalogue", keys: ["products", "inventory", "categories"] },
+  { title: "Catalogue", keys: ["products", "inventory"] },
   { title: "Management", keys: ["reports", "attendance", "employees", "whatsapp"] },
 ];
 
