@@ -891,6 +891,7 @@ function BillScreen({
   onBack: () => void;
 }) {
   const queryClient = useQueryClient();
+  const [editConfirmed, setEditConfirmed] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(action === "receipt");
   const [paymentOpen, setPaymentOpen] = useState(false);
   const [discountOpen, setDiscountOpen] = useState(false);
@@ -905,7 +906,10 @@ function BillScreen({
     queryFn: () => apiFetch<{ invoice: InvoiceDetail }>(`/api/invoices/${id}`),
   });
   const invoice = bill.data?.invoice;
-  const editable = action === "edit";
+  const requiresEditConfirmation = Boolean(
+    action === "edit" && invoice && !newEntry && invoice.status !== "draft" && !editConfirmed,
+  );
+  const editable = action === "edit" && !requiresEditConfirmation;
   const canReturn = (editable || action === "return") && invoice?.status !== "cancelled";
   const canCancel = (editable || action === "cancel") && invoice?.status !== "cancelled";
   const loadedId = invoice?.id;
@@ -1009,6 +1013,7 @@ function BillScreen({
                     invoiceId={invoice.id}
                     onSaved={refresh}
                     removeFromBill={newEntry && invoice.collected === 0}
+                    recordHistory={invoice.status !== "draft"}
                   />
                 </TableCell>
               ) : null}
@@ -1361,6 +1366,16 @@ function BillScreen({
             </DialogFooter>
           </DialogContent>
         </Dialog>
+      ) : null}
+      {invoice && requiresEditConfirmation ? (
+        <TypeToConfirmDialog
+          open
+          title={`Confirm editing bill ${invoice.billNo}`}
+          description="This bill has already been issued. Type lc to continue editing it. The bill and its return history stay recorded."
+          confirmLabel="Continue editing"
+          onCancel={onBack}
+          onConfirm={() => setEditConfirmed(true)}
+        />
       ) : null}
     </div>
   );
@@ -1856,58 +1871,149 @@ function ReturnLine({
   invoiceId,
   onSaved,
   removeFromBill = false,
+  recordHistory = true,
 }: {
   line: { id: string; inventoryNo: string; quantity: number };
   invoiceId: string;
   onSaved: () => void;
   removeFromBill?: boolean;
+  recordHistory?: boolean;
 }) {
   const [qty, setQty] = useState(String(line.quantity));
+  const [confirmOpen, setConfirmOpen] = useState(false);
+  const [pendingQuantity, setPendingQuantity] = useState<number | null>(null);
   const whole = removeFromBill || line.quantity <= 1;
+  const historyNote = recordHistory ? " The return will remain in history." : "";
+
+  function confirmReturn() {
+    if (pendingQuantity === null) return;
+    const quantity = pendingQuantity;
+    setConfirmOpen(false);
+    setPendingQuantity(null);
+    const payload = JSON.stringify({ invoiceId, lineId: line.id, quantity });
+    void apiFetch(`/api/invoices/${invoiceId}/lines/${line.id}/return`, {
+      method: "POST",
+      body: JSON.stringify({ quantity, idempotencyKey: operationId(payload) }),
+    })
+      .then(() => {
+        completeOperation(payload);
+        toast.success(
+          quantity >= line.quantity
+            ? `${line.inventoryNo} is back on the shelf.`
+            : `${line.inventoryNo} updated.`,
+        );
+        onSaved();
+      })
+      .catch((reason: Error) => toast.error(reason.message));
+  }
+
   return (
-    <div className="flex items-center justify-end gap-2">
-      {whole ? null : (
-        <Input
-          value={qty}
-          onChange={(event) => setQty(event.target.value)}
-          className="h-8 w-16"
-          aria-label={`Quantity of ${line.inventoryNo} to return`}
-        />
-      )}
-      <Button
-        variant="outline"
-        size="sm"
-        className="rounded-full"
-        onClick={() => {
-          const quantity = whole ? line.quantity : Number(qty);
-          if (!Number.isFinite(quantity) || quantity <= 0) {
-            toast.error("Enter a quantity to return.");
-            return;
-          }
-          const prompt = removeFromBill
-            ? `Remove ${line.inventoryNo} from this bill and put it back in stock?`
-            : `Return ${quantity} of ${line.inventoryNo}? It goes back on the shelf.`;
-          if (!window.confirm(prompt)) return;
-          const payload = JSON.stringify({ invoiceId, lineId: line.id, quantity });
-          void apiFetch(`/api/invoices/${invoiceId}/lines/${line.id}/return`, {
-            method: "POST",
-            body: JSON.stringify({ quantity, idempotencyKey: operationId(payload) }),
-          })
-            .then(() => {
-              completeOperation(payload);
-              toast.success(
-                quantity >= line.quantity
-                  ? `${line.inventoryNo} is back on the shelf.`
-                  : `${line.inventoryNo} updated.`,
-              );
-              onSaved();
-            })
-            .catch((reason: Error) => toast.error(reason.message));
+    <>
+      <div className="flex items-center justify-end gap-2">
+        {whole ? null : (
+          <Input
+            value={qty}
+            onChange={(event) => setQty(event.target.value)}
+            className="h-8 w-16"
+            aria-label={`Quantity of ${line.inventoryNo} to return`}
+          />
+        )}
+        <Button
+          variant="outline"
+          size="sm"
+          className="rounded-full"
+          onClick={() => {
+            const quantity = whole ? line.quantity : Number(qty);
+            if (!Number.isFinite(quantity) || quantity <= 0) {
+              toast.error("Enter a quantity to return.");
+              return;
+            }
+            setPendingQuantity(quantity);
+            setConfirmOpen(true);
+          }}
+        >
+          {removeFromBill ? "Remove" : "Return"}
+        </Button>
+      </div>
+      <TypeToConfirmDialog
+        open={confirmOpen}
+        title={removeFromBill ? "Confirm item removal" : "Confirm item return"}
+        description={
+          removeFromBill
+            ? `${line.inventoryNo} will be taken off the bill and restored to stock.${historyNote} Type lc to confirm.`
+            : `${pendingQuantity ?? "This quantity"} of ${line.inventoryNo} will be returned to stock.${historyNote} Type lc to confirm.`
+        }
+        confirmLabel={removeFromBill ? "Confirm removal" : "Confirm return"}
+        onCancel={() => {
+          setConfirmOpen(false);
+          setPendingQuantity(null);
         }}
-      >
-        {removeFromBill ? "Remove" : "Return"}
-      </Button>
-    </div>
+        onConfirm={confirmReturn}
+      />
+    </>
+  );
+}
+
+function TypeToConfirmDialog({
+  open,
+  title,
+  description,
+  confirmLabel,
+  onCancel,
+  onConfirm,
+}: {
+  open: boolean;
+  title: string;
+  description: string;
+  confirmLabel: string;
+  onCancel: () => void;
+  onConfirm: () => void;
+}) {
+  const [value, setValue] = useState("");
+  useEffect(() => {
+    if (open) setValue("");
+  }, [open]);
+
+  return (
+    <Dialog
+      open={open}
+      onOpenChange={(nextOpen) => {
+        if (!nextOpen) onCancel();
+      }}
+    >
+      <DialogContent>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (value.trim() === "lc") onConfirm();
+          }}
+        >
+          <DialogHeader>
+            <DialogTitle>{title}</DialogTitle>
+            <DialogDescription>{description}</DialogDescription>
+          </DialogHeader>
+          <div className="space-y-2 py-4">
+            <Label htmlFor="typed-confirmation">Type lc to confirm</Label>
+            <Input
+              id="typed-confirmation"
+              value={value}
+              onChange={(event) => setValue(event.target.value)}
+              autoComplete="off"
+              autoCapitalize="none"
+              spellCheck={false}
+            />
+          </div>
+          <DialogFooter>
+            <Button type="button" variant="outline" onClick={onCancel}>
+              Cancel
+            </Button>
+            <Button type="submit" disabled={value.trim() !== "lc"}>
+              {confirmLabel}
+            </Button>
+          </DialogFooter>
+        </form>
+      </DialogContent>
+    </Dialog>
   );
 }
 
