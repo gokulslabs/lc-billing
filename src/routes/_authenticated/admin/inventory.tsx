@@ -398,6 +398,7 @@ function StockPanel({
                         return;
                       void apiFetch(`/api/inventory/${item.id}`, { method: "DELETE" })
                         .then(() => queryClient.invalidateQueries({ queryKey: ["inventory"] }))
+                        .then(() => queryClient.invalidateQueries({ queryKey: ["products"] }))
                         .catch((reason: Error) => toast.error(reason.message));
                     }}
                   >
@@ -491,6 +492,9 @@ function StockPanel({
                                     .then(() =>
                                       queryClient.invalidateQueries({ queryKey: ["inventory"] }),
                                     )
+                                    .then(() =>
+                                      queryClient.invalidateQueries({ queryKey: ["products"] }),
+                                    )
                                     .catch((reason: Error) => toast.error(reason.message));
                                 }}
                               >
@@ -559,6 +563,7 @@ function StockPanel({
               );
             }
             void queryClient.invalidateQueries({ queryKey: ["inventory"] });
+            void queryClient.invalidateQueries({ queryKey: ["products"] });
             void queryClient.invalidateQueries({ queryKey: ["inventory-summary"] });
           }}
         />

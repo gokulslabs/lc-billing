@@ -289,6 +289,37 @@ products.get("/", async (c) => {
     if (!group) return [];
     return [toProduct(row, group)];
   });
+  if (c.req.query("availability") === "1" && rows.length > 0) {
+    const productIds = rows.map(({ id }) => id);
+    const stock = await readAll<{ product_id: string; quantity: number }>((from, to) =>
+      supabaseAdmin
+        .from("inventory_items")
+        .select("product_id,quantity")
+        .in("product_id", productIds)
+        .eq("status", "available")
+        .gt("quantity", 0)
+        .order("id")
+        .range(from, to),
+    );
+    if (!stock || stock.truncated)
+      return c.json({ error: "Could not load product availability." }, 500);
+    const quantities = new Map<string, number>();
+    for (const item of stock.rows) {
+      quantities.set(
+        item.product_id,
+        (quantities.get(item.product_id) ?? 0) + Number(item.quantity),
+      );
+    }
+    return c.json({
+      products: rows.map((product) => ({
+        ...product,
+        availableQuantity: quantities.get(product.id) ?? 0,
+      })),
+      total: count ?? rows.length,
+      page,
+      pageSize: PAGE_SIZE,
+    });
+  }
   return c.json({ products: rows, total: count ?? rows.length, page, pageSize: PAGE_SIZE });
 });
 
