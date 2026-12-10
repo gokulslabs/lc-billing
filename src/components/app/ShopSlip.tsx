@@ -39,7 +39,7 @@ export function printLegacySlipInSameTab(body: string): boolean {
   </style></head><body>${body}</body></html>`);
 }
 
-export function printStitchingSlipInSameTab(body: string): boolean {
+export function printStitchingSlipInSameTab(body: string, officeCopy = false): boolean {
   return printHtmlInSameTab(`<!doctype html><html><head><meta charset="utf-8"><title>${LEGACY_PRINT_TITLE}</title><style>
     * { box-sizing: border-box; }
     html, body { margin: 0; padding: 0; color: #000; font-family: Arial, sans-serif; }
@@ -54,7 +54,37 @@ export function printStitchingSlipInSameTab(body: string): boolean {
     h4 { margin: 0.5mm 0; font-size: 9.5pt; font-weight: 600; line-height: 1.15; color: #000; }
     @page { size: A4 portrait; margin: 6mm; }
     @media print { html { width: 100%; } body { width: 185mm; max-width: 100%; margin: 0 auto; color: #000 !important; font-weight: 600; } th, td, h4 { color: #000 !important; font-weight: 600; } }
-  </style></head><body>${body}</body></html>`);
+    body.stitching-print { font-size: 9pt; line-height: 1.12; font-weight: 500; }
+    .stitching-print table { margin-bottom: 1.2mm; }
+    .stitching-print th, .stitching-print td { padding: 1mm 1.3mm; font-size: 9pt; line-height: 1.12; }
+    .stitching-print h3 { margin: 0.8mm 0; font-size: 12pt; line-height: 1.1; }
+    .stitching-print h4 { margin: 0.35mm 0; font-size: 8.8pt; line-height: 1.1; }
+    ${
+      officeCopy
+        ? `
+    body.office-print { width: 100%; max-width: 185mm; margin: 0 auto; font-size: 9pt; line-height: 1.12; font-weight: 500; }
+    .office-copy { width: 100%; }
+    .office-copy table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 0 0 1mm; break-inside: auto; }
+    .office-copy thead { display: table-row-group; }
+    .office-copy tr { break-inside: avoid; page-break-inside: avoid; }
+    .office-copy th, .office-copy td { padding: 1mm 1.3mm; font-size: 9pt; line-height: 1.12; text-align: left; vertical-align: top; overflow-wrap: anywhere; white-space: normal; }
+    .office-copy h3 { margin: 0.8mm 0; font-size: 12pt; line-height: 1.1; }
+    .office-copy h4 { margin: 0.35mm 0; font-size: 8.8pt; line-height: 1.1; font-weight: 600; }
+    .office-copy .details-table th { width: 34%; }
+    .office-copy .measurement-table th:first-child, .office-copy .measurement-table td:first-child { width: 12%; text-align: center; }
+    .office-copy .measurement-table th:nth-child(2), .office-copy .measurement-table td:nth-child(2) { width: 52%; }
+    .office-copy .measurement-table th:nth-child(3), .office-copy .measurement-table td:nth-child(3) { width: 36%; }
+    .office-copy .process-table th:first-child, .office-copy .process-table td:first-child { width: 14%; text-align: center; }
+    .office-copy .section-heading { margin: 1mm 0 0.4mm; font-size: 8.8pt; }
+    @page { size: auto; margin: 3mm; }
+    @media print {
+      body.office-print { width: 100%; max-width: 185mm; margin: 0 auto; color: #000 !important; font-weight: 500; }
+      .office-copy th, .office-copy td, .office-copy h4 { color: #000 !important; }
+    }
+    `
+        : ""
+    }
+  </style></head><body class="stitching-print ${officeCopy ? "office-print" : ""}">${body}</body></html>`);
 }
 
 /** Print a standalone document through an invisible frame in this tab. */

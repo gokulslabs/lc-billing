@@ -36,6 +36,7 @@ import {
   type StitchingStatus,
   measurementWhatsAppUrl,
 } from "@/lib/stitching";
+import { printableMeasurements, stitchingMeasurementRowsHtml } from "@/lib/stitching-print";
 import { useFamilyMeasurements } from "@/hooks/use-family-measurements";
 import type {
   TailorOption,
@@ -1065,7 +1066,9 @@ function OrderScreen({
   function printCopy(next: "customer" | "office") {
     if (!order) return;
     const body = next === "customer" ? customerCopyHtml(order) : officeCopyHtml(order);
-    if (!printStitchingSlipInSameTab(body)) toast.error("Could not prepare the printout.");
+    if (!printStitchingSlipInSameTab(body, next === "office")) {
+      toast.error("Could not prepare the printout.");
+    }
   }
   const [seen, setSeen] = useState<string | null>(null);
   const savedMeasurements = order?.measurements ?? [];
@@ -2045,14 +2048,14 @@ function officeCopyHtml(order: StitchingOrder): string {
         `<tr><td><h4>${index + 1}</h4></td><td><h4>${escapePrint(process)}</h4></td></tr>`,
     )
     .join("");
-  const measurements = order.measurements
-    .filter((row) => row.label.trim() || row.value.trim())
-    .map(
-      (row, index) =>
-        `<tr><td><h4>${index + 1}</h4></td><td><h4>${escapePrint(row.label)}</h4></td><td><h4>${escapePrint(row.value)}</h4></td></tr>`,
-    )
-    .join("");
-  return `<table><tbody>${shopHeading(false)}<tr><th class="center" colspan="2"><h4>${order.customerRecord ? "CUSTOMER TAILORING RECORD" : "STITCHING ORDER COPY"}</h4></th></tr>${slipRow("ORDER NO.", order.orderNo)}${slipRow("DATE", legacyDate(order.orderedOn))}${slipRow("EXPECTED DATE", order.deliveryOn ? legacyDate(order.deliveryOn) : "")}${slipRow("NAME", order.customerName)}${slipRow("PRODUCT", garmentName(order.productName))}${slipRow("DESCRIPTION", order.description ?? "")}</tbody></table><table><thead><tr><th colspan="2"><h4>PROCESS DETAILS</h4></th></tr><tr><th><h4>SL.NO.</h4></th><th><h4>PROCESS</h4></th></tr></thead><tbody>${processes}</tbody></table><table><thead><tr><th colspan="3"><h4>MEASUREMENT DETAILS</h4></th></tr><tr><th><h4>SL.NO.</h4></th><th><h4>TITLE</h4></th><th><h4>MEASUREMENT</h4></th></tr></thead><tbody>${measurements}</tbody></table>`;
+  const measurements = printableMeasurements(order.measurements);
+  const measurementTable = measurements.length
+    ? `<h4 class="section-heading">MEASUREMENT DETAILS</h4><table class="measurement-table"><thead><tr><th>SL.NO.</th><th>TITLE</th><th>MEASUREMENT</th></tr></thead><tbody>${stitchingMeasurementRowsHtml(measurements)}</tbody></table>`
+    : "";
+  const processTable = processes
+    ? `<h4 class="section-heading">PROCESS DETAILS</h4><table class="process-table"><thead><tr><th>SL.NO.</th><th>PROCESS</th></tr></thead><tbody>${processes}</tbody></table>`
+    : "";
+  return `<div class="office-copy"><table class="details-table"><tbody>${shopHeading(false)}<tr><th class="center" colspan="2"><h4>${order.customerRecord ? "CUSTOMER TAILORING RECORD" : "STITCHING ORDER COPY"}</h4></th></tr>${slipRow("ORDER NO.", order.orderNo)}${slipRow("DATE", legacyDate(order.orderedOn))}${slipRow("EXPECTED DATE", order.deliveryOn ? legacyDate(order.deliveryOn) : "")}${slipRow("NAME", order.customerName)}${slipRow("PRODUCT", garmentName(order.productName))}${slipRow("DESCRIPTION", order.description ?? "")}</tbody></table>${processTable}${measurementTable}</div>`;
 }
 
 function orderMeasurementFields(
