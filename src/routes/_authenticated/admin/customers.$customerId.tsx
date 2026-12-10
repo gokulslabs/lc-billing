@@ -77,24 +77,26 @@ function CustomerHistoryPage() {
         <Button variant="outline" className="mb-4 rounded-full" asChild>
           <Link to="/admin/customers">Customers</Link>
         </Button>
-        <div className="flex flex-wrap items-center gap-3">
+        <div className="space-y-3">
           <h1 className="text-3xl font-semibold md:text-4xl">{customer?.name ?? "Customer"}</h1>
-          {customer && !isUnrecordedName(customer.name) ? (
-            <>
-              <Button asChild className="rounded-full">
-                <a href={`/admin/sales?view=new&customer=${encodeURIComponent(customer.id)}`}>
-                  New invoice
-                </a>
-              </Button>
-              <Button asChild variant="outline" className="rounded-full">
-                <a href={`/admin/stitching?order=new&customer=${encodeURIComponent(customer.id)}`}>
-                  New tailoring order
-                </a>
-              </Button>
-            </>
-          ) : null}
           {customer ? (
-            <>
+            <div className="flex flex-wrap items-center gap-3">
+              {!isUnrecordedName(customer.name) ? (
+                <>
+                  <Button asChild className="rounded-full">
+                    <a href={`/admin/sales?view=new&customer=${encodeURIComponent(customer.id)}`}>
+                      New invoice
+                    </a>
+                  </Button>
+                  <Button asChild variant="outline" className="rounded-full">
+                    <a
+                      href={`/admin/stitching?order=new&customer=${encodeURIComponent(customer.id)}`}
+                    >
+                      New tailoring order
+                    </a>
+                  </Button>
+                </>
+              ) : null}
               <Button asChild variant="outline" className="rounded-full">
                 <a href="#customer-history">
                   <History aria-hidden /> History
@@ -157,7 +159,7 @@ function CustomerHistoryPage() {
                   ];
                 }}
               />
-            </>
+            </div>
           ) : null}
         </div>
       </div>
