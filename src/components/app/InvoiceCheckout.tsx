@@ -1000,17 +1000,6 @@ function CheckoutForm({
               <Button
                 type="button"
                 size="sm"
-                variant={draft.discountKind === "flat" ? "secondary" : "outline"}
-                aria-pressed={draft.discountKind === "flat"}
-                onClick={() =>
-                  update((current) => ({ ...current, discountKind: "flat", discount: "" }))
-                }
-              >
-                ₹ Flat
-              </Button>
-              <Button
-                type="button"
-                size="sm"
                 variant={draft.discountKind === "percent" ? "secondary" : "outline"}
                 aria-pressed={draft.discountKind === "percent"}
                 onClick={() =>
@@ -1018,6 +1007,17 @@ function CheckoutForm({
                 }
               >
                 % Off
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={draft.discountKind === "flat" ? "secondary" : "outline"}
+                aria-pressed={draft.discountKind === "flat"}
+                onClick={() =>
+                  update((current) => ({ ...current, discountKind: "flat", discount: "" }))
+                }
+              >
+                ₹ Flat
               </Button>
               <Input
                 id="checkout-discount"
