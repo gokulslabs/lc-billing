@@ -7,7 +7,7 @@ import { z } from "zod";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import {
-  formatPurchaseNumbers,
+  purchaseInventoryLabel,
   INVENTORY_SORTS,
   type InventoryItem,
   type InventorySort,
@@ -950,7 +950,7 @@ function PurchasesPanel() {
                 row.cost,
                 row.quantity,
                 row.unit,
-                formatPurchaseNumbers(row.inventoryNos),
+                purchaseInventoryLabel(row),
               ]),
             },
           ]}
@@ -962,7 +962,7 @@ function PurchasesPanel() {
       ) : null}
       {purchases.data?.truncated ? (
         <p className="text-sm text-muted-foreground">
-          Showing the first 2,000 stock rows in this range.
+          The purchase list reached the stock row limit for this date range.
         </p>
       ) : null}
       {!purchases.isLoading && rows.length === 0 ? (
@@ -975,7 +975,7 @@ function PurchasesPanel() {
               <PhoneCard
                 key={`${row.date}-${row.productId}-${index}`}
                 title={row.productName}
-                detail={`${row.date} · ${row.productCode} · ${row.groupName} · ${formatQty(row.quantity)} ${row.unit} · ${receiptBlank(row.supplierName)} · ${formatPurchaseNumbers(row.inventoryNos)}`}
+                detail={`${row.date} · ${row.productCode} · ${row.groupName} · ${formatQty(row.quantity)} ${row.unit} · ${receiptBlank(row.supplierName)} · ${purchaseInventoryLabel(row)}`}
               />
             ))}
           </PhoneCards>
@@ -997,7 +997,7 @@ function PurchasesPanel() {
               </TableHeader>
               <TableBody>
                 {rows.map((row, index) => (
-                  <TableRow key={`${row.date}-${row.productId}`}>
+                  <TableRow key={`${row.date}-${row.productId}-${index}`}>
                     <TableCell>{index + 1}</TableCell>
                     <TableCell>{row.date}</TableCell>
                     <TableCell>{row.productCode}</TableCell>
@@ -1012,7 +1012,7 @@ function PurchasesPanel() {
                       {formatQty(row.quantity)} {row.unit}
                     </TableCell>
                     <TableCell className="whitespace-nowrap font-mono text-sm">
-                      {formatPurchaseNumbers(row.inventoryNos)}
+                      {purchaseInventoryLabel(row)}
                     </TableCell>
                   </TableRow>
                 ))}

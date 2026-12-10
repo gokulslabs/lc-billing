@@ -155,6 +155,8 @@ export function nextInventoryNo(existing: readonly string[]): string {
 }
 
 export type PurchaseLine = {
+  legacyId?: number;
+  inventoryRange?: [string, string];
   date: string;
   productId: string;
   productCode: string;
@@ -226,6 +228,12 @@ export function groupPurchases(
   return [...grouped.values()].sort(
     (a, b) => b.date.localeCompare(a.date) || a.productCode.localeCompare(b.productCode),
   );
+}
+
+export function purchaseInventoryLabel(row: PurchaseLine): string {
+  if (!row.inventoryRange) return formatPurchaseNumbers(row.inventoryNos);
+  const [first, last] = row.inventoryRange;
+  return first === last ? first || "—" : `${first} – ${last}`;
 }
 
 export function formatPurchaseNumbers(numbers: readonly string[]): string {

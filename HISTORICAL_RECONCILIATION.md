@@ -21,3 +21,11 @@ The new site builds its purchase list by grouping stock rows by their local crea
 - The old purchase detail pages show a rate for sampled receipts. The new purchase rows show cost as “Not recorded” for those samples. The source field is labelled **Rate**, and its meaning must be verified before mapping it to **Cost**.
 
 Restoring purchase parity requires a source export with one row per receipt, including its legacy ID, date, product, quantity, inventory number range and rate. Retain the legacy ID on import so separate purchases can be displayed and the import can be rerun without creating duplicates.
+
+## Record details and purchase import
+
+The purchase list can display imported legacy receipts by source ID and date. Importing receipts leaves current inventory quantities and the Add Stock workflow intact. If the migration has yet to run, the purchase list continues to show the existing grouped entries.
+
+Apply migration `0049_legacy_purchase_receipts.sql`, then validate a complete saved copy of the old Purchase Entry List using `python3 scripts/import-legacy-purchases.py <saved-page.html> --expected 3019`. Run the same command with `--apply` and the application's existing server database environment to import those receipts. The October HTML archive validated at 2,855 rows and is an earlier snapshot. The source page may include a session ID, so keep the saved copy outside version control.
+
+The detailed archive check matched all 11 invoice payments and 31,562 of 31,566 filled tailoring measurements. Of 4,058 bill lines, 811 did not match exactly on invoice number, inventory number, quantity, rate and amount. These differences require comparison against current legacy details before changing a posted bill or a customer's measurements.

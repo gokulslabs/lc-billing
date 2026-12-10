@@ -11,6 +11,18 @@ type AttendanceRow = {
   updated_at: string;
 };
 
+export type LegacyPurchaseReceiptRow = {
+  legacy_id: number;
+  purchased_on: string;
+  product_code: string;
+  group_name: string;
+  product_name: string;
+  quantity: number;
+  unit: "NO" | "MT";
+  first_inventory_no: string;
+  last_inventory_no: string;
+};
+
 type CampaignRow = {
   id: string;
   title: string;
@@ -28,6 +40,12 @@ export type Database = {
   };
   public: {
     Tables: {
+      legacy_purchase_receipts: {
+        Row: LegacyPurchaseReceiptRow;
+        Insert: LegacyPurchaseReceiptRow;
+        Update: Partial<LegacyPurchaseReceiptRow>;
+        Relationships: [];
+      };
       staff_attendance: {
         Row: AttendanceRow;
         Insert: Omit<AttendanceRow, "updated_at"> & { updated_at?: string };

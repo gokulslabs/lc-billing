@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { z } from "zod";
+import type { LegacyPurchaseReceiptRow } from "@/integrations/supabase/types";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   barcodeNumbers,
@@ -15,6 +16,7 @@ import {
   slipPlan,
   zodMessage,
   type InventoryItem,
+  type PurchaseLine,
   type PurchaseRow,
   type ProductStock,
 } from "@/lib/inventory";
@@ -221,38 +223,77 @@ inventory.get("/barcodes", async (c) => {
   return c.json({ numbers, labels });
 });
 
+async function legacyPurchases(): Promise<LegacyPurchaseReceiptRow[] | null> {
+  const first = await supabaseAdmin
+    .from("legacy_purchase_receipts")
+    .select("*")
+    .order("legacy_id")
+    .range(0, 999);
+  if (first.error?.code === "PGRST205" || first.error?.code === "42P01") return [];
+  if (first.error || !first.data) return null;
+  const loaded = await readAll<LegacyPurchaseReceiptRow>((from, to) =>
+    from === 0
+      ? Promise.resolve(first)
+      : supabaseAdmin
+          .from("legacy_purchase_receipts")
+          .select("*")
+          .order("legacy_id")
+          .range(from, to),
+  );
+  return loaded && !loaded.truncated ? loaded.rows : null;
+}
+
+function coversInventory(row: LegacyPurchaseReceiptRow, number: string): boolean {
+  const first = row.first_inventory_no;
+  const last = row.last_inventory_no;
+  if (number === first || number === last) return true;
+  return (
+    /^IN\d+$/.test(number) &&
+    /^IN\d+$/.test(first) &&
+    /^IN\d+$/.test(last) &&
+    first.length === number.length &&
+    last.length === number.length &&
+    first < number &&
+    number < last
+  );
+}
+
 inventory.get("/purchases", async (c) => {
   const from = c.req.query("from") || shopToday();
   const to = c.req.query("to") || from;
   const bounds = kolkataBounds(from, to);
   if (!bounds) return c.json({ error: "Enter a from date and a to date." }, 400);
-  const catalogue = await loadCatalogue();
-  if (!catalogue) return c.json({ error: "Could not load products." }, 500);
+  const [catalogue, legacy, loaded] = await Promise.all([
+    loadCatalogue(),
+    legacyPurchases(),
+    readAll((from, to) =>
+      supabaseAdmin
+        .from("inventory_items")
+        .select(
+          "inventory_no, product_id, received_quantity, created_at, supplier_name, supplier_bill_no, cost",
+        )
+        .gte("created_at", bounds.start)
+        .lt("created_at", bounds.end)
+        .order("created_at")
+        .order("id")
+        .range(from, to),
+    ),
+  ]);
+  if (!catalogue || !legacy || !loaded) return c.json({ error: "Could not load purchases." }, 500);
 
-  const loaded = await readAll<{
-    inventory_no: string;
-    product_id: string;
-    received_quantity: number | string;
-    created_at: string;
-    supplier_name: string | null;
-    supplier_bill_no: string | null;
-    cost: number | string | null;
-  }>((from, to) =>
-    supabaseAdmin
-      .from("inventory_items")
-      .select(
-        "inventory_no, product_id, received_quantity, created_at, supplier_name, supplier_bill_no, cost",
-      )
-      .gte("created_at", bounds.start)
-      .lt("created_at", bounds.end)
-      .order("created_at")
-      .order("id")
-      .range(from, to),
-  );
-  if (!loaded) return c.json({ error: "Could not load purchases." }, 500);
-  const rows = loaded.rows;
-  const purchases = groupPurchases(
-    rows.map((row): PurchaseRow => ({
+  const covered = new Map<string, LegacyPurchaseReceiptRow[]>();
+  for (const row of legacy) {
+    const ranges = covered.get(row.product_code) ?? [];
+    ranges.push(row);
+    covered.set(row.product_code, ranges);
+  }
+
+  const stockRows: PurchaseRow[] = [];
+  for (const row of loaded.rows) {
+    const code = catalogue.get(row.product_id)?.code;
+    const number = row.inventory_no.trim().toUpperCase();
+    if (code && covered.get(code)?.some((receipt) => coversInventory(receipt, number))) continue;
+    stockRows.push({
       createdAt: row.created_at,
       inventoryNo: row.inventory_no,
       productId: row.product_id,
@@ -260,8 +301,32 @@ inventory.get("/purchases", async (c) => {
       supplierName: row.supplier_name ?? "",
       supplierBillNo: row.supplier_bill_no ?? "",
       cost: row.cost == null ? null : Number(row.cost),
-    })),
-    catalogue,
+    });
+  }
+  const purchases = [...groupPurchases(stockRows, catalogue)];
+  for (const row of legacy) {
+    if (row.purchased_on < from || row.purchased_on > to) continue;
+    purchases.push({
+      legacyId: row.legacy_id,
+      date: row.purchased_on,
+      productId: `legacy:${row.legacy_id}`,
+      productCode: row.product_code,
+      groupName: row.group_name,
+      productName: row.product_name,
+      quantity: Number(row.quantity),
+      unit: row.unit,
+      inventoryNos: [],
+      inventoryRange: [row.first_inventory_no, row.last_inventory_no],
+      supplierName: "",
+      supplierBillNo: "",
+      cost: null,
+    } satisfies PurchaseLine);
+  }
+  purchases.sort(
+    (a, b) =>
+      b.date.localeCompare(a.date) ||
+      (b.legacyId ?? 0) - (a.legacyId ?? 0) ||
+      a.productCode.localeCompare(b.productCode),
   );
   return c.json({ purchases, truncated: loaded.truncated });
 });
