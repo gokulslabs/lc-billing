@@ -88,7 +88,7 @@ function newDraft(): Draft {
     items: [],
     tailoring: [],
     newTailoring: [],
-    discountKind: "flat",
+    discountKind: "percent",
     discount: "",
     paymentMode: "CASH",
     received: null,
