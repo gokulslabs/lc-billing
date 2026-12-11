@@ -62,20 +62,20 @@ export function printStitchingSlipInSameTab(body: string, officeCopy = false): b
     ${
       officeCopy
         ? `
-    body.office-print { width: 100%; max-width: 185mm; margin: 0 auto; font-size: 9pt; line-height: 1.12; font-weight: 500; }
+    body.office-print { width: 100%; max-width: 185mm; margin: 0 auto; font-size: 10pt; line-height: 1.12; font-weight: 500; }
     .office-copy { width: 100%; }
     .office-copy table { width: 100%; table-layout: fixed; border-collapse: collapse; margin: 0 0 1mm; break-inside: auto; }
     .office-copy thead { display: table-row-group; }
     .office-copy tr { break-inside: avoid; page-break-inside: avoid; }
-    .office-copy th, .office-copy td { padding: 1mm 1.3mm; font-size: 9pt; line-height: 1.12; text-align: left; vertical-align: top; overflow-wrap: anywhere; white-space: normal; }
-    .office-copy h3 { margin: 0.8mm 0; font-size: 12pt; line-height: 1.1; }
-    .office-copy h4 { margin: 0.35mm 0; font-size: 8.8pt; line-height: 1.1; font-weight: 600; }
-    .office-copy .details-table th { width: 34%; }
+    .office-copy th, .office-copy td { padding: 1mm 1.3mm; font-size: 10pt; line-height: 1.12; text-align: left; vertical-align: top; overflow-wrap: anywhere; white-space: normal; }
+    .office-copy h3 { margin: 0.8mm 0; font-size: 13pt; line-height: 1.1; }
+    .office-copy h4 { margin: 0.35mm 0; font-size: 9.8pt; line-height: 1.1; font-weight: 600; }
+    .office-copy .details-table th:not([colspan]) { width: 34%; }
+    .office-copy .details-table .office-heading { text-align: center; }
     .office-copy .measurement-table th:first-child, .office-copy .measurement-table td:first-child { width: 12%; text-align: center; }
-    .office-copy .measurement-table th:nth-child(2), .office-copy .measurement-table td:nth-child(2) { width: 52%; }
-    .office-copy .measurement-table th:nth-child(3), .office-copy .measurement-table td:nth-child(3) { width: 36%; }
+    .office-copy .measurement-table th:last-child { width: max(42%, 29mm); font-size: 9pt; white-space: nowrap; }
     .office-copy .process-table th:first-child, .office-copy .process-table td:first-child { width: 14%; text-align: center; }
-    .office-copy .section-heading { margin: 1mm 0 0.4mm; font-size: 8.8pt; }
+    .office-copy .section-heading { margin: 1mm 0 0.4mm; font-size: 9.8pt; }
     @page { size: auto; margin: 3mm; }
     @media print {
       body.office-print { width: 100%; max-width: 185mm; margin: 0 auto; color: #000 !important; font-weight: 500; }

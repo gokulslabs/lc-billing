@@ -2055,7 +2055,7 @@ function officeCopyHtml(order: StitchingOrder): string {
   const processTable = processes
     ? `<h4 class="section-heading">PROCESS DETAILS</h4><table class="process-table"><thead><tr><th>SL.NO.</th><th>PROCESS</th></tr></thead><tbody>${processes}</tbody></table>`
     : "";
-  return `<div class="office-copy"><table class="details-table"><tbody>${shopHeading(false)}<tr><th class="center" colspan="2"><h4>${order.customerRecord ? "CUSTOMER TAILORING RECORD" : "STITCHING ORDER COPY"}</h4></th></tr>${slipRow("ORDER NO.", order.orderNo)}${slipRow("DATE", legacyDate(order.orderedOn))}${slipRow("EXPECTED DATE", order.deliveryOn ? legacyDate(order.deliveryOn) : "")}${slipRow("NAME", order.customerName)}${slipRow("PRODUCT", garmentName(order.productName))}${slipRow("DESCRIPTION", order.description ?? "")}</tbody></table>${processTable}${measurementTable}</div>`;
+  return `<div class="office-copy"><table class="details-table"><tbody><tr><th class="office-heading" colspan="2"><h3>LADIES COLLECTION</h3><h4>Stitching Order Copy</h4></th></tr>${slipRow("ORDER NO.", order.orderNo)}${slipRow("DATE", legacyDate(order.orderedOn))}${slipRow("EXPECTED DATE", order.deliveryOn ? legacyDate(order.deliveryOn) : "")}${slipRow("NAME", order.customerName)}${slipRow("PRODUCT", garmentName(order.productName))}${slipRow("DESCRIPTION", order.description ?? "")}</tbody></table>${processTable}${measurementTable}</div>`;
 }
 
 function orderMeasurementFields(
