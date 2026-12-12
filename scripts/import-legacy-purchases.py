@@ -75,7 +75,10 @@ def parse_receipt(legacy_id, cells):
             range_parts
             and (
                 not all(re.fullmatch(r"IN\d+", value) for value in (first, last))
-                or int(first[2:]) > int(last[2:])
+                or (
+                    int(first[2:]) > int(last[2:])
+                    and last != "IN0000000"
+                )
             )
         )
     ):
