@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 
-const { from } = vi.hoisted(() => ({ from: vi.fn() }));
-vi.mock("@/integrations/supabase/client.server", () => ({ supabaseAdmin: { from } }));
+const { from, rpc } = vi.hoisted(() => ({ from: vi.fn(), rpc: vi.fn() }));
+vi.mock("@/integrations/supabase/client.server", () => ({ supabaseAdmin: { from, rpc } }));
 vi.mock("@/server/guard", () => ({
   requireShop: async (_context: unknown, next: () => Promise<void>) => next(),
   denyUnlessAdmin: vi.fn(),
@@ -29,6 +29,7 @@ function query(data: unknown[]) {
 
 it("rolls child stock into the parent without mixing units or counting the same product twice", async () => {
   invalidateCatalogueCache();
+  rpc.mockResolvedValueOnce({ data: null, error: { code: "PGRST202" } });
   const groups = query([
     { id: "main", name: "Fabrics", code: "F", parent_id: null, discount_percent: 0 },
     { id: "child", name: "Cotton", code: "C", parent_id: "main", discount_percent: 0 },
@@ -60,6 +61,7 @@ it("rolls child stock into the parent without mixing units or counting the same 
     ]),
   });
   const stockResponse = await productGroupRoutes.request("/stock-summary");
+  expect(rpc).toHaveBeenCalledWith("shop_product_group_stock_summary");
   await expect(stockResponse.json()).resolves.toEqual({
     summaries: {
       main: { availableProducts: 2, pieces: 4, metres: 7.25 },

@@ -57,7 +57,13 @@ def parse_receipt(legacy_id, cells):
     _, date, code, group, product, quantity, numbers, _ = cells
     count, unit = quantity.replace(",", "").rsplit(maxsplit=1)
     count = Decimal(count)
-    first, last = numbers.upper().split()
+    range_parts = numbers.upper().split()
+    if not range_parts and count == 0:
+        first, last = "", ""
+    elif len(range_parts) == 2:
+        first, last = range_parts
+    else:
+        raise ValueError(f"Invalid inventory range for receipt {legacy_id}")
     if (
         not code
         or unit not in {"NO", "MT"}
@@ -65,8 +71,13 @@ def parse_receipt(legacy_id, cells):
         or count < 0
         or count >= 10**9
         or count != count.quantize(Decimal("0.001"))
-        or not all(re.fullmatch(r"IN\d+", value) for value in (first, last))
-        or int(first[2:]) > int(last[2:])
+        or (
+            range_parts
+            and (
+                not all(re.fullmatch(r"IN\d+", value) for value in (first, last))
+                or int(first[2:]) > int(last[2:])
+            )
+        )
     ):
         raise ValueError(f"Invalid receipt data for receipt {legacy_id}")
     return {
