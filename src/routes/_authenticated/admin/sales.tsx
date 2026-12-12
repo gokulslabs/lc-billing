@@ -1165,7 +1165,10 @@ function BillScreen({
         <p className="text-sm text-destructive">{bill.error.message}</p>
       ) : null}
       {invoice?.remarks ? (
-        <p className="text-sm text-muted-foreground">Reason: {invoice.remarks}</p>
+        <p className="whitespace-pre-wrap text-sm text-muted-foreground">
+          {invoice.status === "cancelled" ? "Reason: " : "Notes: "}
+          {invoice.remarks}
+        </p>
       ) : null}
       {editable && invoice && invoice.status !== "cancelled" ? (
         <div className={newEntry ? invoiceWorkspace : undefined}>
