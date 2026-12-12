@@ -700,13 +700,15 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
                       ) : null}
                     </TableCell>
                     <TableCell>
-                      <Link
-                        to="/admin/customers/$customerId"
-                        params={{ customerId: order.customerId }}
-                        className="font-medium hover:underline"
-                      >
-                        {customerNameLines(order.customerName).join(" / ") || "Customer"}
-                      </Link>
+                      {order.customerName ? (
+                        <Link
+                          to="/admin/customers/$customerId"
+                          params={{ customerId: order.customerId }}
+                          className="font-medium hover:underline"
+                        >
+                          {customerNameLines(order.customerName).join(" / ")}
+                        </Link>
+                      ) : null}
                       {order.customerPhone ? (
                         <p className="text-xs text-muted-foreground">{order.customerPhone}</p>
                       ) : null}

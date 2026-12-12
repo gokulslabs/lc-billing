@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
+import { isUnrecordedName } from "@/lib/customers";
 import {
   cleanMeasurements,
   STITCHING_STATUSES,
@@ -529,6 +530,8 @@ function toOrder(
   products: Map<string, string>,
   measurements: Map<string, StitchingMeasurement[]>,
 ): StitchingOrder {
+  const customer = customers.get(row.customer_id);
+  const customerName = customer?.name ?? "";
   return {
     id: row.id,
     ...(row.assigned_tailor !== undefined
@@ -536,8 +539,8 @@ function toOrder(
       : {}),
     orderNo: row.order_no,
     customerId: row.customer_id,
-    customerName: customers.get(row.customer_id)?.name ?? "",
-    customerPhone: customers.get(row.customer_id)?.phone ?? "",
+    customerName: row.customer_record && isUnrecordedName(customerName) ? "" : customerName,
+    customerPhone: customer?.phone ?? "",
     productId: row.stitching_product_id ?? "",
     productName: row.stitching_product_id ? (products.get(row.stitching_product_id) ?? "") : "",
     bagNo: row.bag_no,
