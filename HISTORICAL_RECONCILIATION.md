@@ -29,3 +29,9 @@ The purchase list can display imported legacy receipts by source ID and date. Im
 Apply migration `0049_legacy_purchase_receipts.sql`, then validate a complete saved copy of the old Purchase Entry List using `python3 scripts/import-legacy-purchases.py <saved-page.html> --expected 3019`. Run the same command with `--apply` and the application's existing server database environment to import those receipts. The October HTML archive validated at 2,855 rows and is an earlier snapshot. The source page may include a session ID, so keep the saved copy outside version control.
 
 The detailed archive check matched all 11 invoice payments and 31,562 of 31,566 filled tailoring measurements. Of 4,058 bill lines, 811 did not match exactly on invoice number, inventory number, quantity, rate and amount. These differences require comparison against current legacy details before changing a posted bill or a customer's measurements.
+
+## 12 December 2026 production catch-up
+
+The final comparison found three records added on the old site after the preceding import. Production now contains invoice `26271211` (one line, INR 550, no payment recorded), stitching order `2564` (17 filled measurements), and a separate customer card for legacy ID `2414`. Order `2564` is linked to that customer card. The invoice keeps the customer shown on its own source receipt.
+
+The import was applied in one database transaction. Readback verified the customer fields, order fields, all 17 measurement labels and values, and the invoice line and payment count. The historical invoice line retains the source item reference and has no stock link. The production audit records the import as `legacy_source_missing_record_import`.
