@@ -209,30 +209,18 @@ sales.get("/preview", async (c) => {
 
   // One indexed database lookup returns the stock row and its current product pricing.
   const { data: preview, error: previewError } = await fastInventoryPreview(inventoryNo);
-  if (!previewError) {
-    if (preview) return c.json({ preview });
-    // Preserve the existing case-insensitive scan fallback for legacy codes.
-  }
-
-  const stock = await findStock(inventoryNo);
-  if (!stock) return c.json({ error: "Inventory number not found." }, 404);
-  const products = await loadProducts([stock.product_id]);
-  const product = products?.get(stock.product_id);
-  if (!product) return c.json({ error: "Could not load this product." }, 500);
-  return c.json({
-    preview: {
-      inventoryNo: stock.inventory_no,
-      productId: stock.product_id,
-      productCode: product.code,
-      groupName: product.groupName,
-      productName: product.name,
-      unit: product.unit,
-      rate: product.price,
-      discountPercent: product.discountPercent,
-      status: stock.status,
-      available: stock.status === "available" ? Number(stock.quantity) : 0,
-    },
-  });
+  if (previewError)
+    return c.json(
+      {
+        error:
+          previewError.code === "PT409"
+            ? previewError.message
+            : "Unable to verify stock. Try again.",
+      },
+      409,
+    );
+  if (!preview) return c.json({ error: "Inventory number not found." }, 404);
+  return c.json({ preview });
 });
 
 sales.get("/due", async (c) => {
@@ -629,6 +617,8 @@ sales.post("/:id/lines", async (c) => {
 });
 
 sales.post("/:id/lines/:lineId/replace", async (c) => {
+  const approval = await denyUnlessAdmin(c, "An administrator must confirm the returned item.");
+  if (approval) return approval;
   const ids = z.object({ id: z.uuid(), lineId: z.uuid() }).safeParse(c.req.param());
   if (!ids.success) return c.json({ error: "Choose an invoice item." }, 400);
   const parsed = replaceInvoiceLineSchema.safeParse(await readJson(c));
@@ -678,6 +668,8 @@ sales.post("/:id/lines/:lineId/replace", async (c) => {
 });
 
 sales.post("/:id/lines/:lineId/return", async (c) => {
+  const approval = await denyUnlessAdmin(c, "An administrator must confirm the returned item.");
+  if (approval) return approval;
   const parsed = returnLineSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
   const invoice = await findInvoice(c.req.param("id"));
@@ -1132,12 +1124,12 @@ async function findStock(inventoryNo: string): Promise<StockRow | null> {
 
 async function fastInventoryPreview(
   inventoryNo: string,
-): Promise<{ data: unknown; error: unknown }> {
+): Promise<{ data: unknown; error: { code: string; message: string } | null }> {
   const client = supabaseAdmin as unknown as {
     rpc: (
       functionName: string,
       args: Record<string, unknown>,
-    ) => Promise<{ data: unknown; error: unknown }>;
+    ) => Promise<{ data: unknown; error: { code: string; message: string } | null }>;
   };
   return client.rpc("shop_preview_inventory_item", { p_inventory_no: inventoryNo });
 }

@@ -217,6 +217,8 @@ export type Database = {
       };
       inventory_items: {
         Row: {
+          receipt_batch: string | null;
+          source_stock_id: string | null;
           stock_verified_at: string | null;
           stock_verified_quantity: number | null;
           created_at: string;
@@ -818,6 +820,21 @@ export type Database = {
           p_new_amount: number;
         };
         Returns: undefined;
+      };
+      shop_labels: {
+        Args: { p_numbers: string[]; p_actor: string; p_reason: string | null; p_preview: Json };
+        Returns: Json;
+      };
+      shop_stock_report: { Args: { p_day: string | null }; Returns: Json };
+      shop_review_label: {
+        Args: {
+          p_id: string;
+          p_actor: string;
+          p_evidence: string;
+          p_count: number;
+          p_split: boolean;
+        };
+        Returns: string[];
       };
       shop_add_stock: {
         Args: {
