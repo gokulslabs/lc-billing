@@ -361,7 +361,6 @@ products.patch("/:id", async (c) => {
     .select("id, group_id, code, name, unit, price, size_label")
     .maybeSingle();
   if (isDuplicate(error)) return c.json({ error: "That product code is already used." }, 400);
-  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
   if (error) return c.json({ error: "Could not update the product." }, 500);
   if (!data) return c.json({ error: "Product not found." }, 404);
   invalidateCatalogueCache();

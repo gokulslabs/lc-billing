@@ -44,9 +44,7 @@ export function LabelSheet({ labels }: { labels: BarcodeLabel[] }) {
               <p className="m-0 text-[7pt] leading-none">LADIES COLLECTION</p>
               <BarcodeMark value={label.number} />
               <p className="m-0 text-[7pt] leading-none">{label.number}</p>
-              {label.price !== undefined ? (
-                <p className="m-0 text-[8pt] leading-none">{formatStickerPrice(label.price)}</p>
-              ) : null}
+              <p className="m-0 text-[8pt] leading-none">{formatStickerPrice(label.price)}</p>
             </section>
           ))}
         </div>

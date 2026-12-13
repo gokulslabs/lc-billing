@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { stockGap } from "./reports";
 import {
-  barcodeSelection,
+  barcodeNumbers,
+  barcodeSchema,
   formatPurchaseNumbers,
   groupPurchases,
   kolkataBounds,
+  nextInventoryNo,
   quantityAfterReturn,
   quantityAfterSale,
   quantityForUnit,
@@ -12,10 +14,24 @@ import {
   shopDate,
 } from "./inventory";
 
+describe("nextInventoryNo", () => {
+  it("starts at 1 when the shop has no stock rows", () => {
+    expect(nextInventoryNo([])).toBe("1");
+  });
+
+  it("continues after the highest numeric inventory number", () => {
+    expect(nextInventoryNo(["7", "12", "A4"])).toBe("13");
+  });
+
+  it("continues an IN number instead of starting again at 1", () => {
+    expect(nextInventoryNo(["IN0021287", "IN0021288", "1"])).toBe("IN0021289");
+  });
+});
+
 describe("slipPlan", () => {
   it("gives each piece its own number and keeps metres on one slip", () => {
     expect(slipPlan("NO", 6, "")).toEqual({ count: 6, each: 1 });
-    expect(slipPlan("NO", 6, "IN009")).toMatch(/automatically/);
+    expect(slipPlan("NO", 6, "IN009")).toEqual({ count: 1, each: 6 });
     expect(slipPlan("MT", 2.5, "")).toEqual({ count: 1, each: 2.5 });
     expect(slipPlan("NO", 201, "")).toBe("Print at most 200 labels.");
   });
@@ -111,14 +127,14 @@ describe("formatPurchaseNumbers", () => {
   });
 });
 
-it("accepts explicit nonconsecutive labels only", () => {
-  expect(barcodeSelection.parse(["in0019860", "IN0019867"])).toEqual(["IN0019860", "IN0019867"]);
-  for (const input of [
-    [],
-    ["IN0000000"],
-    ["IN0019860", "in0019860"],
-    ["IN0019860-69"],
-    ["JW-0628"],
-  ])
-    expect(barcodeSelection.safeParse(input).success).toBe(false);
+describe("barcodeNumbers", () => {
+  it("prints a run of labels from the starting number", () => {
+    const parsed = barcodeSchema.parse({ starting: "007", quantity: 3 });
+    expect(barcodeNumbers(parsed.starting, parsed.quantity)).toEqual(["007", "008", "009"]);
+  });
+
+  it("keeps the IN prefix on each label", () => {
+    const parsed = barcodeSchema.parse({ starting: "IN0021288", quantity: 2 });
+    expect(barcodeNumbers(parsed.starting, parsed.quantity)).toEqual(["IN0021288", "IN0021289"]);
+  });
 });

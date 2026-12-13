@@ -1,6 +1,6 @@
 import { code128Widths } from "@/lib/barcode";
 
-export type BarcodeLabel = { number: string; price?: number; caption?: string };
+export type BarcodeLabel = { number: string; price: number; caption?: string };
 
 export function formatStickerPrice(price: number): string {
   const amount = Number.isInteger(price) ? String(price) : price.toFixed(2);
@@ -44,7 +44,7 @@ export function barcodeLabelsDocument(labels: BarcodeLabel[]): string {
             const barcode = widths
               ? `<svg viewBox="-10 0 ${x + 20} 30" preserveAspectRatio="none" role="img" aria-label="${escapeHtml(label.number)}">${bars}</svg>`
               : "";
-            return `<section class="sticker"><p class="brand">LC · ${escapeHtml(label.caption ?? "Ladies Collections")}</p>${barcode}<p class="number">${escapeHtml(label.number)}</p>${label.price === undefined ? "" : `<p class="price">${escapeHtml(formatStickerPrice(label.price))}</p>`}</section>`;
+            return `<section class="sticker"><p class="brand">LADIES COLLECTION</p>${barcode}<p class="number">${escapeHtml(label.number)}</p><p class="price">${escapeHtml(formatStickerPrice(label.price))}</p></section>`;
           })
           .join("")}</div>`,
     )

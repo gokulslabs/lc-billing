@@ -193,9 +193,9 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       values ('CO-1', 'Test piece', ${group!.id}, 'NO', 100) returning id
     `;
     await sql`
-      insert into inventory_items (product_id, inventory_no, quantity, received_quantity, status)
-      values (${product!.id}, 'IN9330001', 1, 1, 'available'),
-        (${product!.id}, 'IN9330002', 1, 1, 'available'), (${product!.id}, 'IN9330003', 1, 1, 'available')
+      insert into inventory_items (product_id, inventory_no, quantity, status)
+      values (${product!.id}, 'IN9330001', 1, 'available'),
+        (${product!.id}, 'IN9330002', 1, 'available'), (${product!.id}, 'IN9330003', 1, 'available')
     `;
     const item = (inventoryNo: string) => ({
       inventoryNo,
@@ -391,8 +391,8 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       values ('Replacement piece', 'SWAP-1', ${group!.id}, 'NO', 120) returning id
     `;
     const [before, after] = await sql<{ id: string }[]>`
-      insert into inventory_items (product_id, inventory_no, quantity, received_quantity, status)
-      values (${product!.id}, 'IN9850021', 0,1,'sold'), (${product!.id}, 'IN9850022', 1,1,'available')
+      insert into inventory_items (product_id, inventory_no, quantity, status)
+      values (${product!.id}, 'IN9850021', 0, 'sold'), (${product!.id}, 'IN9850022', 1, 'available')
       returning id
     `;
     const [buyer] = await sql<
@@ -519,8 +519,8 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       values ('COJOB-1', 'Checkout job piece', ${group!.id}, 'NO', 100) returning id
     `;
     await sql`
-      insert into inventory_items (product_id, inventory_no, quantity, received_quantity, status)
-      values (${product!.id}, 'IN9330051', 1,1,'available')
+      insert into inventory_items (product_id, inventory_no, quantity, status)
+      values (${product!.id}, 'IN9330051', 1, 'available')
     `;
     const checkout = {
       customer: { kind: "new", name: "Checkout job customer", phone: "", address: "" },
@@ -719,7 +719,7 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     const [product] = await sql<{ id: string }[]>`
       insert into products(code,name,group_id,unit,price) values ('MIX-01','Test fabric',${group!.id},'MT',100) returning id
     `;
-    await sql`insert into inventory_items(product_id,inventory_no,quantity,received_quantity,status) values(${product!.id},'IN9330044',4,4,'available')`;
+    await sql`insert into inventory_items(product_id,inventory_no,quantity,status) values(${product!.id},'IN9330044',4,'available')`;
     const [mixed] = await run("tailoring-mixed", {
       ...quote,
       lines: [{ inventoryNo: "IN9330044", productId: product!.id, quantity: 2, rate: 100 }],
@@ -751,8 +751,8 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       insert into customers (name) values ('Test') returning id
     `;
     const [stock] = await sql<{ id: string }[]>`
-      insert into inventory_items (product_id, inventory_no, quantity, received_quantity, status)
-      values (${product!.id}, 'IN9000001', 10,10,'available') returning id
+      insert into inventory_items (product_id, inventory_no, quantity, status)
+      values (${product!.id}, 'IN9000001', 10, 'available') returning id
     `;
     const [bill] = await sql<{ id: string }[]>`
       insert into invoices (customer_id, bill_no, status, billed_on)
@@ -873,8 +873,8 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       insert into customers (name) values (${code}) returning id
     `;
     const [stock] = await sql<{ id: string }[]>`
-      insert into inventory_items (product_id, inventory_no, quantity, received_quantity, status)
-      values (${product!.id}, ${inventoryNo}, 1,1,'available') returning id
+      insert into inventory_items (product_id, inventory_no, quantity, status)
+      values (${product!.id}, ${inventoryNo}, 1, 'available') returning id
     `;
     const [bill] = await sql<{ id: string }[]>`
       insert into invoices (customer_id, bill_no, status, billed_on)
@@ -917,8 +917,8 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       { id: string }[]
     >`insert into customers (name) values ('FBX') returning id`;
     const [stock] = await sql<{ id: string }[]>`
-      insert into inventory_items (product_id, inventory_no, quantity, received_quantity, status)
-      values (${product!.id}, 'IN9000102', 5,5,'available') returning id
+      insert into inventory_items (product_id, inventory_no, quantity, status)
+      values (${product!.id}, 'IN9000102', 5, 'available') returning id
     `;
     const [bill] = await sql<{ id: string }[]>`
       insert into invoices (customer_id, bill_no, status, billed_on)
@@ -1228,56 +1228,5 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     expect(await sql`select shop_delete_expense_only(${simple!.id}) as removed`).toEqual([
       { removed: true },
     ]);
-  });
-  it("locks stock for concurrent print requests, logs reprints and permits replacement labels for stock with billing holds", async () => {
-    const db = postgres(url, { max: 4 });
-    try {
-      const [p] =
-        await sql`insert into products(code,name,unit,price,group_id) values('SAFE-1','Label test','NO',100,(select id from product_groups limit 1)) returning id`;
-      const receive = () => db`select * from shop_add_stock(${p!["id"]},2,1,10,null,null)`;
-      const rows = (await Promise.all([receive(), receive()])).flat();
-      expect(new Set(rows.map((r) => r["inventory_no"])).size).toBe(4);
-      await expect(sql`select * from shop_add_stock(${p!["id"]},1,2,10,null,null)`).rejects.toThrow(
-        /one number/,
-      );
-      const number = rows[0]!["inventory_no"];
-      const labels = (preview: string | null, reason: string | null) =>
-        db`select shop_labels(array[${number}::text],'00000000-0000-0000-0000-000000000001',${reason},${preview}::text::jsonb) as labels`;
-      const [first] = await labels(null, null);
-      const submit = () => labels(JSON.stringify(first!["labels"]), null);
-      const result = await Promise.allSettled([submit(), submit()]);
-      expect(result.filter((r) => r.status === "fulfilled")).toHaveLength(1);
-      const [again] = await labels(null, null);
-      expect(again!["labels"][0].reprint).toBe(true);
-      await labels(JSON.stringify(again!["labels"]), "Damaged sticker");
-      await sql`update products set price=125 where id=${p!["id"]}`;
-      await expect(labels(JSON.stringify(again!["labels"]), "Damaged sticker")).rejects.toThrow(
-        /changed/,
-      );
-      expect(
-        await sql`select action from shop_audit where record_id=${rows[0]!["id"]}`,
-      ).toHaveLength(2);
-      await sql`update inventory_items set quantity=0,status='sold' where inventory_no=${number}`;
-      const [sold] = await labels(null, null);
-      expect(sold!["labels"][0]).toMatchObject({ number, quantity: 0, reprint: true });
-      await labels(JSON.stringify(sold!["labels"]), "Replace missing sticker");
-      const second = rows[1]!;
-      await sql`insert into barcode_reviews(stock_id,reason) values (${second["id"]},'Check original receipt')`;
-      const [held] = await sql`
-        select shop_labels(array[${second["inventory_no"]}::text],
-          '00000000-0000-0000-0000-000000000001',null,null) as labels
-      `;
-      expect(held!["labels"][0]).toMatchObject({ number: second["inventory_no"] });
-      await expect(
-        sql`select shop_preview_inventory_item(${second["inventory_no"]})`,
-      ).rejects.toThrow(/needs a label and receipt check/);
-      await expect(sql`select shop_preview_inventory_item(${number})`).rejects.toThrow(
-        /unavailable/,
-      );
-      await sql`select shop_daily_stock_check()`;
-      await sql`select shop_stock_report(null)`;
-    } finally {
-      await db.end();
-    }
   });
 });
