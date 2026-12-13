@@ -12,6 +12,7 @@ import { checkoutSchema, postedInvoiceTailoringSchema } from "@/lib/checkout";
 import { cleanMeasurements } from "@/lib/stitching";
 import { tailoringOrderValues } from "@/server/tailoring-order-values";
 import { quantityForUnit } from "@/lib/inventory";
+import { sharedLotInventoryNumbers } from "@/lib/shared-lot-inventory";
 import type { Unit } from "@/lib/products";
 import {
   BILL_PAYS,
@@ -565,7 +566,7 @@ sales.post("/:id/lines", async (c) => {
   if (!product) return c.json({ error: "Could not load this product." }, 500);
   const quantityError = quantityForUnit(product.unit, parsed.data.quantity);
   if (quantityError) return c.json({ error: quantityError }, 400);
-  if (product.unit === "NO") {
+  if (product.unit === "NO" && !sharedLotInventoryNumbers.has(stock.inventory_no.toUpperCase())) {
     const already = await pieceAlreadyBilled(stock.id);
     if (already === "error") return c.json({ error: "Could not check this NO." }, 500);
     if (already.length > 0) {

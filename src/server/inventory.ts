@@ -27,18 +27,12 @@ import { pageRange, readPage } from "@/lib/paging";
 import { readAll } from "@/server/read-all";
 import { getCatalogue, type CatalogueProduct } from "@/server/catalogue-cache";
 import { inventoryNumberLikePattern } from "@/server/inventory-number";
+import { sharedLotInventoryNumbers } from "@/lib/shared-lot-inventory";
 
 type Env = { Variables: { userId: string } };
 
 // These legacy lot numbers share one barcode for their full quantity. The stock
 // row itself remains the billing unit, so each sale reduces this same row.
-const SHARED_LOT_INVENTORY_NUMBERS = new Set([
-  "IN0014503", "IN0017390", "IN0017418", "IN0017463", "IN0017485",
-  "IN0017566", "IN0017688", "IN0019422", "IN0019701", "IN0019853",
-  "IN0019860", "IN0019870", "IN0019875", "IN0019876", "IN0020803",
-  "IN0020805", "IN0020806",
-]);
-
 type ItemRow = {
   id: string;
   inventory_no: string;
@@ -137,7 +131,7 @@ inventory.get("/barcodes", async (c) => {
     const product = catalogue.get(stock.product_id);
     if (!product) return c.json({ error: "Could not load selling prices for these labels." }, 500);
     const stockQuantity = Number(stock.quantity);
-    if (SHARED_LOT_INVENTORY_NUMBERS.has(stock.inventory_no.toUpperCase())) {
+    if (sharedLotInventoryNumbers.has(stock.inventory_no.toUpperCase())) {
       const availableLabels = Math.floor(stockQuantity);
       const count = quantity ?? (availableLabels > 0 ? 1 : 0);
       if (count <= 0) return c.json({ error: "No stock remains on this inventory number." }, 400);
