@@ -712,17 +712,34 @@ function StockDialog({
   );
 }
 
-type Verified = BarcodeLabel & { name: string; quantity: number; unit: string; reprint: boolean };
+type Verified = BarcodeLabel & {
+  price: number;
+  name: string;
+  quantity: number;
+  unit: string;
+  reprint: boolean;
+};
+type PreviewLabel = Verified | { number: string; reprint: false };
 function BarcodePanel({ initial }: { initial: string[] }) {
   const [input, setInput] = useState(initial.join("\n"));
   const [reason, setReason] = useState("");
-  const [labels, setLabels] = useState<Verified[]>([]);
+  const [labels, setLabels] = useState<PreviewLabel[]>([]);
+  const [copiesInput, setCopiesInput] = useState("1");
+  const [barcodeOnly, setBarcodeOnly] = useState(false);
+  const copies = /^\d+$/.test(copiesInput) ? Number(copiesInput) : 0;
+  const labelCount = labels.length * copies;
+  const validCopies = copies >= 1 && copies <= 200 && labelCount <= 200;
   const request = useMutation({
     mutationFn: async (print: boolean) => {
       const numbers = barcodeSelection.safeParse(input.trim().split(/[\s,]+/));
       if (!numbers.success)
         throw new Error("Enter 1–200 distinct IN numbers. Ranges and placeholders are blocked.");
+      if (!validCopies || numbers.data.length * copies > 200)
+        throw new Error("Enter a whole number of copies and print at most 200 labels per batch.");
       if (print && !labels.length) throw new Error("Preview the selection first.");
+      if (barcodeOnly) {
+        return { labels: numbers.data.map((number) => ({ number, reprint: false as const })) };
+      }
       return apiFetch<{ labels: Verified[] }>("/api/inventory/barcodes", {
         method: "POST",
         body: JSON.stringify({
@@ -735,7 +752,9 @@ function BarcodePanel({ initial }: { initial: string[] }) {
       if (print) {
         setLabels([]);
         setReason("");
-        printBarcodeSheet(result.labels);
+        printBarcodeSheet(
+          result.labels.flatMap((label) => Array.from({ length: copies }, () => label)),
+        );
       } else setLabels(result.labels);
     },
     onError: () => setLabels([]),
@@ -743,10 +762,9 @@ function BarcodePanel({ initial }: { initial: string[] }) {
   const replace = labels.some((row) => row.reprint);
   return (
     <section className="space-y-4 rounded-2xl border bg-card p-5">
-      <h2 className="font-semibold">Print saved stock labels</h2>
+      <h2 className="font-semibold">Print barcode labels</h2>
       <p className="text-sm text-muted-foreground">
-        Select pieces in Stock numbers, open a purchase, or scan the exact numbers below. One label
-        for each saved number. Enter a reason when replacing a label.
+        Enter the barcode numbers and choose how many copies of each to print.
       </p>
       <textarea
         className="w-full rounded-xl border bg-background p-3 font-mono"
@@ -762,7 +780,43 @@ function BarcodePanel({ initial }: { initial: string[] }) {
           request.reset();
         }}
       />
-      <Button disabled={request.isPending || !input.trim()} onClick={() => request.mutate(false)}>
+      <Field label="Copies per barcode" id="barcode-copies">
+        <Input
+          id="barcode-copies"
+          type="number"
+          inputMode="numeric"
+          min={1}
+          max={200}
+          step={1}
+          className="max-w-40"
+          disabled={request.isPending}
+          value={copiesInput}
+          onChange={(e) => setCopiesInput(e.target.value)}
+        />
+      </Field>
+      <label className="flex items-center gap-2 text-sm">
+        <input
+          type="checkbox"
+          checked={barcodeOnly}
+          disabled={request.isPending}
+          onChange={(e) => {
+            setBarcodeOnly(e.target.checked);
+            setLabels([]);
+            setReason("");
+            request.reset();
+          }}
+        />
+        Barcode only (no product or price lookup)
+      </label>
+      {!validCopies ? (
+        <p className="text-sm text-destructive">
+          Enter a whole number of copies, up to 200 labels per batch.
+        </p>
+      ) : null}
+      <Button
+        disabled={request.isPending || !input.trim() || !validCopies}
+        onClick={() => request.mutate(false)}
+      >
         Preview labels
       </Button>
       {request.error ? (
@@ -773,13 +827,19 @@ function BarcodePanel({ initial }: { initial: string[] }) {
       {labels.length > 0 ? (
         <>
           <p className="font-medium">
-            {labels.length} labels · Match each item and price before printing
+            {labelCount} {labelCount === 1 ? "label" : "labels"} to print
           </p>
           <div className="max-h-64 overflow-auto">
             {labels.map((l) => (
               <div className="border-b py-2 text-sm" key={l.number}>
-                {l.number} · {l.caption} · {l.name} · {formatRupees(l.price)} · {l.quantity}{" "}
-                {l.unit} {l.reprint ? " · Replacement" : ""}
+                {l.number} · {copies} {copies === 1 ? "copy" : "copies"}
+                {"name" in l ? (
+                  <>
+                    {" "}
+                    · {l.caption} · {l.name} · {formatRupees(l.price)} · {l.quantity} {l.unit}
+                    {l.reprint ? " · Replacement" : ""}
+                  </>
+                ) : null}
               </div>
             ))}
           </div>
@@ -798,14 +858,16 @@ function BarcodePanel({ initial }: { initial: string[] }) {
             </Field>
           ) : null}
           <Button
-            disabled={request.isPending || (replace && reason.trim().length < 4)}
+            disabled={request.isPending || !validCopies || (replace && reason.trim().length < 4)}
             onClick={() => request.mutate(true)}
           >
-            Confirm and print {labels.length}
+            Confirm and print {labelCount}
           </Button>
-          <p className="text-xs text-muted-foreground">
-            Print requests are logged when the print dialog opens, including cancelled requests.
-          </p>
+          {!barcodeOnly ? (
+            <p className="text-xs text-muted-foreground">
+              Print requests are logged when the print dialog opens, including cancelled requests.
+            </p>
+          ) : null}
         </>
       ) : null}
     </section>
