@@ -1229,7 +1229,7 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       { removed: true },
     ]);
   });
-  it("locks stock for concurrent print requests, logs reprints and rejects stale or sold labels", async () => {
+  it("locks stock for concurrent print requests, logs reprints and permits replacement labels for stock with billing holds", async () => {
     const db = postgres(url, { max: 4 });
     try {
       const [p] =
@@ -1258,7 +1258,19 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
         await sql`select action from shop_audit where record_id=${rows[0]!["id"]}`,
       ).toHaveLength(2);
       await sql`update inventory_items set quantity=0,status='sold' where inventory_no=${number}`;
-      await expect(labels(null, null)).rejects.toThrow(/unavailable/);
+      const [sold] = await labels(null, null);
+      expect(sold!["labels"][0]).toMatchObject({ number, quantity: 0, reprint: true });
+      await labels(JSON.stringify(sold!["labels"]), "Replace missing sticker");
+      const second = rows[1]!;
+      await sql`insert into barcode_reviews(stock_id,reason) values (${second["id"]},'Check original receipt')`;
+      const [held] = await sql`
+        select shop_labels(array[${second["inventory_no"]}::text],
+          '00000000-0000-0000-0000-000000000001',null,null) as labels
+      `;
+      expect(held!["labels"][0]).toMatchObject({ number: second["inventory_no"] });
+      await expect(
+        sql`select shop_preview_inventory_item(${second["inventory_no"]})`,
+      ).rejects.toThrow(/needs a label and receipt check/);
       await expect(sql`select shop_preview_inventory_item(${number})`).rejects.toThrow(
         /unavailable/,
       );

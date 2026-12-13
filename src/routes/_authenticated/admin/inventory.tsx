@@ -179,7 +179,7 @@ function StockPanel({
         type="checkbox"
         className="mr-2 accent-primary"
         aria-label={"Select " + item.inventoryNo}
-        disabled={item.status !== "available" || item.quantity <= 0}
+        disabled={item.status === "retired"}
         checked={picked.includes(item.inventoryNo)}
         onChange={(e) =>
           pick(
@@ -390,7 +390,7 @@ function StockPanel({
                     variant="outline"
                     size="sm"
                     className="rounded-full"
-                    disabled={item.status !== "available" || item.quantity <= 0}
+                    disabled={item.status === "retired"}
                     onClick={() => choose([item.inventoryNo])}
                   >
                     Print
@@ -455,7 +455,7 @@ function StockPanel({
                             size="icon"
                             title="Print barcode"
                             aria-label={`Print barcode for ${item.inventoryNo}`}
-                            disabled={item.status !== "available" || item.quantity <= 0}
+                            disabled={item.status === "retired"}
                             onClick={() => choose([item.inventoryNo])}
                           >
                             <Barcode aria-hidden />
@@ -745,8 +745,8 @@ function BarcodePanel({ initial }: { initial: string[] }) {
     <section className="space-y-4 rounded-2xl border bg-card p-5">
       <h2 className="font-semibold">Print saved stock labels</h2>
       <p className="text-sm text-muted-foreground">
-        Select pieces in Stock numbers, open a purchase, or scan the exact numbers below. One
-        sticker per piece or roll. Remove sold items from the list.
+        Select pieces in Stock numbers, open a purchase, or scan the exact numbers below. One label
+        for each saved number. Enter a reason when replacing a label.
       </p>
       <textarea
         className="w-full rounded-xl border bg-background p-3 font-mono"
