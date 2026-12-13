@@ -786,10 +786,11 @@ function BarcodePanel() {
   return (
     <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Any inventory number prints one label for each NO still in stock, counting up from that
-        number. Quantity 1 prints that number once. Fabric prints one label per roll by default. A
-        custom count makes copies of the same barcode. A product code lists every number for that
-        code.
+        For ordinary NO stock, Auto prints one label per available piece, counting up from that
+        number. The full range must exist as available stock for the same product. The 17 reviewed
+        lots and stock measured in metres use one barcode; a custom count prints copies of it. For
+        ordinary NO stock, a custom count prints that many consecutive labels. Product codes list
+        saved inventory numbers for that product.
       </p>
       <form
         className="flex flex-wrap items-end gap-3"
@@ -840,11 +841,7 @@ function BarcodePanel() {
           disabled={print.isPending}
           onClick={(event) => {
             if (!event.currentTarget.form?.reportValidity()) return;
-            if (labels.length === 0) {
-              print.mutate(true);
-              return;
-            }
-            printBarcodeSheet(labels);
+            print.mutate(true);
           }}
         >
           Print

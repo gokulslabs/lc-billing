@@ -1,6 +1,7 @@
 import type { Product } from "@/lib/products";
 import { z } from "zod";
 import type { Unit } from "@/lib/products";
+import { sharedLotInventoryNumbers } from "@/lib/shared-lot-inventory";
 
 export type ProductStock = Product & {
   categoryName: string;
@@ -281,6 +282,72 @@ export function barcodeNumbers(starting: string, count: number): string[] {
     numbers.push(prefix + next.padStart(Math.max(width, next.length), "0"));
   }
   return numbers;
+}
+
+export type StockBarcodePlan =
+  { numbers: string[]; repeatsStartingNumber: boolean } | { error: string };
+
+export type BarcodeRangeRecord = {
+  inventory_no: string;
+  product_id: string;
+  quantity: number | string;
+  status: string;
+};
+
+/** Plan labels for one stock record. Only the explicitly reviewed legacy lots and rolls share a barcode. */
+export function planStockBarcodeLabels(input: {
+  inventoryNo: string;
+  unit: Unit;
+  groupName: string;
+  availableQuantity: number;
+  requestedCount?: number;
+}): StockBarcodePlan {
+  const inventoryNo = input.inventoryNo.trim();
+  const quantity = Number(input.availableQuantity);
+  if (!Number.isFinite(quantity) || quantity <= 0)
+    return { error: "No stock remains on this inventory number." };
+  if (input.unit === "NO" && !Number.isInteger(quantity))
+    return { error: "Piece stock must have a whole-number quantity before labels can be printed." };
+
+  const repeatsStartingNumber =
+    sharedLotInventoryNumbers.has(inventoryNo.toUpperCase()) ||
+    input.unit === "MT" ||
+    input.groupName.toUpperCase() === "FABRICS";
+  const count = input.requestedCount ?? (repeatsStartingNumber ? 1 : quantity);
+  if (!Number.isSafeInteger(count) || count < 1)
+    return { error: "Enter a whole-number label count greater than zero." };
+  if (count > 200)
+    return { error: `This inventory number needs ${count} labels. Print up to 200 at a time.` };
+  if (input.unit === "NO" && count > quantity)
+    return { error: `This inventory number has ${quantity} units available.` };
+
+  if (repeatsStartingNumber)
+    return { numbers: Array.from({ length: count }, () => inventoryNo), repeatsStartingNumber };
+
+  const numbers = barcodeNumbers(inventoryNo, count);
+  if (numbers.length !== count)
+    return { error: "This inventory number cannot count up for that many labels." };
+  return { numbers, repeatsStartingNumber };
+}
+
+export function barcodeRangeProblem(
+  numbers: string[],
+  rows: readonly BarcodeRangeRecord[],
+  productId: string,
+): string | null {
+  const byNumber = new Map(rows.map((row) => [row.inventory_no.toUpperCase(), row]));
+  const unavailable = numbers.find((number) => {
+    const row = byNumber.get(number.toUpperCase());
+    return !row || row.status !== "available" || Number(row.quantity) <= 0;
+  });
+  if (unavailable)
+    return `Barcode range reaches ${unavailable}, which has no available stock. Use a product code to select saved labels.`;
+  const otherProduct = numbers.find(
+    (number) => byNumber.get(number.toUpperCase())?.product_id !== productId,
+  );
+  if (otherProduct)
+    return `Barcode range reaches ${otherProduct}, assigned to another product. Use a product code to select saved labels.`;
+  return null;
 }
 
 export function zodMessage(error: z.ZodError): string {
