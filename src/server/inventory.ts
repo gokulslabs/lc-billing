@@ -73,12 +73,14 @@ async function pricesForNumbers(
   numbers: string[],
   fallbackPrice: number,
   catalogue: Map<string, CatalogueProduct>,
-): Promise<{ number: string; price: number }[] | null> {
+): Promise<{ number: string; price: number }[] | string | null> {
   const { data, error } = await supabaseAdmin
     .from("inventory_items")
-    .select("inventory_no, product_id")
+    .select("inventory_no, product_id, status")
     .in("inventory_no", numbers);
   if (error) return null;
+  const retired = (data ?? []).find((row) => row.status === "retired");
+  if (retired) return retired.inventory_no;
   const prices = new Map(
     (data ?? []).flatMap((row) => {
       const product = catalogue.get(row.product_id);
@@ -107,17 +109,20 @@ inventory.get("/barcodes", async (c) => {
 
   let { data: stock, error: stockError } = await supabaseAdmin
     .from("inventory_items")
-    .select("inventory_no, product_id, quantity")
+    .select("inventory_no, product_id, quantity, status")
     .eq("inventory_no", starting)
     .maybeSingle();
   if (!stockError && !stock) {
     ({ data: stock, error: stockError } = await supabaseAdmin
       .from("inventory_items")
-      .select("inventory_no, product_id, quantity")
+      .select("inventory_no, product_id, quantity, status")
       .ilike("inventory_no", inventoryNumberLikePattern(starting))
       .maybeSingle());
   }
   if (stockError) return c.json({ error: "Could not look up that inventory number." }, 500);
+
+  if (stock?.status === "retired")
+    return c.json({ error: `Inventory number ${stock.inventory_no} is retired.` }, 400);
 
   if (stock) {
     const product = catalogue.get(stock.product_id);
@@ -152,6 +157,11 @@ inventory.get("/barcodes", async (c) => {
     }
     const labels = await pricesForNumbers(numbers, product.price, catalogue);
     if (!labels) return c.json({ error: "Could not load selling prices for these labels." }, 500);
+    if (typeof labels === "string")
+      return c.json(
+        { error: `This label range includes retired inventory number ${labels}.` },
+        400,
+      );
     return c.json({ numbers, labels });
   }
 
@@ -168,9 +178,15 @@ inventory.get("/barcodes", async (c) => {
       ];
       const { data, error } = await supabaseAdmin
         .from("inventory_items")
-        .select("inventory_no, product_id")
+        .select("inventory_no, product_id, status")
         .in("inventory_no", variants);
       if (error) return c.json({ error: "Could not load inventory for these labels." }, 500);
+      const retired = (data ?? []).find((item) => item.status === "retired");
+      if (retired)
+        return c.json(
+          { error: `This label range includes retired inventory number ${retired.inventory_no}.` },
+          400,
+        );
       const matched = new Map((data ?? []).map((item) => [item.inventory_no.toUpperCase(), item]));
       numbers = numbers.map((number) => matched.get(number.toUpperCase())?.inventory_no ?? number);
       items = new Map((data ?? []).map((item) => [item.inventory_no, item.product_id]));
@@ -187,8 +203,9 @@ inventory.get("/barcodes", async (c) => {
     if (product) {
       const inventory = supabaseAdmin
         .from("inventory_items")
-        .select("inventory_no, product_id")
+        .select("inventory_no, product_id, status")
         .eq("product_id", product.id)
+        .neq("status", "retired")
         .order("inventory_no")
         .order("id");
       const { data, error } =
@@ -519,7 +536,8 @@ inventory.get("/", async (c) => {
       .from("inventory_items")
       .select(groups ? `${stockColumns},category_product:products!inner()` : stockColumns, {
         count: "exact",
-      });
+      })
+      .neq("status", "retired");
     const statused = availableOnly
       ? selected.eq("status", "available")
       : soldOnly
