@@ -153,8 +153,7 @@ inventory.get("/barcodes", async (c) => {
       const labels = Array.from({ length: count }, () => label);
       return c.json({ numbers: labels.map((entry) => entry.number), labels });
     }
-    const countsUp = Number.isInteger(stockQuantity);
-    const labelCount = quantity ?? (countsUp ? stockQuantity : stockQuantity > 0 ? 1 : 0);
+    const labelCount = quantity ?? (stockQuantity > 0 ? 1 : 0);
     if (labelCount <= 0) {
       return c.json(
         { error: "No stock remains. Enter a manual label count to reprint this barcode." },
@@ -179,14 +178,27 @@ inventory.get("/barcodes", async (c) => {
     if (numbers.length !== labelCount) {
       return c.json({ error: "This inventory number cannot count up for more labels." }, 400);
     }
-    const labels = await pricesForNumbers(numbers, product.price, catalogue);
-    if (!labels) return c.json({ error: "Could not load selling prices for these labels." }, 500);
-    if (typeof labels === "string")
+    const variants = [...new Set(numbers.flatMap((number) => [number, number.toUpperCase(), number.toLowerCase()]))];
+    const { data: rangeRows, error: rangeError } = await supabaseAdmin
+      .from("inventory_items")
+      .select("inventory_no, product_id, quantity, status")
+      .in("inventory_no", variants);
+    if (rangeError) return c.json({ error: "Could not verify the barcode range." }, 500);
+    const byNumber = new Map((rangeRows ?? []).map((row) => [row.inventory_no.toUpperCase(), row]));
+    const unavailable = numbers.find((number) => {
+      const row = byNumber.get(number.toUpperCase());
+      return !row || row.status !== "available" || Number(row.quantity) <= 0;
+    });
+    if (unavailable)
+      return c.json({ error: `Barcode range reaches ${unavailable}, which has no available stock. Use a product code to select saved labels.` }, 400);
+    const otherProduct = numbers.find((number) => byNumber.get(number.toUpperCase())?.product_id !== stock.product_id);
+    if (otherProduct)
       return c.json(
-        { error: `This label range includes retired inventory number ${labels}.` },
+        { error: `Barcode range reaches ${otherProduct}, assigned to another product. Use a product code to select saved labels.` },
         400,
       );
-    return c.json({ numbers, labels });
+    const labels = numbers.map((number) => ({ number: byNumber.get(number.toUpperCase())!.inventory_no, price: product.price }));
+    return c.json({ numbers: labels.map((item) => item.number), labels });
   }
 
   let numbers: string[] = [];
@@ -212,6 +224,21 @@ inventory.get("/barcodes", async (c) => {
           400,
         );
       const matched = new Map((data ?? []).map((item) => [item.inventory_no.toUpperCase(), item]));
+      const unavailable = numbers.find((number) => {
+        const item = matched.get(number.toUpperCase());
+        return !item || item.status !== "available" || Number(item.quantity) <= 0;
+      });
+      if (unavailable)
+        return c.json(
+          { error: `Barcode range reaches ${unavailable}, which has no available stock. Use a product code to select saved labels.` },
+          400,
+        );
+      const productIds = new Set(numbers.map((number) => matched.get(number.toUpperCase())?.product_id));
+      if (productIds.size !== 1)
+        return c.json(
+          { error: "This barcode range reaches another product. Use the product code to print that product's saved inventory numbers." },
+          400,
+        );
       numbers = numbers.map((number) => matched.get(number.toUpperCase())?.inventory_no ?? number);
       items = new Map((data ?? []).map((item) => [item.inventory_no, item.product_id]));
     }
@@ -229,12 +256,13 @@ inventory.get("/barcodes", async (c) => {
         .from("inventory_items")
         .select("inventory_no, product_id, status")
         .eq("product_id", product.id)
-        .neq("status", "retired")
+        .eq("status", "available")
+        .gt("quantity", 0)
         .order("inventory_no")
         .order("id");
       const { data, error } =
         quantity === undefined
-          ? await inventory.eq("status", "available").gt("quantity", 0).limit(201)
+          ? await inventory.limit(201)
           : await inventory.limit(quantity);
       if (error) return c.json({ error: "Could not load this product's inventory labels." }, 500);
       const rows = data ?? [];
