@@ -788,7 +788,7 @@ function BarcodePanel() {
       <p className="text-sm text-muted-foreground">
         Any inventory number prints one label for each NO still in stock, counting up from that
         number. Quantity 1 prints that number once. Fabric prints one label per roll by default. A
-        custom count makes copies of that roll’s barcode. A product code lists every number for that
+        custom count makes copies of the same barcode. A product code lists every number for that
         code.
       </p>
       <form

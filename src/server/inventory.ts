@@ -128,8 +128,8 @@ inventory.get("/barcodes", async (c) => {
     const product = catalogue.get(stock.product_id);
     if (!product) return c.json({ error: "Could not load selling prices for these labels." }, 500);
     const stockQuantity = Number(stock.quantity);
-    // A fabric roll keeps its barcode regardless of its length or how many labels are needed.
-    if (product.groupName === "FABRICS") {
+    // Stock measured in metres keeps the same barcode for every label.
+    if (product.unit === "MT" || product.groupName === "FABRICS") {
       const count = quantity ?? (stockQuantity > 0 ? 1 : 0);
       if (count === 0)
         return c.json(
