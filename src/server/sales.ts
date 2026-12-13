@@ -119,6 +119,7 @@ type StockRow = {
   inventory_no: string;
   product_id: string;
   quantity: number | string;
+  received_quantity: number | string | null;
   status: string;
 };
 
@@ -566,7 +567,11 @@ sales.post("/:id/lines", async (c) => {
   if (!product) return c.json({ error: "Could not load this product." }, 500);
   const quantityError = quantityForUnit(product.unit, parsed.data.quantity);
   if (quantityError) return c.json({ error: quantityError }, 400);
-  if (product.unit === "NO" && !sharedLotInventoryNumbers.has(stock.inventory_no.toUpperCase())) {
+  if (
+    product.unit === "NO" &&
+    !sharedLotInventoryNumbers.has(stock.inventory_no.toUpperCase()) &&
+    Number(stock.received_quantity) <= 1
+  ) {
     const already = await pieceAlreadyBilled(stock.id);
     if (already === "error") return c.json({ error: "Could not check this NO." }, 500);
     if (already.length > 0) {
@@ -1117,7 +1122,7 @@ async function findInvoice(id: string): Promise<InvoiceRow | null> {
 async function findStock(inventoryNo: string): Promise<StockRow | null> {
   const exact = await supabaseAdmin
     .from("inventory_items")
-    .select("id, inventory_no, product_id, quantity, status")
+    .select("id, inventory_no, product_id, quantity, received_quantity, status")
     .eq("inventory_no", inventoryNo)
     .maybeSingle();
   if (exact.error) return null;
@@ -1125,7 +1130,7 @@ async function findStock(inventoryNo: string): Promise<StockRow | null> {
 
   const insensitive = await supabaseAdmin
     .from("inventory_items")
-    .select("id, inventory_no, product_id, quantity, status")
+    .select("id, inventory_no, product_id, quantity, received_quantity, status")
     .ilike("inventory_no", inventoryNumberLikePattern(inventoryNo))
     .maybeSingle();
   return insensitive.error || !insensitive.data ? null : (insensitive.data as StockRow);

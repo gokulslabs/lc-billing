@@ -112,13 +112,13 @@ inventory.get("/barcodes", async (c) => {
 
   let { data: stock, error: stockError } = await supabaseAdmin
     .from("inventory_items")
-    .select("inventory_no, product_id, quantity, status")
+    .select("inventory_no, product_id, quantity, received_quantity, status")
     .eq("inventory_no", starting)
     .maybeSingle();
   if (!stockError && !stock) {
     ({ data: stock, error: stockError } = await supabaseAdmin
       .from("inventory_items")
-      .select("inventory_no, product_id, quantity, status")
+      .select("inventory_no, product_id, quantity, received_quantity, status")
       .ilike("inventory_no", inventoryNumberLikePattern(starting))
       .maybeSingle());
   }
@@ -131,7 +131,10 @@ inventory.get("/barcodes", async (c) => {
     const product = catalogue.get(stock.product_id);
     if (!product) return c.json({ error: "Could not load selling prices for these labels." }, 500);
     const stockQuantity = Number(stock.quantity);
-    if (sharedLotInventoryNumbers.has(stock.inventory_no.toUpperCase())) {
+    if (
+      sharedLotInventoryNumbers.has(stock.inventory_no.toUpperCase()) ||
+      (product.unit === "NO" && Number(stock.received_quantity) > 1)
+    ) {
       const availableLabels = Math.floor(stockQuantity);
       const count = quantity ?? (availableLabels > 0 ? 1 : 0);
       if (count <= 0) return c.json({ error: "No stock remains on this inventory number." }, 400);
