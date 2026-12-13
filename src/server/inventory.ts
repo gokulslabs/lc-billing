@@ -128,8 +128,19 @@ inventory.get("/barcodes", async (c) => {
     const product = catalogue.get(stock.product_id);
     if (!product) return c.json({ error: "Could not load selling prices for these labels." }, 500);
     const stockQuantity = Number(stock.quantity);
-    // Fabric quantity is metres on one roll. Counting those up would reuse other items' numbers.
-    const countsUp = Number.isInteger(stockQuantity) && product.groupName !== "FABRICS";
+    // A fabric roll keeps its barcode regardless of its length or how many labels are needed.
+    if (product.groupName === "FABRICS") {
+      const count = quantity ?? (stockQuantity > 0 ? 1 : 0);
+      if (count === 0)
+        return c.json(
+          { error: "No stock remains. Enter a manual label count to reprint this barcode." },
+          400,
+        );
+      const label = { number: stock.inventory_no, price: product.price };
+      const labels = Array.from({ length: count }, () => label);
+      return c.json({ numbers: labels.map((entry) => entry.number), labels });
+    }
+    const countsUp = Number.isInteger(stockQuantity);
     const labelCount = quantity ?? (countsUp ? stockQuantity : stockQuantity > 0 ? 1 : 0);
     if (labelCount <= 0) {
       return c.json(
