@@ -819,6 +819,7 @@ type Issue = {
   quantity: number;
   status: string;
   received_quantity: number;
+  keep_lot_barcode?: boolean;
   billed: number;
   bills: string | null;
   review: string | null;
@@ -857,7 +858,7 @@ function Checks({ choose }: Picker) {
     onError: (e: Error) => toast.error(e.message),
   });
   function verify(row: Issue) {
-    const split = row.unit === "NO" && row.quantity > 1;
+    const split = !row.keep_lot_barcode && row.unit === "NO" && row.quantity > 1;
     const count = window.prompt(
       "Enter the physical count for " + row.inventory_no + " (" + row.unit + ").",
     );
@@ -935,7 +936,7 @@ function Checks({ choose }: Picker) {
                 disabled={review.isPending}
                 onClick={() => verify(row)}
               >
-                {row.unit === "NO" && row.quantity > 1
+                {!row.keep_lot_barcode && row.unit === "NO" && row.quantity > 1
                   ? "Verify and split lot"
                   : "Verify label and unit"}
               </Button>

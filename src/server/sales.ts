@@ -553,14 +553,6 @@ sales.post("/:id/lines", async (c) => {
   if (!product) return c.json({ error: "Could not load this product." }, 500);
   const quantityError = quantityForUnit(product.unit, parsed.data.quantity);
   if (quantityError) return c.json({ error: quantityError }, 400);
-  if (product.unit === "NO") {
-    const already = await pieceAlreadyBilled(stock.id);
-    if (already === "error") return c.json({ error: "Could not check this NO." }, 500);
-    if (already.length > 0) {
-      const label = already.length === 1 ? `bill ${already[0]}` : `bills ${already.join(", ")}`;
-      return c.json({ error: `This NO is already on ${label}.` }, 400);
-    }
-  }
   const available = Number(stock.quantity);
   if (parsed.data.quantity > available + 0.0001)
     return c.json({ error: "Not enough stock on this inventory number." }, 400);
@@ -1066,22 +1058,6 @@ async function loadDetail(
       payments: paymentRows,
     },
   };
-}
-
-async function pieceAlreadyBilled(itemId: string): Promise<string[] | "error"> {
-  const { data, error } = await supabaseAdmin
-    .from("invoice_lines")
-    .select("invoice_id")
-    .eq("inventory_item_id", itemId);
-  if (error || !data) return "error";
-  if (data.length === 0) return [];
-  const ids = [...new Set(data.map((row) => row.invoice_id))];
-  const { data: invoices, error: invoiceError } = await supabaseAdmin
-    .from("invoices")
-    .select("bill_no, status")
-    .in("id", ids);
-  if (invoiceError || !invoices) return "error";
-  return invoices.filter((row) => row.status !== "cancelled").map((row) => row.bill_no);
 }
 
 async function customerRecord(id: string): Promise<{ id: string; name: string } | null | "error"> {

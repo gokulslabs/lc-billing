@@ -905,6 +905,28 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     expect(left?.lines).toBe("1");
   });
 
+  it("uses one flagged piece barcode for partial sales across bills", async () => {
+    const number = "IN0017485";
+    const row = await seedPiece("LOT", number);
+    await sql`update inventory_items set quantity=12, received_quantity=12 where id=${row.stock}`;
+    const [secondBill] = await sql<{ id: string }[]>`
+      insert into invoices(customer_id,bill_no,status)
+      values (${row.customer},'LOT-SECOND','open') returning id
+    `;
+    const sell = (bill: string, available: number, quantity: number) =>
+      sql`select shop_add_invoice_line(
+        ${bill}, ${row.customer}, ${row.stock}, ${row.product}, ${number},
+        ${available}, ${quantity}, 40, ${quantity * 40}, true
+      )`;
+    await sell(row.bill, 12, 3);
+    await sell(secondBill!.id, 9, 2);
+    await expect(sell(secondBill!.id, 7, 8)).rejects.toThrow(/Stock changed/);
+    const [stock] =
+      await sql`select inventory_no, quantity from inventory_items where id=${row.stock}`;
+    expect(stock?.["inventory_no"]).toBe(number);
+    expect(Number(stock?.["quantity"])).toBe(7);
+  });
+
   it("lets only one of two simultaneous fabric cuts use the same stock reading", async () => {
     const [group] = await sql<{ id: string }[]>`
       insert into product_groups (code, name) values ('FBX', 'FBX') returning id
