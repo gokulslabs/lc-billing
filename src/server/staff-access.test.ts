@@ -32,6 +32,7 @@ describe("staff module access", () => {
     expect((await app.request("/api/stitching-orders?view=orders")).status).toBe(200);
     expect((await app.request("/api/stitching-orders?view=records")).status).toBe(403);
     expect((await app.request("/api/invoices")).status).toBe(403);
+    expect((await app.request(`/api/stitching-orders/${order}/billing`)).status).toBe(403);
     expect((await app.request("/api/stitching-orders", { method: "POST" })).status).toBe(403);
     maybeSingle.mockResolvedValueOnce({ data: { id: order }, error: null });
     expect((await app.request(`/api/stitching-orders/${order}/status`, { method: "PATCH" })).status).toBe(200);

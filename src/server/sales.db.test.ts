@@ -64,6 +64,14 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       await tx.unsafe("insert into stitching_orders(customer_id,order_no,master_id) select '22222222-2222-4222-8222-222222222222','QA-MASTER-' || name,id from tailoring_masters where name in ('Adil','Imran')");
       const checks = await tx.unsafe("select shop_can_read_module('11111111-1111-4111-8111-111111111111','stitching') as stitching, shop_can_read_module('11111111-1111-4111-8111-111111111111','sales') as sales");
       expect(checks[0]).toEqual({ stitching: true, sales: false });
+      await tx.unsafe("insert into user_roles(user_id,role) values ('11111111-1111-4111-8111-111111111111','staff')");
+      const dual = await tx.unsafe("select shop_can_read_module('11111111-1111-4111-8111-111111111111','sales') as sales");
+      expect(dual[0]).toEqual({ sales: false });
+      const scope = await tx.unsafe("select shop_can_read_tailoring('11111111-1111-4111-8111-111111111111',id) as allowed, order_no from stitching_orders where order_no like 'QA-MASTER-%' order by order_no");
+      expect(scope).toEqual([
+        { order_no: "QA-MASTER-Adil", allowed: true },
+        { order_no: "QA-MASTER-Imran", allowed: false },
+      ]);
       await tx.unsafe("create or replace function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$");
       await tx.unsafe("grant usage on schema auth to authenticated");
       await tx.unsafe("grant usage on schema public to authenticated");
@@ -71,7 +79,7 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       await tx.unsafe("select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true)");
       await tx.unsafe("set local role authenticated");
       const visible = await tx.unsafe("select order_no from stitching_orders where order_no like 'QA-MASTER-%'");
-      expect(visible).toEqual([{ order_no: "QA-MASTER-Adil" }]);
+      expect(visible).toEqual([]);
       await tx.unsafe("reset role");
     });
   });

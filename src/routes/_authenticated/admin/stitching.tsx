@@ -663,8 +663,7 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
                   <>
                     <TableHead>Tailor</TableHead>
                     <TableHead>Due</TableHead>
-                    <TableHead>Charge</TableHead>
-                    <TableHead>Billing</TableHead>
+                    {!masterOnly && <><TableHead>Charge</TableHead><TableHead>Billing</TableHead></>}
                     {sortHeader("Status", "status")}
                   </>
                 )}
@@ -686,7 +685,7 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
                       </button>
                       <p className="text-xs text-muted-foreground">
                         {order.orderNo}
-                        {order.billNo ? ` · Bill ${order.billNo}` : ""}
+                        {!masterOnly && order.billNo ? ` · Bill ${order.billNo}` : ""}
                         {order.bagNo ? ` · Bag ${order.bagNo}` : ""}
                       </p>
                       {order.wearer ? (
@@ -722,6 +721,7 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
                         <TableCell className="whitespace-nowrap">
                           {order.deliveryOn ? slashDate(order.deliveryOn) : "—"}
                         </TableCell>
+                        {!masterOnly && <>
                         <TableCell className="whitespace-nowrap tabular-nums">
                           {formatRupees(order.amount)}
                         </TableCell>
@@ -752,6 +752,7 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
                             </span>
                           )}
                         </TableCell>
+                        </>}
                         <TableCell>
                           <select
                             aria-label={`Status for order ${order.orderNo}`}
@@ -968,6 +969,7 @@ function OrderScreen({
   onCreated: (id: string) => void;
 }) {
   const queryClient = useQueryClient();
+  const masterOnly = Boolean(useStaffAccess().data?.masterId);
   const products = useQuery({
     queryKey: ["stitching-products"],
     queryFn: () => apiFetch<{ products: StitchingProduct[] }>("/api/stitching-orders/products"),
@@ -979,7 +981,7 @@ function OrderScreen({
   });
   const workflow = useQuery({
     queryKey: ["stitching-billing", id],
-    enabled: Boolean(id),
+    enabled: Boolean(id) && !masterOnly,
     queryFn: () =>
       apiFetch<{ billing: TailoringBilling | null }>(`/api/stitching-orders/${id}/billing`),
   });
@@ -1068,7 +1070,7 @@ function OrderScreen({
   );
   function printCopy(next: "customer" | "office") {
     if (!order) return;
-    const body = next === "customer" ? customerCopyHtml(order) : officeCopyHtml(order);
+    const body = next === "customer" ? customerCopyHtml(order, !masterOnly) : officeCopyHtml(order);
     if (!printStitchingSlipInSameTab(body, next === "office")) {
       toast.error("Could not prepare the printout.");
     }
@@ -1945,7 +1947,7 @@ function TailoringDetail({
     ["Garment", order.productName],
     ["Recorded", slashDate(order.orderedOn)],
     ["Bag", order.bagNo],
-    ["Bill number", order.billNo],
+    ...(!masterOnly ? [["Bill number", order.billNo]] : []),
     ["Stitching for", order.wearer],
     ["Design / details", order.design],
     ["Size", order.size],
@@ -1954,10 +1956,10 @@ function TailoringDetail({
       order.deliveryOn ? slashDate(order.deliveryOn) : null,
     ],
     ["Status", order.customerRecord ? null : order.status],
-    [
+    ...(!masterOnly ? [[
       order.customerRecord ? "Amount on file" : "Charge",
       order.amount ? formatRupees(order.amount) : null,
-    ],
+    ]] : []),
     ["Description", order.description],
     ["Process", order.processes?.join(", ")],
     ["Other measurements", order.otherMeasurements],
@@ -2042,8 +2044,8 @@ function customerNameLines(name: string): string[] {
   return parts.length ? parts : ["—"];
 }
 
-function customerCopyHtml(order: StitchingOrder): string {
-  return `<table><tbody>${shopHeading()}<tr><th class="center" colspan="2"><h4>${order.customerRecord ? "CUSTOMER TAILORING RECORD" : "CUSTOMER STITCHING ORDER COPY"}</h4></th></tr>${slipRow("ORDER NO.", order.orderNo)}${slipRow("DATE", legacyDate(order.orderedOn))}${slipRow("NAME", order.customerName)}${slipRow("MOBILE NO.", order.customerPhone)}${slipRow("PRODUCT", garmentName(order.productName))}${slipRow("EXPECTED RETURN DATE", order.deliveryOn ? legacyDate(order.deliveryOn) : "")}${slipRow("AMOUNT", plainAmount(order.amount))}<tr><th colspan="2"><h4>NOTE : <br>1. Any complaint for goods should be made within 3 days.<br>2. We are not responsible for any damage or colour fades.<br>3. Amount may vary as per the execution duration.</h4></th></tr></tbody></table>`;
+function customerCopyHtml(order: StitchingOrder, includeFinancials: boolean): string {
+  return `<table><tbody>${shopHeading()}<tr><th class="center" colspan="2"><h4>${order.customerRecord ? "CUSTOMER TAILORING RECORD" : "CUSTOMER STITCHING ORDER COPY"}</h4></th></tr>${slipRow("ORDER NO.", order.orderNo)}${slipRow("DATE", legacyDate(order.orderedOn))}${slipRow("NAME", order.customerName)}${slipRow("MOBILE NO.", order.customerPhone)}${slipRow("PRODUCT", garmentName(order.productName))}${slipRow("EXPECTED RETURN DATE", order.deliveryOn ? legacyDate(order.deliveryOn) : "")}${includeFinancials ? slipRow("AMOUNT", plainAmount(order.amount)) : ""}<tr><th colspan="2"><h4>NOTE : <br>1. Any complaint for goods should be made within 3 days.<br>2. We are not responsible for any damage or colour fades.${includeFinancials ? "<br>3. Amount may vary as per the execution duration." : ""}</h4></th></tr></tbody></table>`;
 }
 
 function officeCopyHtml(order: StitchingOrder): string {

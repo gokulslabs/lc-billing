@@ -60,7 +60,7 @@ export async function checkModuleRequest(c: Context, access: StaffAccess): Promi
       return null;
     }
     const match = path.match(/^\/api\/stitching-orders\/([0-9a-f-]{36})(?:\/(billing|status))?$/i);
-    if (!match || !((method === "GET" && (!match[2] || match[2] === "billing")) ||
+    if (!match || !((method === "GET" && !match[2]) ||
       (method === "PATCH" && match[2] === "status"))) return c.json({ error: "Access denied." }, 403);
     const { data, error } = await staffDb.from("stitching_orders").select("id")
       .eq("id", match[1]).eq("master_id", access.masterId).eq("customer_record", false).maybeSingle();

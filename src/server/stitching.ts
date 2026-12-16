@@ -23,6 +23,7 @@ import { readAll, readIn } from "@/server/read-all";
 import { tailoringOrderValues } from "@/server/tailoring-order-values";
 import { loadGarmentSettings } from "@/server/settings";
 import { loadStaffAccess, staffDb } from "@/server/staff-access";
+import { masterOrder } from "@/server/master-order";
 
 type Env = { Variables: { userId: string } };
 
@@ -230,7 +231,7 @@ stitching.get("/", async (c) => {
               ? [
                   `wearer.ilike.%${safe}%`,
                   `design_details.ilike.%${safe}%`,
-                  ...(hasBillNumbers ? [`manual_bill_no.ilike.%${safe}%`] : []),
+                  ...(hasBillNumbers && !access?.masterId ? [`manual_bill_no.ilike.%${safe}%`] : []),
                 ]
               : []),
           ].join(","),
@@ -273,11 +274,14 @@ stitching.get("/", async (c) => {
   if (!named) return c.json({ error: "Could not load orders." }, 500);
   const measurements = new Map<string, StitchingMeasurement[]>();
   const details =
-    view !== "records" && c.req.query("details") === "1"
+    !access?.masterId && view !== "records" && c.req.query("details") === "1"
       ? await tailoringListDetails(rows.map(({ id }) => id), hasMasters)
       : null;
   return c.json({
-    orders: rows.map((row) => toOrder(row, named.customers, named.products, measurements)),
+    orders: rows.map((row) => {
+      const order = toOrder(row, named.customers, named.products, measurements);
+      return access?.masterId ? masterOrder(order) : order;
+    }),
     details,
     total: count ?? rows.length,
     page,
@@ -371,7 +375,8 @@ stitching.post("/", async (c) => {
 stitching.get("/:id", async (c) => {
   const order = await loadOrder(c.req.param("id"));
   if (!order) return c.json({ error: "Order not found." }, 404);
-  return c.json({ order });
+  const access = await loadStaffAccess(c.get("userId"));
+  return c.json({ order: access?.masterId ? masterOrder(order) : order });
 });
 
 stitching.patch("/:id/status", async (c) => {
@@ -393,7 +398,7 @@ stitching.patch("/:id/status", async (c) => {
   if (!data) return c.json({ error: "Order not found." }, 404);
   const order = await loadOrder(data.id);
   if (!order) return c.json({ error: "Could not load the order." }, 500);
-  return c.json({ order });
+  return c.json({ order: access?.masterId ? masterOrder(order) : order });
 });
 
 stitching.patch("/:id", async (c) => {
