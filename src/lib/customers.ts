@@ -41,6 +41,8 @@ export type CustomerBill = {
   status: string;
   total: number;
   collected: number;
+  returnCredit: number;
+  refundDue: number;
   balance: number;
   lines: CustomerBillLine[];
   payments: CustomerPayment[];

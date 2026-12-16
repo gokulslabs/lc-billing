@@ -3,7 +3,6 @@ import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
   categoryGroupIds,
-  nextProductCode,
   productGroupSchema,
   productSchema,
   productSort,
@@ -269,7 +268,7 @@ products.get("/", async (c) => {
         : source.order("created_at", { ascending: false }).order("id", { ascending: false });
       return ranked.range(from, to).overrideTypes<ProductRow[], { merge: false }>();
     });
-    if (!loaded) return c.json({ error: "Could not load products." }, 500);
+    if (!loaded || loaded.truncated) return c.json({ error: "Could not load products." }, 500);
     const rows = loaded.rows.flatMap((row) => {
       const group = byId.get(row.group_id);
       return group ? [toProduct(row, group)] : [];
@@ -329,9 +328,7 @@ products.post("/", async (c) => {
   const group = await findGroup(parsed.data.groupId);
   if (!group) return c.json({ error: "Choose a product group." }, 400);
 
-  const code = parsed.data.code || (await generatedCode(group));
-  if (!code) return c.json({ error: "Could not create a product code." }, 500);
-  const saved = await insertProduct({ ...parsed.data, code }, group);
+  const saved = await insertProduct(parsed.data, group);
   if ("error" in saved) return c.json({ error: saved.error }, saved.status);
   invalidateCatalogueCache();
   return c.json({ product: saved.product }, 201);
@@ -408,17 +405,6 @@ async function findGroup(id: string): Promise<ProductGroup | null> {
   return toGroup(data as GroupRow, 0);
 }
 
-async function generatedCode(group: ProductGroup): Promise<string | null> {
-  const loaded = await readAll<{ code: string }>((from, to) =>
-    supabaseAdmin.from("products").select("code").order("id").range(from, to),
-  );
-  if (!loaded) return null;
-  return nextProductCode(
-    group.code,
-    loaded.rows.map((row) => row.code),
-  );
-}
-
 async function insertProduct(
   input: ProductInput,
   group: ProductGroup,
@@ -427,7 +413,8 @@ async function insertProduct(
     .from("products")
     .insert({
       group_id: input.groupId,
-      code: input.code,
+      // NULL requests allocation in the insert transaction. Without the migration it fails closed.
+      code: input.code || null,
       name: input.name,
       unit: input.unit,
       price: input.price,
@@ -436,6 +423,7 @@ async function insertProduct(
     .select("id, group_id, code, name, unit, price, size_label")
     .single();
   if (isDuplicate(error)) return { error: "That product code is already used.", status: 400 };
+  if (error?.code === "PT409") return { error: error.message, status: 400 };
   if (error || !data) return { error: "Could not save the product.", status: 500 };
   return { product: toProduct(data as ProductRow, group) };
 }

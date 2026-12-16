@@ -26,9 +26,10 @@ import {
   invoiceDiscountSchema,
   selectBills,
   PAYMENT_MODES,
-  isPendingPayment,
+  isCollection,
+  paymentTotals,
   paymentSchema,
-  paymentStatus,
+  billSettlement,
   priceLine,
   removePaymentSchema,
   returnLineSchema,
@@ -324,7 +325,7 @@ sales.get("/close", async (c) => {
   if (!/^\d{4}-\d{2}-\d{2}$/.test(date)) return c.json({ error: "Enter a valid date." }, 400);
   const { data, error } = await supabaseAdmin.rpc("shop_day_close", {
     p_day: date,
-    p_modes: PAYMENT_MODES.filter((mode) => !isPendingPayment(mode)),
+    p_modes: PAYMENT_MODES.filter(isCollection),
   });
   if (error || !data) return c.json({ error: "Could not close the day." }, 500);
   return c.json(data);
@@ -894,7 +895,7 @@ async function loadInvoices(
   };
   if (all) {
     const loaded = await readAll<InvoiceRow>((start, end) => scoped().range(start, end));
-    if (!loaded) return { error: "Could not load bills." };
+    if (!loaded || loaded.truncated) return { error: "Could not load bills." };
     return { rows: loaded.rows, total: loaded.rows.length, page };
   }
   const { from: start, to: end } = pageRange(page);
@@ -910,7 +911,8 @@ async function summarize(
   const [amounts, names] = await Promise.all([
     readIn(
       rows.map((row) => row.id),
-      (ids, start, end) => supabaseAdmin.rpc("shop_bill_amounts", { p_ids: ids }).range(start, end),
+      (ids, start, end) =>
+        supabaseAdmin.rpc("shop_bill_breakdown", { p_ids: ids }).range(start, end),
     ),
     customerNames(rows.map((row) => row.customer_id)),
   ]);
@@ -925,6 +927,7 @@ async function summarize(
         Number(money?.net ?? 0),
         Number(money?.collected ?? 0),
         Number(money?.gross ?? 0),
+        Number(money?.return_credit ?? 0),
       );
     }),
   };
@@ -967,7 +970,7 @@ async function invoiceListDetails(bills: InvoiceSummary[]): Promise<InvoiceListR
 
   const modes = new Map<string, Set<string>>();
   for (const payment of payments ?? []) {
-    if (isPendingPayment(payment.mode)) continue;
+    if (!isCollection(payment.mode)) continue;
     const used = modes.get(payment.invoice_id) ?? new Set<string>();
     used.add(payment.mode ?? "");
     modes.set(payment.invoice_id, used);
@@ -1067,14 +1070,11 @@ async function loadDetail(
   });
   const paymentRows = ((payments.data ?? []) as PaymentRow[]).map(toPayment);
   const total = round2(mapped.reduce((sum, line) => sum + line.amount, 0));
-  const collected = round2(
-    paymentRows
-      .filter((payment) => !isPendingPayment(payment.mode))
-      .reduce((sum, payment) => sum + payment.amount, 0),
-  );
+  const { collected, returnCredit } = paymentTotals(paymentRows);
+  const gross = round2(mapped.reduce((sum, line) => sum + lineAmount(line.quantity, line.rate), 0));
   return {
     invoice: {
-      ...toSummary(invoice, customer.data?.name ?? "", total, collected),
+      ...toSummary(invoice, customer.data?.name ?? "", total, collected, gross, returnCredit),
       customerPhone: customer.data?.phone ?? "",
       lines: mapped,
       payments: paymentRows,
@@ -1229,6 +1229,7 @@ function toSummary(
   total: number,
   collected: number,
   gross = total,
+  returnCredit = 0,
 ): InvoiceSummary {
   const net = round2(total);
   const full = round2(gross);
@@ -1238,13 +1239,11 @@ function toSummary(
     customerId: row.customer_id,
     customerName,
     billedOn: row.billed_on,
-    status: paymentStatus(net, round2(collected), row.status),
+    ...billSettlement(net, round2(collected), round2(returnCredit), row.status),
     remarks: row.remarks,
     gross: full,
     discount: round2(full - net),
     total: net,
-    collected: round2(collected),
-    balance: round2(net - collected),
   };
 }
 

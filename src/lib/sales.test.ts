@@ -3,6 +3,8 @@ import {
   applyGroupDiscount,
   billBook,
   billStatusLabel,
+  billSettlement,
+  paymentTotals,
   collectionProblem,
   lineAmount,
   nextBillNo,
@@ -51,6 +53,8 @@ function bill(patch: Partial<InvoiceSummary>): InvoiceSummary {
     gross: patch.gross ?? 100,
     discount: patch.discount ?? 0,
     total: patch.total ?? 100,
+    returnCredit: 0,
+    refundDue: 0,
     collected: patch.collected ?? 0,
     balance: patch.balance ?? 100,
   };
@@ -161,5 +165,34 @@ describe("collectionProblem", () => {
   it("rejects a collection above the balance", () => {
     expect(collectionProblem(100, 100.01)).toBe("Amount is more than the balance.");
     expect(collectionProblem(100, 40)).toBeNull();
+  });
+});
+
+describe("return accounting", () => {
+  it("settles a credit once without treating it or a promise as a collection", () => {
+    const { collected, returnCredit } = paymentTotals([
+      { mode: "UPI", amount: 40 },
+      { mode: "PENDING", amount: 50 },
+      { mode: "SALES RETURN", amount: 10 },
+    ]);
+    expect(billSettlement(100, collected, returnCredit, "open")).toEqual({
+      collected: 40,
+      returnCredit: 10,
+      balance: 50,
+      refundDue: 0,
+      status: "partial",
+    });
+    expect(billSettlement(50, collected, returnCredit, "partial").status).toBe("paid");
+  });
+
+  it("shows the outstanding refund after a paid return, including fractional amounts", () => {
+    expect(billSettlement(0, 90, 0, "paid")).toMatchObject({
+      collected: 90,
+      balance: 0,
+      refundDue: 90,
+    });
+    expect(billSettlement(20.15, 35.05, 0.1, "paid")).toMatchObject({ balance: 0, refundDue: 15 });
+    expect(billSettlement(-90, 0, 0, "open").refundDue).toBe(0);
+    expect(billSettlement(0, 90, 0, "cancelled").refundDue).toBe(0);
   });
 });

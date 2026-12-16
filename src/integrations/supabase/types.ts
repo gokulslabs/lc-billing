@@ -139,7 +139,7 @@ export type Database = {
           unit: string;
         };
         Insert: {
-          code: string;
+          code: string | null;
           created_at?: string;
           group_id: string;
           id?: string;
@@ -678,6 +678,20 @@ export type Database = {
           total: number;
         };
       };
+      shop_customer_duplicate: {
+        Args: { p_name: string; p_book: string; p_phone: string; p_except: string | null };
+        Returns: "phone" | "card" | null;
+      };
+      shop_bill_breakdown: {
+        Args: { p_ids: string[] };
+        Returns: {
+          invoice_id: string;
+          gross: number;
+          net: number;
+          collected: number;
+          return_credit: number;
+        }[];
+      };
       shop_bill_amounts: {
         Args: { p_ids: string[] };
         Returns: { invoice_id: string; gross: number; net: number; collected: number }[];
@@ -690,6 +704,8 @@ export type Database = {
           billed: number;
           collected: number;
           due: number;
+          returnCredit: number;
+          refundDue: number;
           pending: number;
           unpaid: number;
           modes: { mode: string; amount: number }[];
