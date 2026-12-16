@@ -258,6 +258,15 @@ export const replaceInvoiceLineSchema = invoiceLineSchema.extend({
   expectedAmount: z.number().nonnegative(),
 });
 
+export const editInvoiceLinePriceSchema = z.object({
+  rate: z.number().min(0).max(9_999_999),
+  discount: z.number().min(0).max(9_999_999_999),
+  expectedQuantity: z.number().positive(),
+  expectedRate: z.number().nonnegative(),
+  expectedAmount: z.number().nonnegative(),
+  idempotencyKey: z.string().trim().min(8).max(80),
+});
+
 export const returnLineSchema = z.object({
   quantity: z.number().positive("Enter a quantity.").max(999_999, "Quantity is too large."),
   idempotencyKey: z.string().trim().min(8).max(80).optional(),

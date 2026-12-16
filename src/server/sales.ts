@@ -35,6 +35,7 @@ import {
   returnLineSchema,
   returnQuantity,
   replaceInvoiceLineSchema,
+  editInvoiceLinePriceSchema,
   shopToday,
   zodMessage,
   type InvoiceDetail,
@@ -633,6 +634,30 @@ sales.post("/:id/lines", async (c) => {
   const savedLine = detail.invoice.lines.find((line) => line.id === lineId);
   if (!savedLine) return c.json({ error: "The saved line could not be loaded." }, 500);
   return c.json({ invoice: detail.invoice, line: savedLine }, 201);
+});
+
+sales.post("/:id/lines/:lineId/price", async (c) => {
+  const ids = z.object({ id: z.uuid(), lineId: z.uuid() }).safeParse(c.req.param());
+  if (!ids.success) return c.json({ error: "Choose an invoice item." }, 400);
+  const parsed = editInvoiceLinePriceSchema.safeParse(await readJson(c));
+  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
+  const { rate, discount, expectedQuantity, expectedRate, expectedAmount, idempotencyKey } = parsed.data;
+  const { data, error } = await supabaseAdmin.rpc("shop_edit_invoice_line_price", {
+    p_key: idempotencyKey,
+    p_hash: requestHash([ids.data.id, ids.data.lineId, JSON.stringify(parsed.data)]),
+    p_actor: c.get("userId"),
+    p_invoice_id: ids.data.id,
+    p_line_id: ids.data.lineId,
+    p_expected_quantity: expectedQuantity,
+    p_expected_rate: expectedRate,
+    p_expected_amount: expectedAmount,
+    p_rate: rate,
+    p_discount: discount,
+  });
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
+  if (missingOperation(error)) return c.json({ error: "The invoice editing database update is required." }, 503);
+  if (error || !data) return c.json({ error: "Could not confirm the price change. Retry the same details." }, 500);
+  return c.json({ lineId: data });
 });
 
 sales.post("/:id/lines/:lineId/replace", async (c) => {

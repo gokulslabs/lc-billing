@@ -906,6 +906,7 @@ function BillScreen({
     customerId: string;
   } | null>(null);
   const [replacementPending, setReplacementPending] = useState(false);
+  const [priceEdit, setPriceEdit] = useState<InvoiceDetail["lines"][number] | null>(null);
   const receiptFrame = useRef<HTMLIFrameElement>(null);
   const bill = useQuery({
     queryKey: ["invoice", id],
@@ -1011,6 +1012,22 @@ function BillScreen({
               <TableCell>{formatRupees(line.amount)}</TableCell>
               {canReturn ? (
                 <TableCell className="text-right">
+                  {editable &&
+                    !newEntry &&
+                    invoice.status !== "draft" &&
+                    line.stockLinked &&
+                    !isUnrecordedName(invoice.customerName) && (
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        className="mb-2"
+                        aria-label={`Edit price for ${line.inventoryNo}`}
+                        onClick={() => setPriceEdit(line)}
+                      >
+                        Edit price
+                      </Button>
+                    )}
                   {editable &&
                     !newEntry &&
                     invoice.status !== "draft" &&
@@ -1351,6 +1368,25 @@ function BillScreen({
           ) : null}
         </div>
       ) : null}
+      {priceEdit && (
+        <Dialog open onOpenChange={(open) => { if (!open) setPriceEdit(null); }}>
+          <DialogContent className="sm:max-w-md">
+            <DialogHeader>
+              <DialogTitle>Edit price for {priceEdit.inventoryNo}</DialogTitle>
+              <DialogDescription>Change the rate or discount for this item. Quantity stays the same.</DialogDescription>
+            </DialogHeader>
+            <InvoiceLinePriceForm
+              invoiceId={id}
+              line={priceEdit}
+              onSaved={() => {
+                setPriceEdit(null);
+                refresh();
+                void queryClient.invalidateQueries({ queryKey: ["invoice-preview"] });
+              }}
+            />
+          </DialogContent>
+        </Dialog>
+      )}
       {replacement && (
         <Dialog
           open
@@ -1500,6 +1536,59 @@ function PostedInvoiceTailoring({
         />
       )}
     </div>
+  );
+}
+
+function InvoiceLinePriceForm({
+  invoiceId,
+  line,
+  onSaved,
+}: {
+  invoiceId: string;
+  line: InvoiceDetail["lines"][number];
+  onSaved: () => void;
+}) {
+  const [rate, setRate] = useState(String(line.rate));
+  const [discount, setDiscount] = useState(String(line.discount));
+  const formId = useId();
+  useUnsavedWork(formId, rate !== String(line.rate) || discount !== String(line.discount));
+  const gross = lineAmount(line.quantity, Number(rate) || 0);
+  const valid = rate.trim() !== "" && discount.trim() !== "" &&
+    Number.isFinite(Number(rate)) && Number(rate) >= 0 &&
+    Number.isFinite(Number(discount)) && Number(discount) >= 0 && Number(discount) <= gross;
+  const save = useMutation({
+    mutationFn: async () => {
+      if (!valid) throw new Error("Enter a valid rate and discount.");
+      const details = {
+        rate: Number(rate), discount: Number(discount),
+        expectedQuantity: line.quantity, expectedRate: line.rate, expectedAmount: line.amount,
+      };
+      const payload = JSON.stringify({ invoiceId, lineId: line.id, ...details });
+      await apiFetch(`/api/invoices/${invoiceId}/lines/${line.id}/price`, {
+        method: "POST",
+        body: JSON.stringify({ ...details, idempotencyKey: operationId(payload) }),
+      });
+      completeOperation(payload);
+    },
+    onSuccess: () => { toast.success("Item price saved."); onSaved(); },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  return (
+    <form className="space-y-4" onSubmit={(event) => { event.preventDefault(); save.mutate(); }}>
+      <p className="text-sm text-muted-foreground">{line.productName} · Quantity {line.quantity}</p>
+      <Field label="Rate (₹)" id="edit-line-rate">
+        <Input id="edit-line-rate" type="number" min="0" max="9999999" step="0.01"
+          value={rate} onChange={(event) => setRate(event.target.value)} required disabled={save.isPending} />
+      </Field>
+      <Field label="Item discount (₹)" id="edit-line-discount">
+        <Input id="edit-line-discount" type="number" min="0" max={gross} step="0.01"
+          value={discount} onChange={(event) => setDiscount(event.target.value)} required disabled={save.isPending} />
+      </Field>
+      <p className="text-sm">Item total {formatRupees(Math.max(0, gross - (Number(discount) || 0)))}</p>
+      <Button type="submit" disabled={!valid || save.isPending}>
+        {save.isPending ? "Saving…" : "Save price"}
+      </Button>
+    </form>
   );
 }
 

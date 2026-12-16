@@ -537,6 +537,30 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     ]);
   });
 
+  it("edits one line price without moving stock and protects settled amounts", async () => {
+    const [group] = await sql<{ id: string }[]>`insert into product_groups(code,name) values ('PRICEQA','Price test') returning id`;
+    const [product] = await sql<{ id: string }[]>`
+      insert into products(code,name,group_id,unit,price) values ('PRICEQA-1','Price piece',${group!.id},'NO',200) returning id`;
+    const [stock] = await sql<{ id: string }[]>`
+      insert into inventory_items(product_id,inventory_no,quantity,status) values (${product!.id},'IN9850031',0,'sold') returning id`;
+    const [buyer] = await sql<{ id: string }[]>`insert into customers(name) values ('Price buyer') returning id`;
+    const [bill] = await sql<{ id: string }[]>`insert into invoices(customer_id,status) values (${buyer!.id},'paid') returning id`;
+    const [line] = await sql<{ id: string }[]>`
+      insert into invoice_lines(invoice_id,inventory_item_id,product_id,inventory_no,quantity,rate,amount)
+      values (${bill!.id},${stock!.id},${product!.id},'IN9850031',1,200,150) returning id`;
+    await sql`insert into payments(invoice_id,amount,mode) values (${bill!.id},150,'CASH')`;
+    const edit = (key: string, discount: number) => sql`
+      select shop_edit_invoice_line_price(${key},${key},null,${bill!.id},${line!.id},1,200,150,220,${discount})`;
+    await expect(edit("price-too-low", 80)).rejects.toThrow(/less than the amount already settled/);
+    const saved = await edit("price-correct", 60);
+    expect(await edit("price-correct", 60)).toEqual(saved);
+    expect(await sql`select inventory_no,quantity::int,rate::int,amount::int from invoice_lines where id=${line!.id}`)
+      .toEqual([{ inventory_no: "IN9850031", quantity: 1, rate: 220, amount: 160 }]);
+    expect(await sql`select quantity::int,status from inventory_items where id=${stock!.id}`)
+      .toEqual([{ quantity: 0, status: "sold" }]);
+    expect(await sql`select id from invoice_item_returns where invoice_id=${bill!.id}`).toHaveLength(0);
+  });
+
   it("replaces stock in one transaction and rolls back a replacement below collected payments", async () => {
     const [group] = await sql<{ id: string }[]>`
       insert into product_groups (code, name) values ('SWAP', 'Replacement test') returning id

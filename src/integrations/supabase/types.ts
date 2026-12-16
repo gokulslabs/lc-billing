@@ -716,6 +716,21 @@ export type Database = {
         Returns:
           "ok" | "not_found" | "cancelled" | "no_lines" | "invalid_discount" | "below_collected";
       };
+      shop_edit_invoice_line_price: {
+        Args: {
+          p_key: string;
+          p_hash: string;
+          p_actor: string;
+          p_invoice_id: string;
+          p_line_id: string;
+          p_expected_quantity: number;
+          p_expected_rate: number;
+          p_expected_amount: number;
+          p_rate: number;
+          p_discount: number;
+        };
+        Returns: string;
+      };
       shop_remove_invoice_payment: {
         Args: { p_invoice_id: string; p_payment_id: string; p_today: string; p_reason: string };
         Returns: "ok" | "not_found" | "cancelled" | "payment_not_found" | "older_payment";
