@@ -22,6 +22,7 @@ import { denyUnlessAdmin, requireShop } from "@/server/guard";
 import { readAll, readIn } from "@/server/read-all";
 import { tailoringOrderValues } from "@/server/tailoring-order-values";
 import { loadGarmentSettings } from "@/server/settings";
+import { loadStaffAccess, staffDb } from "@/server/staff-access";
 
 type Env = { Variables: { userId: string } };
 
@@ -32,6 +33,7 @@ type OrderRow = {
   stitching_product_id: string | null;
   bag_no: string | null;
   manual_bill_no?: string | null;
+  master_id?: string | null;
   ordered_on: string;
   delivery_on: string | null;
   status: string;
@@ -58,6 +60,13 @@ async function tailoringBillNumbersAvailable() {
   if (!error) return true;
   if (error.code === "42703" || error.code === "PGRST204") return false;
   throw new Error("Could not check tailoring bill numbers.");
+}
+
+async function tailoringMastersAvailable() {
+  const { error } = await staffDb.from("tailoring_masters").select("id").limit(0);
+  if (!error) return true;
+  if (["42P01", "PGRST205"].includes(error.code)) return false;
+  throw new Error("Could not check tailoring masters.");
 }
 
 export async function tailoringRecordsAvailable() {
@@ -95,18 +104,11 @@ stitching.get("/products", async (c) => {
 });
 
 stitching.get("/tailors", async (c) => {
-  const list = () =>
-    supabaseAdmin
-      .from("employees")
-      .select("id, full_name")
-      .eq("department", "TAILORING")
-      .order("full_name");
-  const active = await list().is("archived_at", null);
-  const { data, error } = active.error?.code === "42703" ? await list() : active;
-  if (error) return c.json({ error: "Could not load tailors." }, 500);
-  return c.json({ tailors: data.map(({ id, full_name }) => ({ id, name: full_name })) });
+  const { data: masters, error: masterError } = await staffDb.from("tailoring_masters")
+    .select("id,name").eq("active", true).order("name");
+  if (masterError) return c.json({ error: "Apply the master access database update first." }, 503);
+  return c.json({ tailors: masters });
 });
-
 stitching.get("/billable", async (c) => {
   const customer = z.uuid().safeParse(c.req.query("customerId"));
   if (!customer.success) return c.json({ error: "Choose a customer." }, 400);
@@ -136,6 +138,7 @@ stitching.get("/", async (c) => {
     const denied = await denyUnlessAdmin(c);
     if (denied) return denied;
   }
+  const access = await loadStaffAccess(c.get("userId"));
   const q = (c.req.query("q") ?? "").trim().slice(0, 80);
   const status = (c.req.query("status") ?? "").trim();
   const due = c.req.query("due") ?? "";
@@ -165,6 +168,7 @@ stitching.get("/", async (c) => {
   const page = readPage(c.req.query("page"));
   if (q && !safe) return c.json({ orders: [], total: 0, page });
   const hasRecords = (scoped || exporting) && (await tailoringRecordsAvailable());
+  const hasMasters = hasRecords && (await tailoringMastersAvailable());
   const hasBillNumbers = hasRecords && (await tailoringBillNumbersAvailable());
   if (view === "orders" && !hasRecords) return c.json({ orders: [], total: 0, page });
   const namedGarments = safe
@@ -182,12 +186,13 @@ stitching.get("/", async (c) => {
   const customerIds = ((namedCustomers.data ?? []) as { id: string }[]).map((row) => row.id);
   const today = shopToday();
   const fields = hasRecords
-    ? `${orderFields},${detailFields}${hasBillNumbers ? ",manual_bill_no" : ""}${view === "orders" ? ",assigned_tailor:employees!stitching_orders_tailor_id_fkey(full_name)" : ""}`
+    ? `${orderFields},${detailFields}${hasMasters ? ",master_id" : ""}${hasBillNumbers ? ",manual_bill_no" : ""}${view === "orders" ? ",assigned_tailor:employees!stitching_orders_tailor_id_fkey(full_name)" : ""}`
     : orderFields;
   const ordersQuery = () => {
     const ranked = supabaseAdmin
       .from("stitching_orders")
       .select(sortRelation ? `${fields},${sortRelation}(name)` : fields, { count: "exact" });
+    if (access?.masterId) ranked.filter("master_id", "eq", access.masterId);
     if (scoped && hasRecords) ranked.eq("customer_record", view === "records");
     const matched =
       due === "today"
@@ -269,7 +274,7 @@ stitching.get("/", async (c) => {
   const measurements = new Map<string, StitchingMeasurement[]>();
   const details =
     view !== "records" && c.req.query("details") === "1"
-      ? await tailoringListDetails(rows.map(({ id }) => id))
+      ? await tailoringListDetails(rows.map(({ id }) => id), hasMasters)
       : null;
   return c.json({
     orders: rows.map((row) => toOrder(row, named.customers, named.products, measurements)),
@@ -281,10 +286,12 @@ stitching.get("/", async (c) => {
 
 async function tailoringListDetails(
   ids: string[],
+  hasMasters: boolean,
 ): Promise<Record<string, TailoringListDetails> | null> {
   if (!ids.length) return {};
   const [orders, lines] = await Promise.all([
-    supabaseAdmin.from("stitching_orders").select("id,tailor_id,checkout_billable").in("id", ids),
+    supabaseAdmin.from("stitching_orders").select(`id,tailor_id,checkout_billable${hasMasters ? ",master_id" : ""}`).in("id", ids)
+      .overrideTypes<{ id: string; tailor_id: string | null; checkout_billable: boolean; master_id?: string | null }[], { merge: false }>(),
     readIn<{ invoice_id: string; stitching_order_id: string | null }>(ids, (chunk, from, to) =>
       supabaseAdmin
         .from("invoice_lines")
@@ -315,6 +322,12 @@ async function tailoringListDetails(
     ),
   ]);
   if (staff.error || !bills) return null;
+  const masterIds = [...new Set(orders.data.flatMap((o) => o.master_id ? [o.master_id] : []))];
+  const masters = masterIds.length
+    ? await staffDb.from("tailoring_masters").select("id,name").in("id", masterIds)
+    : { data: [], error: null };
+  if (masters.error) return null;
+  const masterNames = new Map((masters.data ?? []).map((m) => [m.id, m.name]));
   const names = new Map(staff.data.map(({ id, full_name }) => [id, full_name]));
   const byBill = new Map(bills.map(({ id, bill_no }) => [id, { id, billNo: bill_no }]));
   const byOrder = new Map(
@@ -327,7 +340,7 @@ async function tailoringListDetails(
     orders.data.map((order) => [
       order.id,
       {
-        tailorName: names.get(order.tailor_id ?? "") ?? null,
+        tailorName: masterNames.get(order.master_id ?? "") ?? names.get(order.tailor_id ?? "") ?? null,
         billingEnabled: order.checkout_billable,
         bill: byOrder.get(order.id) ?? null,
       },
@@ -366,10 +379,13 @@ stitching.patch("/:id/status", async (c) => {
     return c.json({ error: "This preview has customer tailoring records only." }, 409);
   const parsed = stitchingStatusSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
-  const { data, error } = await supabaseAdmin
+  const access = await loadStaffAccess(c.get("userId"));
+  const update = supabaseAdmin
     .from("stitching_orders")
     .update({ status: parsed.data.status })
-    .eq("id", c.req.param("id"))
+    .eq("id", c.req.param("id"));
+  if (access?.masterId) update.filter("master_id", "eq", access.masterId).eq("customer_record", false);
+  const { data, error } = await update
     .select("id")
     .maybeSingle();
   if (error?.code === "PT409") return c.json({ error: error.message }, 409);
@@ -446,9 +462,10 @@ async function readOrder(c: { req: { json: () => Promise<unknown> } }): Promise<
 async function loadOrder(id: string): Promise<StitchingOrder | null> {
   const available = await tailoringRecordsAvailable();
   const billNumbers = available && (await tailoringBillNumbersAvailable());
+  const masters = available && (await tailoringMastersAvailable());
   const { data, error } = await supabaseAdmin
     .from("stitching_orders")
-    .select(available ? `${orderFields},${detailFields}${billNumbers ? ",manual_bill_no" : ""}` : orderFields)
+    .select(available ? `${orderFields},${detailFields}${billNumbers ? ",manual_bill_no" : ""}${masters ? ",master_id" : ""}` : orderFields)
     .eq("id", id)
     .maybeSingle()
     .overrideTypes<OrderRow, { merge: false }>();
@@ -528,8 +545,11 @@ async function loadMeasurements(
   return grouped;
 }
 
-function saveOrder(request: ReturnType<typeof stitchingSaveArgs>) {
-  return supabaseAdmin.rpc("shop_save_tailoring_order", request);
+async function saveOrder(request: ReturnType<typeof stitchingSaveArgs>) {
+  const result = !("master_id" in request.p_order)
+    ? await supabaseAdmin.rpc("shop_save_tailoring_order", request)
+    : await staffDb.rpc("shop_save_tailoring_with_master", request);
+  return { data: typeof result.data === "string" ? result.data : null, error: result.error };
 }
 
 function stitchingSaveArgs(
@@ -565,6 +585,7 @@ function toOrder(
     productName: row.stitching_product_id ? (products.get(row.stitching_product_id) ?? "") : "",
     bagNo: row.bag_no,
     billNo: row.manual_bill_no ?? null,
+    masterId: row.master_id ?? null,
     orderedOn: row.ordered_on,
     deliveryOn: row.delivery_on,
     status: isStatus(row.status) ? row.status : "PENDING",

@@ -3,6 +3,7 @@ import {
   createFileRoute,
   Link,
   Outlet,
+  Navigate,
   redirect,
   useLocation,
   useNavigate,
@@ -20,6 +21,7 @@ import {
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
+import { useStaffAccess } from "@/hooks/use-staff-access";
 import { useIdleLogout } from "@/hooks/use-idle-logout";
 import { clearActivity, idleWarningText } from "@/lib/idle";
 import { MODULE_GROUPS, MODULES, NESTED_MODULES } from "@/lib/modules";
@@ -65,6 +67,7 @@ export const Route = createFileRoute("/_authenticated/admin")({
 function AuthenticatedLayout() {
   const pathname = useLocation({ select: (location) => location.pathname });
   const { user } = useAuth();
+  const staffAccess = useStaffAccess();
   const navigate = useNavigate();
   const queryClient = useQueryClient();
   const signingOut = useRef(false);
@@ -114,7 +117,7 @@ function AuthenticatedLayout() {
 
   const idle = useIdleLogout(Boolean(user), signOut);
 
-  if (isLoading || !user) {
+  if (isLoading || !user || staffAccess.isLoading) {
     return (
       <div className="flex min-h-screen items-center justify-center text-muted-foreground">
         Loading…
@@ -126,7 +129,7 @@ function AuthenticatedLayout() {
     <IdleWarning unsaved={idle.unsaved} onStay={idle.stay} />
   ) : null;
 
-  if (!roles || roles.length === 0) {
+  if (!roles || roles.length === 0 || !staffAccess.data || (!staffAccess.data.isAdmin && !staffAccess.data.moduleKeys.length)) {
     return (
       <main className="flex min-h-screen items-center justify-center bg-[image:var(--gradient-soft)] px-4">
         <div className="max-w-md rounded-3xl border border-border bg-card p-8 text-center shadow-[var(--shadow-soft)]">
@@ -153,11 +156,17 @@ function AuthenticatedLayout() {
   }
 
   const isAdmin = roles.includes("admin");
-  const roleLabel = isAdmin ? "Admin" : "Staff";
+  const allowed = staffAccess.data.moduleKeys;
+  const current = MODULES.find(({ to }) => to && (pathname === to || pathname.startsWith(to + "/")));
+  if (!isAdmin && (!current || !allowed.includes(current.key as (typeof allowed)[number]))) {
+    const first = MODULES.find(({ key, to }) => to && allowed.includes(key as (typeof allowed)[number]));
+    if (first?.to) return <Navigate to={first.to} replace />;
+  }
+  const roleLabel = isAdmin ? "Admin" : roles.includes("master") ? "Master" : "Staff";
   const visibleGroups = MODULE_GROUPS.map(({ title, keys }) => ({
     title,
-    keys: keys.filter((key) => isAdmin || !["employees", "attendance", "whatsapp"].includes(key)),
-  }));
+    keys: keys.filter((key) => isAdmin || allowed.includes(key as (typeof allowed)[number])),
+  })).filter(({ keys }) => keys.length > 0);
   const accountName = profile?.full_name?.trim() || roleLabel;
   const initials = accountName
     .split(/\s+/)

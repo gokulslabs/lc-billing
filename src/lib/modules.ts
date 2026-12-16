@@ -135,7 +135,7 @@ export const MODULES: AppModule[] = [
 
 export const MODULE_GROUPS = [
   { title: "Daily work", keys: ["dashboard", "sales", "customers", "stitching", "expenses"] },
-  { title: "Catalogue", keys: ["products", "inventory", "settings"] },
+  { title: "Catalogue", keys: ["products", "inventory", "stock-verification", "settings"] },
   { title: "Management", keys: ["reports", "attendance", "employees", "whatsapp"] },
 ];
 

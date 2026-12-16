@@ -54,6 +54,28 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     await sql.end();
   });
 
+  it("limits master accounts to assigned orders and selected modules", async () => {
+    await sql.begin(async (tx) => {
+      await tx.unsafe("insert into auth.users(id,email,raw_user_meta_data) values ('11111111-1111-4111-8111-111111111111','qa-master@example.test','{\"account_type\":\"customer\"}')");
+      await tx.unsafe("insert into employees(id,full_name,email,department) values ('11111111-1111-4111-8111-111111111111','QA Master','qa-master@example.test','TAILORING')");
+      await tx.unsafe("insert into user_roles(user_id,role) values ('11111111-1111-4111-8111-111111111111','master')");
+      await tx.unsafe("insert into staff_module_access(user_id,module_keys,master_id) select '11111111-1111-4111-8111-111111111111',array['stitching'],id from tailoring_masters where name='Adil'");
+      await tx.unsafe("insert into customers(id,name) values ('22222222-2222-4222-8222-222222222222','QA master customer')");
+      await tx.unsafe("insert into stitching_orders(customer_id,order_no,master_id) select '22222222-2222-4222-8222-222222222222','QA-MASTER-' || name,id from tailoring_masters where name in ('Adil','Imran')");
+      const checks = await tx.unsafe("select shop_can_read_module('11111111-1111-4111-8111-111111111111','stitching') as stitching, shop_can_read_module('11111111-1111-4111-8111-111111111111','sales') as sales");
+      expect(checks[0]).toEqual({ stitching: true, sales: false });
+      await tx.unsafe("create or replace function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('request.jwt.claim.sub',true),'')::uuid $$");
+      await tx.unsafe("grant usage on schema auth to authenticated");
+      await tx.unsafe("grant usage on schema public to authenticated");
+      await tx.unsafe("grant select on stitching_orders to authenticated");
+      await tx.unsafe("select set_config('request.jwt.claim.sub','11111111-1111-4111-8111-111111111111',true)");
+      await tx.unsafe("set local role authenticated");
+      const visible = await tx.unsafe("select order_no from stitching_orders where order_no like 'QA-MASTER-%'");
+      expect(visible).toEqual([{ order_no: "QA-MASTER-Adil" }]);
+      await tx.unsafe("reset role");
+    });
+  });
+
   it("reserves inventory numbers after deletion and renumbering and skips historical ranges", async () => {
     const [group] = await sql<{ id: string }[]>`
       insert into product_groups (code, name) values ('QAR', 'Reservation tests') returning id

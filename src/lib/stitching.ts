@@ -38,6 +38,7 @@ export type StitchingOrder = {
   productName: string;
   bagNo: string | null;
   billNo?: string | null;
+  masterId?: string | null;
   orderedOn: string;
   deliveryOn: string | null;
   status: StitchingStatus;
@@ -82,6 +83,7 @@ export const stitchingOrderSchema = z.object({
   description: z.enum(STITCHING_DESCRIPTIONS).nullable().optional(),
   processes: z.array(z.string().trim().min(1).max(40)).max(100).optional(),
   tailorId: z.string().uuid().nullable().optional(),
+  masterId: z.string().uuid().nullable().optional(),
   wearer: z.string().trim().max(80).nullable().optional(),
   category: z.enum(TAILORING_CATEGORIES).nullable().optional(),
   design: z.string().trim().max(160).nullable().optional(),

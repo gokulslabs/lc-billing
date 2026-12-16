@@ -1020,7 +1020,7 @@ export type Database = {
         Args: {
           actor: string;
           member: string;
-          next_role: "admin" | "staff" | null;
+          next_role: "admin" | "staff" | "master" | null;
           access_action: string | null;
         };
         Returns: undefined;
@@ -1034,7 +1034,7 @@ export type Database = {
       };
     };
     Enums: {
-      app_role: "admin" | "staff";
+      app_role: "admin" | "staff" | "master";
     };
     CompositeTypes: {
       [_ in never]: never;
@@ -1156,7 +1156,7 @@ export type CompositeTypes<
 export const Constants = {
   public: {
     Enums: {
-      app_role: ["admin", "staff"],
+      app_role: ["admin", "staff", "master"],
     },
   },
 } as const;

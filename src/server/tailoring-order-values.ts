@@ -8,6 +8,7 @@ export function tailoringOrderValues(
     stitching_product_id: input.productId,
     bag_no: blankToNull(input.bagNo),
     ...(input.billNo !== undefined ? { manual_bill_no: blankToNull(input.billNo) } : {}),
+    ...(input.masterId !== undefined ? { master_id: input.masterId } : {}),
     ordered_on: input.orderedOn,
     delivery_on: input.deliveryOn || null,
     status: input.status,

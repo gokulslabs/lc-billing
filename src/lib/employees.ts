@@ -2,7 +2,7 @@ import { z } from "zod";
 
 export const DEPARTMENTS = ["ADMIN", "SALES", "STORES", "TAILORING", "MASTERS", "HO"] as const;
 export const GENDERS = ["MALE", "FEMALE"] as const;
-export const APP_ROLES = ["admin", "staff"] as const;
+export const APP_ROLES = ["admin", "staff", "master"] as const;
 
 export type Department = (typeof DEPARTMENTS)[number];
 export type Gender = (typeof GENDERS)[number];
@@ -49,7 +49,7 @@ export function genderLabel(code: string | null): string {
 }
 
 export function roleLabel(role: AppRole): string {
-  return role === "admin" ? "Admin" : "Staff";
+  return role === "admin" ? "Admin" : role === "master" ? "Master" : "Staff";
 }
 
 const optionalText = (max: number) => z.string().trim().max(max);

@@ -1,15 +1,18 @@
 import { Hono } from "hono";
 import { z } from "zod";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { denyUnlessAdmin } from "@/server/guard";
+import { loadStaffAccess } from "@/server/staff-access";
 import { readAll } from "@/server/read-all";
 
 type Env = { Variables: { userId: string } };
 
 const management = new Hono<Env>();
 management.use("*", async (c, next) => {
-  const denied = await denyUnlessAdmin(c, "Only an admin can manage this workspace.");
-  return denied ?? next();
+  const access = await loadStaffAccess(c.get("userId"));
+  const module = c.req.path.includes("/campaigns") ? "whatsapp" : "attendance";
+  if (!access || (!access.isAdmin && (access.masterId || !access.moduleKeys.includes(module))))
+    return c.json({ error: "Access denied." }, 403);
+  return next();
 });
 
 const monthSchema = z.string().regex(/^20\d{2}-(0[1-9]|1[0-2])$/);

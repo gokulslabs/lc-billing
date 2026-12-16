@@ -11,6 +11,11 @@ vi.mock("@/server/guard", () => ({
   denyUnlessAdmin: vi.fn(),
 }));
 
+vi.mock("@/server/staff-access", () => ({
+  loadStaffAccess: async () => ({ isAdmin: true, masterId: null, moduleKeys: [] }),
+  staffDb: { from },
+}));
+
 import { settingsRoutes } from "./settings";
 import { stitchingRoutes } from "./stitching";
 
@@ -97,6 +102,7 @@ describe("stitching garment options API", () => {
     });
     from.mockImplementation((table: string) => {
       if (table === "stitching_orders") return order;
+      if (table === "tailoring_masters") return query({ data: [], error: null });
       if (table === "customers")
         return query({
           data: [{ id: "customer-1", name: "Sample Customer", phone: null }],

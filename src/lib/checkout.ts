@@ -23,7 +23,7 @@ const checkoutLine = z.object({
 });
 
 export const checkoutTailoringSchema = stitchingOrderSchema
-  .omit({ customerId: true, orderedOn: true, status: true, billNo: true })
+  .omit({ customerId: true, orderedOn: true, status: true, billNo: true, masterId: true })
   .extend({
     deliveryOn: z.iso.date({ error: "Choose a due date." }),
     amount: money,

@@ -12,6 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { apiFetch } from "@/lib/api";
+import { useStaffAccess } from "@/hooks/use-staff-access";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { useUnsavedWork } from "@/hooks/use-unsaved-work";
 import { unsavedWork } from "@/lib/unsaved";
@@ -82,6 +83,7 @@ export const Route = createFileRoute("/_authenticated/admin/stitching")({
 });
 
 function StitchingPage() {
+  const masterOnly = Boolean(useStaffAccess().data?.masterId);
   const [orderId, setOrderId] = useState<string | "new" | null>(() =>
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("order") : null,
   );
@@ -109,11 +111,11 @@ function StitchingPage() {
     setInitialCustomerId(null);
     setOrderId(null);
   }
-  const screen = orderId && (
+  const screen = orderId && !(masterOnly && orderId === "new") && (
     <OrderScreen
       key={orderId}
       id={orderId === "new" ? null : orderId}
-      readOnly={readOnly}
+      readOnly={readOnly || masterOnly}
       initialCustomerId={orderId === "new" ? initialCustomerId : null}
       onBack={closeOrder}
       onCreated={(id) => {
@@ -156,8 +158,9 @@ function StitchingPage() {
 }
 
 function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => void }) {
+  const masterOnly = Boolean(useStaffAccess().data?.masterId);
   const [records, setRecords] = useState(
-    () => new URLSearchParams(window.location.search).get("view") === "records",
+    () => !masterOnly && new URLSearchParams(window.location.search).get("view") === "records",
   );
   const view = records ? "records" : "orders";
   const isAdmin = useIsAdmin();
@@ -179,7 +182,7 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
   }
   const deferred = useDeferredValue(q);
   const opening =
-    typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("board") : null;
+    !masterOnly && typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("board") : null;
   const [status, setStatus] = useState(
     opening === "ready"
       ? "READY"
@@ -303,7 +306,7 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {status === "board" ? null : (
+          {status === "board" || masterOnly ? null : (
             <ExportExcelButton
               filename={records ? "customer-tailoring-records" : "stitching-orders"}
               load={async () => {
@@ -355,9 +358,9 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
               }}
             />
           )}
-          <Button className="rounded-full" onClick={() => onOpen("new")}>
+          {!masterOnly && <Button className="rounded-full" onClick={() => onOpen("new")}>
             New tailoring order
-          </Button>
+          </Button>}
         </div>
       </div>
       <div className="flex flex-wrap gap-2" aria-label="Tailoring views">
@@ -369,14 +372,14 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
         >
           Orders
         </Button>
-        <Button
+        {!masterOnly && <Button
           size="sm"
           variant={records ? "default" : "outline"}
           aria-pressed={records}
           onClick={() => changeView(true)}
         >
           Customer tailoring records
-        </Button>
+        </Button>}
       </div>
       <section
         aria-labelledby="tailoring-list-heading"
@@ -536,7 +539,7 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
                       ["week", "Due this week"],
                       ["READY", "Ready for pickup"],
                       ["overdue", "Overdue"],
-                      ["board", "Board"],
+                      ...(!masterOnly ? [["board", "Board"] as const] : []),
                     ] as const
                   ).map(([key, label]) => (
                     <Button
@@ -565,7 +568,7 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
                       <SelectValue placeholder="Due soon" />
                     </SelectTrigger>
                     <SelectContent>
-                      <SelectItem value="board">Board</SelectItem>
+                      {!masterOnly && <SelectItem value="board">Board</SelectItem>}
                       <SelectItem value="overdue">Past the delivery date</SelectItem>
                       <SelectItem value="today">Due today</SelectItem>
                       <SelectItem value="week">This week</SelectItem>
@@ -677,7 +680,7 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
                       <button
                         type="button"
                         className="text-left font-medium hover:underline"
-                        onClick={() => onOpen(order.id, records)}
+                        onClick={() => onOpen(order.id, records || masterOnly)}
                       >
                         {order.productName || "Tailoring"}
                       </button>
@@ -696,7 +699,7 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
                       ) : null}
                     </TableCell>
                     <TableCell>
-                      {order.customerName ? (
+                      {order.customerName && masterOnly ? <span>{order.customerName}</span> : order.customerName ? (
                         <Link
                           to="/admin/customers/$customerId"
                           params={{ customerId: order.customerId }}
@@ -723,14 +726,16 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
                           {formatRupees(order.amount)}
                         </TableCell>
                         <TableCell>
-                          {details?.bill ? (
+                          {details?.bill && masterOnly ? (
+                            <span className="text-xs">Bill {details.bill.billNo}</span>
+                          ) : details?.bill ? (
                             <a
                               className="whitespace-nowrap rounded-md bg-emerald-500/10 px-2 py-1 text-xs font-medium hover:underline"
                               href={`/admin/sales?bill=${encodeURIComponent(details.bill.id)}`}
                             >
                               Bill {details.bill.billNo}
                             </a>
-                          ) : details?.billingEnabled && order.amount > 0 ? (
+                          ) : !masterOnly && details?.billingEnabled && order.amount > 0 ? (
                             <a
                               className="whitespace-nowrap text-sm font-medium text-primary hover:underline"
                               href={`/admin/sales?${new URLSearchParams({ view: "new", customer: order.customerId, stitching: order.orderNo })}`}
@@ -785,7 +790,7 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
                         >
                           <Eye aria-hidden />
                         </Button>
-                        {!records ? (
+                        {!records && !masterOnly ? (
                           <>
                             <Button
                               variant="ghost"
@@ -981,14 +986,14 @@ function OrderScreen({
   const billing = workflow.data?.billing;
   const tailors = useQuery({
     queryKey: ["tailor-options"],
+    enabled: !readOnly,
     queryFn: () => apiFetch<{ tailors: TailorOption[] }>("/api/stitching-orders/tailors"),
   });
   const [assignmentOverride, setAssignmentOverride] = useState<string | null | undefined>(
     undefined,
   );
-  const tailorId =
-    assignmentOverride === undefined ? (billing?.tailorId ?? null) : assignmentOverride;
   const order = existing.data?.order;
+  const tailorId = assignmentOverride === undefined ? (order?.masterId ?? null) : assignmentOverride;
   const processOptions = useQuery({
     queryKey: ["settings"],
     queryFn: () => apiFetch<{ processes: StitchingProcess[] }>("/api/settings"),
@@ -1053,7 +1058,7 @@ function OrderScreen({
         `/api/customers/${customerId}/measurement-cards`,
       ),
   });
-  const family = useFamilyMeasurements(customerId);
+  const family = useFamilyMeasurements(customerId, !readOnly);
   const availableProfiles =
     family.data?.profiles.filter((profile) => profile.productId === productId) ?? [];
   const reusable = cards.data?.cards.find(
@@ -1201,7 +1206,7 @@ function OrderScreen({
           .filter(({ label, value }) => !label || value.trim())
           .map(({ label, value }) => ({ label, value })),
         ...specification,
-        ...(assignmentOverride !== undefined ? { tailorId: assignmentOverride } : {}),
+        ...(assignmentOverride !== undefined ? { masterId: assignmentOverride } : {}),
       });
       if (id)
         return apiFetch<{ order: StitchingOrder }>(`/api/stitching-orders/${id}`, {
@@ -1212,11 +1217,6 @@ function OrderScreen({
     },
     onSuccess: (result) => {
       toast.success(id ? "Order updated." : "Order added.");
-      if (assignmentOverride !== undefined && billing) {
-        queryClient.setQueryData(["stitching-billing", id], {
-          billing: { ...billing, tailorId: assignmentOverride },
-        });
-      }
       setAssignmentOverride(undefined);
       void queryClient.invalidateQueries({ queryKey: ["stitching-orders"] });
       void queryClient.invalidateQueries({ queryKey: ["stitching-board"] });
@@ -1809,7 +1809,7 @@ function OrderScreen({
               </div>
             ) : null}
             <div className="grid gap-4 sm:grid-cols-2">
-              <Field label="Assign tailor" id="stitch-tailor">
+              <Field label="Assign Master" id="stitch-tailor">
                 <select
                   id="stitch-tailor"
                   className="block h-9 w-full rounded-md border bg-background px-2"
@@ -1819,7 +1819,7 @@ function OrderScreen({
                 >
                   <option value="">Unassigned</option>
                   {tailorId && !tailors.data?.tailors.some(({ id }) => id === tailorId) ? (
-                    <option value={tailorId}>Previously assigned tailor</option>
+                    <option value={tailorId}>Previously assigned master</option>
                   ) : null}
                   {tailors.data?.tailors.map(({ id, name }) => (
                     <option key={id} value={id}>
@@ -1829,7 +1829,7 @@ function OrderScreen({
                 </select>
                 {tailors.data?.tailors.length === 0 ? (
                   <p className="text-sm text-muted-foreground">
-                    Add someone to the Tailoring department in Team to assign orders.
+                    No active masters are available.
                   </p>
                 ) : null}
                 {tailors.error ? (
@@ -1940,6 +1940,7 @@ function TailoringDetail({
   onBack: () => void;
   printCopy: (copy: "customer" | "office") => void;
 }) {
+  const masterOnly = Boolean(useStaffAccess().data?.masterId);
   const details = [
     ["Garment", order.productName],
     ["Recorded", slashDate(order.orderedOn)],
@@ -1969,13 +1970,13 @@ function TailoringDetail({
           <h1 className="font-semibold">
             {order.customerRecord ? "Customer tailoring record" : "Tailoring order"} {order.orderNo}
           </h1>
-          <Link
+          {masterOnly ? <p className="text-sm">{order.customerName}</p> : <Link
             to="/admin/customers/$customerId"
             params={{ customerId: order.customerId }}
             className="text-sm text-primary hover:underline"
           >
             {order.customerName}
-          </Link>
+          </Link>}
         </div>
         <Button variant="outline" onClick={onBack}>
           Back to Tailoring
@@ -2013,7 +2014,7 @@ function TailoringDetail({
         <Button variant="outline" onClick={() => printCopy("office")}>
           Office copy
         </Button>
-        {order.customerRecord ? (
+        {masterOnly ? null : order.customerRecord ? (
           <Button asChild>
             <a href={`/admin/stitching?order=new&customer=${encodeURIComponent(order.customerId)}`}>
               New order for this customer

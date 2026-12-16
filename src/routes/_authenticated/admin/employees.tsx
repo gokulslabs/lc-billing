@@ -1,7 +1,9 @@
 import { useEffect, useState, type ReactNode } from "react";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { Archive, KeyRound, Pencil, Plus, Search } from "lucide-react";
+import { Archive, KeyRound, Pencil, Plus, Search, ShieldCheck } from "lucide-react";
+import { MODULES } from "@/lib/modules";
+import { DEFAULT_STAFF_MODULES, type MasterOption, type ModuleKey } from "@/lib/staff-access";
 import { useAuth } from "@/hooks/use-auth";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
@@ -89,6 +91,7 @@ function EmployeesPage() {
   const [archive, setArchive] = useState<Employee | null>(null);
   const [editor, setEditor] = useState<Employee | "new" | null>(null);
   const [passwordFor, setPasswordFor] = useState<Employee | null>(null);
+  const [accessFor, setAccessFor] = useState<Employee | null>(null);
   const [sort, setSort] = useState<{
     key: "fullName" | "email" | "mobile";
     ascending: boolean;
@@ -348,6 +351,17 @@ function EmployeesPage() {
                               type="button"
                               variant="ghost"
                               size="icon"
+                              title="Set module access"
+                              aria-label={`Set module access for ${employee.fullName}`}
+                              disabled={employee.role === "admin" || !employee.role || !employees.data?.accessAvailable}
+                              onClick={() => setAccessFor(employee)}
+                            >
+                              <ShieldCheck aria-hidden />
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
                               title="Set password"
                               aria-label={`Set password for ${employee.fullName}`}
                               onClick={() => setPasswordFor(employee)}
@@ -440,7 +454,90 @@ function EmployeesPage() {
           if (!open) setPasswordFor(null);
         }}
       />
+      <StaffModulesDialog employee={accessFor} onClose={() => setAccessFor(null)} />
     </div>
+  );
+}
+
+function StaffModulesDialog({ employee, onClose }: { employee: Employee | null; onClose: () => void }) {
+  const client = useQueryClient();
+  const [keys, setKeys] = useState<ModuleKey[]>([]);
+  const [master, setMaster] = useState("general");
+  const access = useQuery({
+    queryKey: ["employee-modules", employee?.id],
+    enabled: Boolean(employee),
+    queryFn: () => apiFetch<{
+      access: { module_keys: ModuleKey[]; master_id: string | null } | null;
+      masters: MasterOption[];
+    }>(`/api/employees/${employee!.id}/modules`),
+  });
+  useEffect(() => {
+    if (!access.data) return;
+    setKeys(access.data.access?.module_keys ?? [...DEFAULT_STAFF_MODULES]);
+    setMaster(employee?.role === "master" ? (access.data.access?.master_id ?? "unassigned") : "general");
+  }, [access.data, employee?.role]);
+  const save = useMutation({
+    mutationFn: () => apiFetch(`/api/employees/${employee!.id}/modules`, {
+      method: "PATCH",
+      body: JSON.stringify({
+        moduleKeys: employee?.role === "master" ? ["stitching"] : keys,
+        masterId: employee?.role === "master" ? master : null,
+      }),
+    }),
+    onSuccess: async () => {
+      await client.invalidateQueries({ queryKey: ["employee-modules", employee?.id] });
+      await client.invalidateQueries({ queryKey: ["my-access"] });
+      toast.success("Module access saved.");
+      onClose();
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  return (
+    <Dialog open={Boolean(employee)} onOpenChange={(open) => { if (!open) onClose(); }}>
+      <DialogContent className="max-h-[90vh] overflow-y-auto">
+        <DialogHeader>
+          <DialogTitle>Module access</DialogTitle>
+          <DialogDescription>Choose what {employee?.fullName} can access.</DialogDescription>
+        </DialogHeader>
+        {access.isPending ? <p>Loading access…</p> : access.error ? <p>{access.error.message}</p> : (
+          <div className="space-y-4">
+            <div className="space-y-2">
+              {employee?.role === "master" && <>
+                <Label>Master</Label>
+                <Select value={master} onValueChange={setMaster}>
+                  <SelectTrigger><SelectValue /></SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value="unassigned" disabled>Choose a master</SelectItem>
+                    {access.data?.masters.map((item) => (
+                      <SelectItem key={item.id} value={item.id}>{item.name}</SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </>}
+            </div>
+            {employee?.role === "master" ? (
+              <p className="text-sm text-muted-foreground">This master can see and update the status of their assigned tailoring orders only.</p>
+            ) : (
+              <div className="grid grid-cols-2 gap-3">
+                {MODULES.filter((item) => item.key !== "employees").map((item) => (
+                  <label key={item.key} className="flex items-center gap-2 text-sm">
+                    <input type="checkbox" checked={keys.includes(item.key as ModuleKey)}
+                      onChange={(event) => setKeys((previous) => event.target.checked
+                        ? [...previous, item.key as ModuleKey]
+                        : previous.filter((key) => key !== item.key))} />
+                    {item.label}
+                  </label>
+                ))}
+              </div>
+            )}
+          </div>
+        )}
+        <DialogFooter>
+          <Button variant="outline" onClick={onClose}>Cancel</Button>
+          <Button disabled={!access.data || save.isPending || (employee?.role === "master" && master === "unassigned")} onClick={() => save.mutate()}>Save access</Button>
+        </DialogFooter>
+      </DialogContent>
+    </Dialog>
   );
 }
 

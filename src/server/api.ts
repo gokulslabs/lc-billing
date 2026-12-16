@@ -16,6 +16,8 @@ import { settingsRoutes } from "@/server/settings";
 import { stitchingRoutes } from "@/server/stitching";
 import { productGroupRoutes, productRoutes } from "@/server/products";
 import { readAll } from "@/server/read-all";
+import { checkModuleRequest, loadStaffAccess, staffDb } from "@/server/staff-access";
+import { MODULE_KEYS } from "@/lib/staff-access";
 import {
   blankToNull,
   isDepartment,
@@ -60,8 +62,16 @@ api.use("/api/*", async (c, next) => {
   if (error || !data.user) return c.json({ error: "Sign in required." }, 401);
 
   c.set("userId", data.user.id);
+  const access = await loadStaffAccess(data.user.id);
+  if (!access) return c.json({ error: "You do not have access to the shop." }, 403);
+  if (c.req.path !== "/api/my-access") {
+    const denied = await checkModuleRequest(c, access);
+    if (denied) return denied;
+  }
   return next();
 });
+
+api.get("/api/my-access", async (c) => c.json(await loadStaffAccess(c.get("userId"))));
 
 const employees = new Hono<{ Variables: Variables }>();
 
@@ -123,6 +133,35 @@ employees.patch("/:id/access", async (c) => {
   if (error?.code === "PGRST202")
     return c.json({ error: "Login controls need the database update." }, 503);
   if (error) return c.json({ error: "Could not update login access." }, 500);
+  return c.json({ ok: true });
+});
+
+employees.get("/:id/modules", async (c) => {
+  const id = z.uuid().safeParse(c.req.param("id"));
+  if (!id.success) return c.json({ error: "Choose a staff member." }, 400);
+  const [profile, masters] = await Promise.all([
+    staffDb.from("staff_module_access").select("module_keys,master_id").eq("user_id", id.data).maybeSingle(),
+    staffDb.from("tailoring_masters").select("id,name").eq("active", true).order("name"),
+  ]);
+  if (profile.error || masters.error)
+    return c.json({ error: "Apply the staff access database update first." }, 503);
+  return c.json({ access: profile.data, masters: masters.data });
+});
+
+employees.patch("/:id/modules", async (c) => {
+  const id = z.uuid().safeParse(c.req.param("id"));
+  const input = z.object({
+    moduleKeys: z.array(z.enum(MODULE_KEYS)).max(MODULE_KEYS.length),
+    masterId: z.uuid().nullable(),
+  }).safeParse(await readJson(c));
+  if (!id.success || !input.success) return c.json({ error: "Choose valid staff access." }, 400);
+  const { error } = await staffDb.rpc("shop_set_staff_modules", {
+    p_actor: c.get("userId"), p_user: id.data, p_modules: input.data.moduleKeys,
+    p_master: input.data.masterId,
+  });
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
+  if (error?.code === "23505") return c.json({ error: "This master is already linked to another account." }, 409);
+  if (error) return c.json({ error: "Could not save staff access. Check whether this master is already linked." }, 500);
   return c.json({ ok: true });
 });
 
@@ -358,6 +397,13 @@ async function saveEmployee(
   });
   if (insertError) return { error: "Could not save the employee." };
 
+  if (input.role === "staff" || input.role === "master") {
+    const access = await staffDb.from("staff_module_access").insert({
+      user_id: user.id, module_keys: [], master_id: null,
+    });
+    if (access.error && !["42P01", "PGRST205"].includes(access.error.code))
+      return { error: "Could not initialize staff access." };
+  }
   const roleError = await setRole(actor, user.id, input.role);
   if (roleError) return { error: roleError };
 
