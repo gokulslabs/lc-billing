@@ -613,6 +613,7 @@ function StockDialog({
       : choices;
   const selected = listing.find((product) => product.id === productId);
 
+  const receiptKey = useRef(crypto.randomUUID());
   const save = useMutation({
     mutationFn: () => {
       const amount = Number(quantity);
@@ -624,6 +625,7 @@ function StockDialog({
       if (!item && paid === undefined) throw new Error("Enter the cost.");
       if (paid !== undefined && !Number.isFinite(paid)) throw new Error("Enter the cost.");
       const body = JSON.stringify({
+        ...(!item ? { idempotencyKey: receiptKey.current } : {}),
         productId,
         inventoryNo: item?.inventoryNo ?? "",
         quantity: amount,

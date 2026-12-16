@@ -835,6 +835,30 @@ export type Database = {
         };
         Returns: undefined;
       };
+      shop_adjust_stock: {
+        Args: {
+          p_id: string;
+          p_expected: number;
+          p_quantity: number | null;
+          p_status: string | null;
+          p_actor: string;
+        };
+        Returns: Database["public"]["Tables"]["inventory_items"]["Row"][];
+      };
+      shop_receive_stock_once: {
+        Args: {
+          p_key: string;
+          p_actor: string;
+          p_product_id: string;
+          p_number: string | null;
+          p_count: number;
+          p_quantity: number;
+          p_cost: number | null;
+          p_supplier: string | null;
+          p_bill: string | null;
+        };
+        Returns: Database["public"]["Tables"]["inventory_items"]["Row"][];
+      };
       shop_add_stock: {
         Args: {
           p_product_id: string;

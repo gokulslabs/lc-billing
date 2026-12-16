@@ -5,6 +5,7 @@ export const sharedLotInventoryNumbers = new Set([
   "IN0017463",
   "IN0017485",
   "IN0017566",
+  "IN0017567",
   "IN0017688",
   "IN0019422",
   "IN0019701",

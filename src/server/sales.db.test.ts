@@ -1354,4 +1354,39 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
       { removed: true },
     ]);
   });
+  it("receives stock once and safely sells an explicitly shared barcode in parts", async () => {
+    const [group] = await sql<
+      { id: string }[]
+    >`insert into product_groups(code,name) values ('QLT','Shared lot test') returning id`;
+    const [product] = await sql<{ id: string }[]>`
+      insert into products(code,name,group_id,unit,price) values ('QLT-1','Lot',${group!.id},'NO',10) returning id
+    `;
+    const receive = (qty: number) => sql<{ id: string }[]>`
+      select id from shop_receive_stock_once('qa-stock-retry',null,${product!.id},null,${qty},1,null,null,null)
+    `;
+    const first = await receive(2);
+    expect(first).toHaveLength(2);
+    expect((await receive(2)).map((r) => r.id).sort()).toEqual(first.map((r) => r.id).sort());
+    await expect(receive(3)).rejects.toMatchObject({ code: "PT409" });
+    const [stock] = await sql<{ id: string }[]>`
+      insert into inventory_items(product_id,inventory_no,quantity,received_quantity,status)
+      values (${product!.id},'IN0017567',30,30,'available') returning id
+    `;
+    const [customer] = await sql<
+      { id: string }[]
+    >`insert into customers(name) values ('QA buyer') returning id`;
+    const [bill] = await sql<
+      { id: string }[]
+    >`insert into invoices(customer_id,billed_on,status) values (${customer!.id},current_date,'draft') returning id`;
+    const sell = (expected: number) =>
+      sql`select shop_add_invoice_line(${bill!.id},${customer!.id},${stock!.id},${product!.id},'IN0017567',${expected},1,10,10,true)`;
+    await sell(30);
+    await sell(29);
+    await expect(sell(30)).rejects.toMatchObject({ code: "PT409" });
+    const [remaining] = await sql`select quantity from inventory_items where id = ${stock!.id}`;
+    expect(Number(remaining?.["quantity"])).toBe(28);
+    await expect(sql`select shop_adjust_stock(${stock!.id},28,31,null,null)`).rejects.toMatchObject(
+      { code: "PT409" },
+    );
+  });
 });

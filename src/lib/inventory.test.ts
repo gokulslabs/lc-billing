@@ -155,13 +155,13 @@ describe("planStockBarcodeLabels", () => {
 
   it("uses sequential saved numbers by default for an ordinary multi-piece stock record", () => {
     const plan = planStockBarcodeLabels({
-      inventoryNo: "IN0017567",
+      inventoryNo: "IN0097567",
       unit: "NO",
       groupName: "JEWELLERY",
       availableQuantity: 30,
     });
     expect(plan).toEqual({
-      numbers: expect.arrayContaining(["IN0017567", "IN0017596"]),
+      numbers: expect.arrayContaining(["IN0097567", "IN0097596"]),
       repeatsStartingNumber: false,
     });
     if ("numbers" in plan) expect(plan.numbers).toHaveLength(30);
@@ -170,19 +170,19 @@ describe("planStockBarcodeLabels", () => {
   it("keeps custom ordinary-piece counts sequential and caps them at available stock", () => {
     expect(
       planStockBarcodeLabels({
-        inventoryNo: "IN0017567",
+        inventoryNo: "IN0097567",
         unit: "NO",
         groupName: "JEWELLERY",
         availableQuantity: 30,
         requestedCount: 3,
       }),
     ).toEqual({
-      numbers: ["IN0017567", "IN0017568", "IN0017569"],
+      numbers: ["IN0097567", "IN0097568", "IN0097569"],
       repeatsStartingNumber: false,
     });
     expect(
       planStockBarcodeLabels({
-        inventoryNo: "IN0017567",
+        inventoryNo: "IN0097567",
         unit: "NO",
         groupName: "JEWELLERY",
         availableQuantity: 3,

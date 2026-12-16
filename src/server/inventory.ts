@@ -602,7 +602,11 @@ inventory.get("/", async (c) => {
 });
 
 inventory.post("/", async (c) => {
-  const parsed = stockReceiptSchema.safeParse(await readJson(c));
+  const raw = await readJson(c);
+  const key = z.object({ idempotencyKey: z.string().uuid() }).safeParse(raw);
+  if (!key.success)
+    return c.json({ error: "A valid receipt reference is required. Reload and try again." }, 400);
+  const parsed = stockReceiptSchema.safeParse(raw);
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
   const catalogue = await loadCatalogue();
   const product = catalogue?.get(parsed.data.productId);
@@ -616,28 +620,18 @@ inventory.post("/", async (c) => {
   const supplierName = parsed.data.supplierName || null;
   const supplierBillNo = parsed.data.supplierBillNo || null;
   const cost = parsed.data.cost ?? null;
-  const { data, error } = requested
-    ? await supabaseAdmin
-        .from("inventory_items")
-        .insert({
-          inventory_no: requested,
-          product_id: product.id,
-          quantity: plan.each,
-          received_quantity: plan.each,
-          status: "available",
-          supplier_name: supplierName,
-          supplier_bill_no: supplierBillNo,
-          cost,
-        })
-        .select("id, inventory_no, product_id, quantity, status")
-    : await supabaseAdmin.rpc("shop_add_stock", {
-        p_product_id: product.id,
-        p_count: plan.count,
-        p_quantity: plan.each,
-        p_cost: cost,
-        p_supplier_name: supplierName,
-        p_supplier_bill_no: supplierBillNo,
-      });
+  const { data, error } = await supabaseAdmin.rpc("shop_receive_stock_once", {
+    p_key: key.data.idempotencyKey,
+    p_actor: c.get("userId"),
+    p_product_id: product.id,
+    p_number: requested || null,
+    p_count: plan.count,
+    p_quantity: plan.each,
+    p_cost: cost,
+    p_supplier: supplierName,
+    p_bill: supplierBillNo,
+  });
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
   if (isDuplicate(error))
     return c.json({ error: "Inventory numbers changed. Check the number and try again." }, 409);
   if (error || !data?.length) return c.json({ error: "Could not add stock." }, 500);
@@ -676,33 +670,18 @@ inventory.post("/:id/verify", async (c) => {
   return c.json({ item: toItem(data as ItemRow, product) });
 });
 
-inventory.patch("/:id/stock-status", async (c) => {
-  const body = (await readJson(c)) as { status?: unknown } | null;
-  const parsed = stockStatusSchema.safeParse(body?.status);
-  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
-  const { data, error } = await supabaseAdmin
-    .from("inventory_items")
-    .update({ status: parsed.data })
-    .eq("id", c.req.param("id"))
-    .select(
-      "id, inventory_no, product_id, quantity, status, stock_verified_at, stock_verified_quantity",
-    )
-    .maybeSingle();
-  if (error) return c.json({ error: "Could not update stock status." }, 500);
-  if (!data) return c.json({ error: "Stock row not found." }, 404);
-  const catalogue = await loadCatalogue();
-  const product = catalogue?.get(data.product_id);
-  if (!product) return c.json({ error: "Could not load the product." }, 500);
-  return c.json({ item: toItem(data as ItemRow, product) });
-});
-
-inventory.patch("/:id/stock-quantity", async (c) => {
-  const parsed = stockQuantitySchema.safeParse(await readJson(c));
-  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
+async function adjustStock(
+  c: import("hono").Context<Env>,
+  quantity: number | null,
+  status: string | null,
+) {
+  const denied = await denyUnlessAdmin(c, "Only an admin can adjust stock.");
+  if (denied) return denied;
   const id = c.req.param("id");
+  if (!id) return c.json({ error: "Stock row not found." }, 404);
   const existing = await supabaseAdmin
     .from("inventory_items")
-    .select("product_id")
+    .select("quantity, product_id")
     .eq("id", id)
     .maybeSingle();
   if (existing.error) return c.json({ error: "Could not check stock." }, 500);
@@ -710,34 +689,38 @@ inventory.patch("/:id/stock-quantity", async (c) => {
   const catalogue = await loadCatalogue();
   const product = catalogue?.get(existing.data.product_id);
   if (!product) return c.json({ error: "Could not load the product." }, 500);
-  const quantityError = quantityForUnit(product.unit, parsed.data.quantity);
-  if (quantityError) return c.json({ error: quantityError }, 400);
-  const used = await lineCount(id);
-  if (used === null) return c.json({ error: "Could not check this stock row." }, 500);
-  if (used > 0)
-    return c.json(
-      { error: "This number is already on a bill. Change the quantity from the bill." },
-      400,
-    );
-  const { data, error } = await supabaseAdmin
-    .from("inventory_items")
-    .update({
-      quantity: parsed.data.quantity,
-      status: parsed.data.quantity > 0 ? "available" : "sold",
-      stock_verified_quantity: parsed.data.quantity,
-      stock_verified_at: new Date().toISOString(),
-    })
-    .eq("id", id)
-    .select(
-      "id, inventory_no, product_id, quantity, status, stock_verified_at, stock_verified_quantity",
-    )
-    .maybeSingle();
-  if (error) return c.json({ error: "Could not update stock quantity." }, 500);
-  if (!data) return c.json({ error: "Stock row not found." }, 404);
-  return c.json({ item: toItem(data as ItemRow, product) });
+  if (quantity !== null) {
+    const problem = quantityForUnit(product.unit, quantity);
+    if (problem && quantity !== 0) return c.json({ error: problem }, 400);
+  }
+  const { data, error } = await supabaseAdmin.rpc("shop_adjust_stock", {
+    p_id: id,
+    p_expected: Number(existing.data.quantity),
+    p_quantity: quantity,
+    p_status: status,
+    p_actor: c.get("userId"),
+  });
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
+  if (error || !data?.[0]) return c.json({ error: "Could not update stock." }, 500);
+  return c.json({ item: toItem(data[0] as ItemRow, product) });
+}
+
+inventory.patch("/:id/stock-status", async (c) => {
+  const body = (await readJson(c)) as { status?: unknown } | null;
+  const parsed = stockStatusSchema.safeParse(body?.status);
+  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
+  return adjustStock(c, null, parsed.data);
+});
+
+inventory.patch("/:id/stock-quantity", async (c) => {
+  const parsed = stockQuantitySchema.safeParse(await readJson(c));
+  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
+  return adjustStock(c, parsed.data.quantity, null);
 });
 
 inventory.patch("/:id", async (c) => {
+  const denied = await denyUnlessAdmin(c, "Only an admin can edit stock.");
+  if (denied) return denied;
   const parsed = inventoryUpdateSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
   const id = c.req.param("id");
@@ -795,6 +778,8 @@ inventory.patch("/:id", async (c) => {
 });
 
 inventory.delete("/:id", async (c) => {
+  const denied = await denyUnlessAdmin(c, "Only an admin can remove stock.");
+  if (denied) return denied;
   const id = c.req.param("id");
   const used = await lineCount(id);
   if (used === null) return c.json({ error: "Could not check this stock row." }, 500);
