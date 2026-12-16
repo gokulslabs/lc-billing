@@ -1,12 +1,13 @@
 import { Hono } from "hono";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
-import { isPendingPayment, paymentStatus } from "@/lib/sales";
+import { paymentTotals, billSettlement } from "@/lib/sales";
 import {
   blankToNull,
   customerSchema,
   UNRECORDED_NAME,
   zodMessage,
   type Customer,
+  type CustomerInput,
   type CustomerActivity,
   type CustomerBill,
   type CustomerOrder,
@@ -134,7 +135,7 @@ customers.get("/", async (c) => {
         : ranked;
       return filtered.range(from, to);
     });
-    if (!loaded) return c.json({ error: "Could not load customers." }, 500);
+    if (!loaded || loaded.truncated) return c.json({ error: "Could not load customers." }, 500);
     const exportRows = loaded.rows.map(toCustomer);
     const activity =
       c.req.query("activity") === "1"
@@ -204,27 +205,13 @@ async function customerActivity(
     invoice_id: string;
     net: number | string;
     collected: number | string;
+    return_credit: number | string;
   }>(
     bills.map(({ id }) => id),
-    (chunk, from, to) => supabaseAdmin.rpc("shop_bill_amounts", { p_ids: chunk }).range(from, to),
+    (chunk, from, to) => supabaseAdmin.rpc("shop_bill_breakdown", { p_ids: chunk }).range(from, to),
   );
   if (!amounts) return null;
   const totals = new Map(amounts.map((row) => [row.invoice_id, row]));
-  const returns = includeBilled
-    ? await readIn<{ invoice_id: string; amount: number | string }>(
-        bills.map(({ id }) => id),
-        (chunk, from, to) =>
-          supabaseAdmin
-            .from("payments")
-            .select("invoice_id,amount")
-            .in("invoice_id", chunk)
-            .eq("mode", "SALES RETURN")
-            .order("id")
-            .range(from, to),
-      )
-    : [];
-  if (!returns) return null;
-  const billCustomer = new Map(bills.map((bill) => [bill.id, bill.customer_id]));
   const result: Record<string, CustomerActivity> = Object.fromEntries(
     ids.map((id) => [
       id,
@@ -253,8 +240,12 @@ async function customerActivity(
     entry.purchaseDays = days.size;
     const amount = totals.get(bill.id);
     const net = Number(amount?.net ?? 0);
-    const balance = Math.round((net - Number(amount?.collected ?? 0)) * 100) / 100;
-    if (includeBilled) entry.billed += Math.round(net * 100);
+    const credit = Number(amount?.return_credit ?? 0);
+    const balance = Math.round((net - Number(amount?.collected ?? 0) - credit) * 100) / 100;
+    if (includeBilled) {
+      entry.billed += Math.round(net * 100);
+      entry.recordedReturns += Math.round(credit * 100);
+    }
     if (balance > 0.001) {
       entry.outstandingBalance += Math.round(balance * 100);
       entry.dueBillCount += 1;
@@ -263,11 +254,6 @@ async function customerActivity(
       entry.firstPurchase = bill.billed_on;
     if (!entry.lastPurchase || bill.billed_on > entry.lastPurchase)
       entry.lastPurchase = bill.billed_on;
-  }
-  for (const payment of returns) {
-    const customerId = billCustomer.get(payment.invoice_id);
-    if (customerId && result[customerId])
-      result[customerId].recordedReturns += Math.round(Number(payment.amount) * 100);
   }
   for (const order of orders) {
     const entry = result[order.customer_id];
@@ -557,13 +543,11 @@ customers.get("/:id/history", async (c) => {
 customers.post("/", async (c) => {
   const parsed = customerSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
-  const duplicate = await phoneInUse(parsed.data.phone, null);
-  if (duplicate === "error") return c.json({ error: "Could not check the phone number." }, 500);
-  if (duplicate && !parsed.data.confirmDuplicate) {
-    return c.json(
-      { error: "This phone number is already on another customer. Save again to keep both." },
-      409,
-    );
+  if (!parsed.data.confirmDuplicate) {
+    const warning = await duplicateWarning(parsed.data, null);
+    if (warning === "error")
+      return c.json({ error: "Could not check existing customer cards." }, 500);
+    if (warning) return c.json({ error: warning }, 409);
   }
   const { data, error } = await supabaseAdmin
     .from("customers")
@@ -577,13 +561,11 @@ customers.post("/", async (c) => {
 customers.patch("/:id", async (c) => {
   const parsed = customerSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
-  const duplicate = await phoneInUse(parsed.data.phone, c.req.param("id"));
-  if (duplicate === "error") return c.json({ error: "Could not check the phone number." }, 500);
-  if (duplicate && !parsed.data.confirmDuplicate) {
-    return c.json(
-      { error: "This phone number is already on another customer. Save again to keep both." },
-      409,
-    );
+  if (!parsed.data.confirmDuplicate) {
+    const warning = await duplicateWarning(parsed.data, c.req.param("id"));
+    if (warning === "error")
+      return c.json({ error: "Could not check existing customer cards." }, 500);
+    if (warning) return c.json({ error: warning }, 409);
   }
   const { data, error } = await supabaseAdmin
     .from("customers")
@@ -617,16 +599,17 @@ customers.delete("/:id", async (c) => {
   return c.json({ ok: true });
 });
 
-async function phoneInUse(phone: string, exceptId: string | null): Promise<boolean | "error"> {
-  const value = blankToNull(phone);
-  if (!value) return false;
-  const { data, error } = await supabaseAdmin
-    .from("customers")
-    .select("id")
-    .eq("phone", value)
-    .limit(5);
+async function duplicateWarning(input: CustomerInput, exceptId: string | null) {
+  const { data, error } = await supabaseAdmin.rpc("shop_customer_duplicate", {
+    p_name: input.name,
+    p_book: input.bookNo,
+    p_phone: input.phone,
+    p_except: exceptId,
+  });
   if (error) return "error";
-  return (data ?? []).some((row) => row.id !== exceptId);
+  if (!data) return null;
+  const match = data === "phone" ? "This phone number" : "This name and book number combination";
+  return `${match} is already on another customer card. Cancel to review the existing card, or choose OK to keep both.`;
 }
 
 function toRow(input: { name: string; address: string; phone: string; bookNo: string }) {
@@ -767,11 +750,10 @@ async function billDetails(rows: BillRow[]): Promise<Map<string, CustomerBill> |
     if (!bill) continue;
     const amount = round2(Number(payment.amount));
     bill.payments.push({ paidOn: payment.paid_on, amount, mode: payment.mode ?? null });
-    if (!isPendingPayment(payment.mode)) bill.collected = round2(bill.collected + amount);
   }
   for (const bill of bills.values()) {
-    bill.balance = round2(bill.total - bill.collected);
-    bill.status = paymentStatus(bill.total, bill.collected, bill.status);
+    const { collected, returnCredit } = paymentTotals(bill.payments);
+    Object.assign(bill, billSettlement(bill.total, collected, returnCredit, bill.status));
   }
   return bills;
 }
@@ -807,6 +789,8 @@ function emptyBill(row: BillRow): CustomerBill {
     status: row.status,
     total: 0,
     collected: 0,
+    returnCredit: 0,
+    refundDue: 0,
     balance: 0,
     lines: [],
     payments: [],

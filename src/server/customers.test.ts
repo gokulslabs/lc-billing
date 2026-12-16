@@ -53,6 +53,7 @@ it("counts distinct eligible bill dates and excludes measurement records from li
       invoice_id: `bill-${index}`,
       net: 1250,
       collected: 650,
+      return_credit: index === 0 ? 20 : 0,
     })),
   );
   from.mockImplementation((table: string) => {
@@ -74,7 +75,7 @@ it("counts distinct eligible bill dates and excludes measurement records from li
     throw new Error(`Unexpected table: ${table}`);
   });
   rpc.mockImplementation((name: string) =>
-    name === "shop_bill_amounts"
+    name === "shop_bill_breakdown"
       ? billAmounts
       : Promise.resolve({ data: [{ billed: 1250, collected: 650 }], error: null }),
   );
@@ -92,6 +93,7 @@ it("counts distinct eligible bill dates and excludes measurement records from li
     activity: {
       purchaseDays: 2,
       productsBought: 2,
+      outstandingBalance: 1780,
       recordedReturns: 150.5,
       firstPurchase: "2026-11-25",
       lastPurchase: "2026-12-06",

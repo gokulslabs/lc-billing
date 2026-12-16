@@ -111,13 +111,24 @@ function CustomerHistoryPage() {
                   return [
                     {
                       name: "Bills",
-                      columns: ["Bill no.", "Date", "Net", "Collected", "Balance", "Status"],
+                      columns: [
+                        "Bill no.",
+                        "Date",
+                        "Net",
+                        "Collected",
+                        "Return credit",
+                        "Balance",
+                        "Refund or credit due",
+                        "Status",
+                      ],
                       rows: full.bills.map((bill) => [
                         bill.billNo,
                         bill.billedOn,
                         bill.total,
                         bill.collected,
+                        bill.returnCredit,
                         bill.balance,
+                        bill.refundDue,
                         billStatusLabel(bill.status),
                       ]),
                     },
@@ -326,7 +337,14 @@ function CustomerHistoryPage() {
                   </p>
                   <p className="text-sm text-muted-foreground">
                     {formatRupees(bill.total)} · collected {formatRupees(bill.collected)} · balance{" "}
-                    {formatRupees(bill.balance)} · <span>{billStatusLabel(bill.status)}</span>
+                    {formatRupees(bill.balance)}
+                    {bill.returnCredit > 0
+                      ? ` · Return credit ${formatRupees(bill.returnCredit)}`
+                      : ""}
+                    {bill.refundDue > 0
+                      ? ` · Refund or credit due ${formatRupees(bill.refundDue)}`
+                      : ""}{" "}
+                    · <span>{billStatusLabel(bill.status)}</span>
                   </p>
                 </div>
                 {bill.lines.length > 0 ? (

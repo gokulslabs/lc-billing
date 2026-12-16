@@ -1,4 +1,5 @@
 import { useDeferredValue, useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { z } from "zod";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, MessageSquare, Pencil, Plus, Printer, RotateCcw, XCircle } from "lucide-react";
@@ -10,6 +11,7 @@ import { formatRupees } from "@/lib/products";
 import type { InvoiceDetail, InvoiceItem, InvoiceListRow, InvoiceSummary } from "@/lib/sales";
 import {
   billStatusLabel,
+  isCollection,
   lineAmount,
   PAYMENT_MODES,
   paymentModeLabel,
@@ -73,6 +75,14 @@ export const Route = createFileRoute("/_authenticated/admin/sales")({
       { name: "description", content: "Bills, line items and collections for Ladies Collections." },
     ],
   }),
+  validateSearch: z.object({
+    view: z.string().optional().catch(undefined),
+    books: z.string().optional().catch(undefined),
+    bill: z.string().optional().catch(undefined),
+    action: z.string().optional().catch(undefined),
+    customer: z.string().optional().catch(undefined),
+    stitching: z.coerce.string().optional().catch(undefined),
+  }),
   component: SalesPage,
 });
 
@@ -89,72 +99,53 @@ const monthLabels = Array.from({ length: 12 }, (_, month) =>
 );
 
 function SalesPage() {
-  const [search] = useState(() => new URLSearchParams(window.location.search));
-  const opening = search.get("view");
-  const firstBill = search.get("bill");
-  const [billId, setBillId] = useState(firstBill);
-  const [action, setAction] = useState<BillAction>(
-    () => BILL_ACTIONS.find((mode) => mode === search.get("action")) ?? "edit",
-  );
-  const [newEntry, setNewEntry] = useState(Boolean(firstBill && opening === "new"));
-  const [creating, setCreating] = useState(!firstBill && opening === "new");
-  const [visitedList, setVisitedList] = useState(!firstBill && opening !== "new");
+  const search = Route.useSearch();
+  const navigate = Route.useNavigate();
+  const { bill: billId, view } = search;
+  const newEntry = view === "new" && !!billId;
+  const action =
+    BILL_ACTIONS.find((mode) => mode === search.action) ?? (newEntry ? "edit" : "view");
+  const creating = !billId && view === "new";
   const inList = !billId && !creating;
-  const startTab =
-    ["items", "due", "pending", "unrecorded", "close"].find((tab) => tab === opening) ?? "bills";
+  const tab =
+    ["items", "due", "pending", "unrecorded", "close"].find((key) => key === view) ?? "bills";
+  const listSearch = { view: tab === "bills" ? undefined : tab, books: search.books };
 
-  function openBill(id: string, mode: BillAction = "edit") {
-    const params = new URLSearchParams({ bill: id, action: mode });
-    window.history.replaceState(window.history.state, "", `/admin/sales?${params}`);
-    setCreating(false);
-    setNewEntry(false);
-    setAction(mode);
-    setBillId(id);
+  function openBill(id: string, mode: BillAction = "view") {
+    void navigate({ search: { ...listSearch, bill: id, action: mode }, replace: true });
   }
 
   function backToList() {
-    setBillId(null);
-    setCreating(false);
-    setVisitedList(true);
-    const params = new URLSearchParams();
-    if (startTab !== "bills") params.set("view", startTab);
-    if (search.get("books") === "old") params.set("books", "old");
-    window.history.replaceState(
-      window.history.state,
-      "",
-      params.size ? `/admin/sales?${params}` : "/admin/sales",
-    );
+    void navigate({ search: listSearch, replace: true });
   }
 
   return (
     <>
-      {visitedList ? (
-        <div hidden={!inList}>
-          <SalesHome
-            active={inList}
-            onOpen={openBill}
-            onNew={() => {
-              window.history.replaceState(window.history.state, "", "/admin/sales?view=new");
-              setCreating(true);
-            }}
-            startTab={startTab}
-            books={search.get("books") === "old" ? "old" : "new"}
-          />
-        </div>
-      ) : null}
+      <div hidden={!inList}>
+        <SalesHome
+          active={inList}
+          onOpen={openBill}
+          onNew={() => void navigate({ search: { view: "new" }, replace: true })}
+          tab={tab}
+          onTab={(next) =>
+            void navigate({ search: { view: next === "bills" ? undefined : next }, replace: true })
+          }
+          books={search.books === "old" ? "old" : "new"}
+        />
+      </div>
       {billId ? (
         <BillScreen
           key={`${billId}:${action}`}
           id={billId}
           action={action}
           newEntry={newEntry}
-          onEdit={() => openBill(billId)}
+          onEdit={() => openBill(billId, "edit")}
           onBack={backToList}
         />
       ) : creating ? (
         <InvoiceCheckout
-          customerId={opening === "new" ? search.get("customer") : null}
-          stitchingNo={opening === "new" ? search.get("stitching") : null}
+          customerId={search.customer ?? null}
+          stitchingNo={search.stitching ?? null}
           onBack={backToList}
           onCreated={(id) => openBill(id, "view")}
         />
@@ -167,18 +158,19 @@ function SalesHome({
   active,
   onOpen,
   onNew,
-  startTab,
+  tab,
+  onTab,
   books,
 }: {
   active: boolean;
   onOpen: (id: string, mode?: BillAction) => void;
   onNew: () => void;
-  startTab: string;
+  tab: string;
+  onTab: (tab: string) => void;
   books: "new" | "old";
 }) {
   const today = shopToday();
   const thisYear = Number(today.slice(0, 4));
-  const [tab, setTab] = useState(startTab);
   const [q, setQ] = useState("");
   const [billNumber, setBillNumber] = useState("");
   const deferred = useDebouncedValue(q.trim());
@@ -271,7 +263,9 @@ function SalesHome({
         "Discount",
         "Net",
         "Collected",
+        "Return credit",
         "Balance",
+        "Refund or credit due",
         "Status",
       ],
       rows: data.invoices.map((bill) => [
@@ -282,7 +276,9 @@ function SalesHome({
         bill.discount,
         bill.total,
         bill.collected,
+        bill.returnCredit,
         bill.balance,
+        bill.refundDue,
         billStatusLabel(bill.status),
       ]),
     };
@@ -314,7 +310,7 @@ function SalesHome({
       <Tabs
         value={tab}
         onValueChange={(next) => {
-          setTab(next);
+          onTab(next);
           setPage(1);
         }}
       >
@@ -667,6 +663,16 @@ function SalesHome({
                               {formatRupees(bill.discount)} discount
                             </p>
                           ) : null}
+                          {bill.returnCredit > 0 ? (
+                            <p className="text-xs">
+                              Return credit {formatRupees(bill.returnCredit)}
+                            </p>
+                          ) : null}
+                          {bill.refundDue > 0 ? (
+                            <p className="text-xs font-medium">
+                              Refund or credit due {formatRupees(bill.refundDue)}
+                            </p>
+                          ) : null}
                           {bill.balance > 0 && bill.status !== "cancelled" ? (
                             <p className="text-xs text-muted-foreground">
                               {formatRupees(bill.balance)} due
@@ -690,7 +696,7 @@ function SalesHome({
                                 size="icon"
                                 aria-label={`Edit invoice ${bill.billNo}`}
                                 title="Edit invoice"
-                                onClick={() => onOpen(bill.id)}
+                                onClick={() => onOpen(bill.id, "edit")}
                               >
                                 <Pencil aria-hidden />
                               </Button>
@@ -931,7 +937,20 @@ function BillScreen({
     void queryClient.invalidateQueries({ queryKey: ["invoices"] });
     void queryClient.invalidateQueries({ queryKey: ["invoice-items"] });
     void queryClient.invalidateQueries({ queryKey: ["inventory"] });
-    void queryClient.invalidateQueries({ queryKey: ["invoice-pending-promises"] });
+    for (const key of [
+      "invoice-pending-promises",
+      "invoices-due",
+      "invoices-unrecorded",
+      "day-close",
+      "reports",
+      "report-analytics",
+      "advanced-analytics",
+      "customer-history",
+      "customers",
+      "store-overview",
+    ]) {
+      void queryClient.invalidateQueries({ queryKey: [key] });
+    }
   };
 
   const invoiceLines = invoice ? (
@@ -1012,7 +1031,9 @@ function BillScreen({
                     line={line}
                     invoiceId={invoice.id}
                     onSaved={refresh}
-                    removeFromBill={newEntry && invoice.collected === 0}
+                    removeFromBill={
+                      newEntry && invoice.collected === 0 && invoice.returnCredit === 0
+                    }
                     recordHistory={invoice.status !== "draft"}
                   />
                 </TableCell>
@@ -1135,7 +1156,13 @@ function BillScreen({
                 },
                 { label: "Invoice total", value: invoice.total },
                 { label: "Collected", value: invoice.collected },
+                ...(invoice.returnCredit > 0
+                  ? [{ label: "Return credit", value: invoice.returnCredit }]
+                  : []),
                 { label: "Balance due", value: invoice.balance },
+                ...(invoice.refundDue > 0
+                  ? [{ label: "Refund or credit due", value: invoice.refundDue }]
+                  : []),
               ].map(({ label, value }) => (
                 <div key={label} className="min-w-0 rounded-lg bg-muted/40 p-3">
                   <dt className="text-xs text-muted-foreground">{label}</dt>
@@ -1143,6 +1170,12 @@ function BillScreen({
                 </div>
               ))}
             </dl>
+            {invoice.refundDue > 0 ? (
+              <p className="text-sm">
+                Check the original payment before issuing a refund or customer credit. Returning an
+                item does not send money.
+              </p>
+            ) : null}
             {editable && invoice.status !== "cancelled" && invoice.balance > 0 ? (
               <details className="border-t pt-3" open>
                 <summary className="cursor-pointer text-sm font-medium">Record payment</summary>
@@ -1204,6 +1237,18 @@ function BillScreen({
                   <dt>Paid</dt>
                   <dd>{formatRupees(invoice.collected)}</dd>
                 </div>
+                {invoice.returnCredit > 0 ? (
+                  <div className="flex justify-between gap-3">
+                    <dt>Return credit</dt>
+                    <dd>{formatRupees(invoice.returnCredit)}</dd>
+                  </div>
+                ) : null}
+                {invoice.refundDue > 0 ? (
+                  <div className="flex justify-between gap-3">
+                    <dt>Refund or credit due</dt>
+                    <dd>{formatRupees(invoice.refundDue)}</dd>
+                  </div>
+                ) : null}
                 <div className="flex justify-between gap-3 border-t pt-2">
                   <dt>Balance due</dt>
                   <dd className="font-semibold">{formatRupees(invoice.balance)}</dd>
@@ -1329,10 +1374,6 @@ function BillScreen({
                 setReplacement(null);
                 refresh();
                 void queryClient.invalidateQueries({ queryKey: ["invoice-preview"] });
-                void queryClient.invalidateQueries({ queryKey: ["reports"] });
-                void queryClient.invalidateQueries({ queryKey: ["invoices-due"] });
-                void queryClient.invalidateQueries({ queryKey: ["customer-history"] });
-                void queryClient.invalidateQueries({ queryKey: ["store-overview"] });
               }}
             />
           </DialogContent>
@@ -2130,7 +2171,13 @@ function CollectForm({
     },
     onSuccess: () => {
       setAmount("");
-      toast.success(mode === "PENDING" ? "Pending payment recorded." : "Collection saved.");
+      toast.success(
+        mode === "PENDING"
+          ? "Pending payment recorded."
+          : mode === "SALES RETURN"
+            ? "Return credit recorded."
+            : "Collection saved.",
+      );
       onSaved();
     },
     onError: (error: Error) => toast.error(error.message),
@@ -2145,7 +2192,9 @@ function CollectForm({
         const prompt =
           mode === "PENDING"
             ? `Record ${formatRupees(Number.isFinite(value) ? value : 0)} as pending until ${slashDate(paidOn)} on bill ${billNo}?`
-            : `Collect ${formatRupees(Number.isFinite(value) ? value : 0)} on bill ${billNo}?`;
+            : mode === "SALES RETURN"
+              ? `Apply ${formatRupees(value)} return credit to bill ${billNo}?`
+              : `Collect ${formatRupees(Number.isFinite(value) ? value : 0)} on bill ${billNo}?`;
         if (!window.confirm(prompt)) return;
         save.mutate();
       }}
@@ -2206,6 +2255,12 @@ function CollectForm({
           maxLength={80}
         />
       </Field>
+      {mode === "SALES RETURN" ? (
+        <p className="text-xs text-muted-foreground">
+          This credit reduces the balance without recording money received. An item returned on this
+          bill already reduces its total. Do not enter it again.
+        </p>
+      ) : null}
       {mode === "PENDING" ? (
         <p className="text-xs text-muted-foreground">
           This records a due date only. It does not count as money collected or reduce the bill
@@ -2217,9 +2272,11 @@ function CollectForm({
           ? "Saving…"
           : mode === "PENDING"
             ? "Record pending"
-            : newEntry
-              ? "Add payment"
-              : "Collect"}
+            : mode === "SALES RETURN"
+              ? "Apply return credit"
+              : newEntry
+                ? "Add payment"
+                : "Collect"}
       </Button>
     </form>
   );
@@ -2319,7 +2376,9 @@ function invoiceWhatsAppUrl(invoice: InvoiceDetail): string {
     ),
     `Total ${formatRupees(invoice.total)}`,
     `Paid ${formatRupees(invoice.collected)}`,
+    ...(invoice.returnCredit ? [`Return credit ${formatRupees(invoice.returnCredit)}`] : []),
     `Balance due ${formatRupees(invoice.balance)}`,
+    ...(invoice.refundDue ? [`Refund or credit due ${formatRupees(invoice.refundDue)}`] : []),
   ].join("\n");
   return `https://wa.me/?text=${encodeURIComponent(text)}`;
 }
@@ -2327,9 +2386,12 @@ function invoiceWhatsAppUrl(invoice: InvoiceDetail): string {
 function salesBillHtml(invoice: InvoiceDetail): string {
   const gross = invoice.lines.reduce((sum, line) => sum + lineAmount(line.quantity, line.rate), 0);
   const discount = invoice.lines.reduce((sum, line) => sum + line.discount, 0);
-  const collected = invoice.payments
-    .filter((payment) => payment.mode !== "PENDING")
-    .reduce((sum, payment) => sum + payment.amount, 0);
+  const credit = invoice.returnCredit
+    ? slipRow("RETURN CREDIT", plainAmount(invoice.returnCredit))
+    : "";
+  const refund = invoice.refundDue
+    ? slipRow("REFUND OR CREDIT DUE", plainAmount(invoice.refundDue))
+    : "";
   const lines = invoice.lines
     .map((line, index) => {
       const details = line.tailoring;
@@ -2345,7 +2407,7 @@ function salesBillHtml(invoice: InvoiceDetail): string {
       return `<tr><td><h4>${index + 1}</h4></td><td><h4>${escapePrint(line.productName)}</h4>${notes ? `<div class="receipt-item-details">${escapePrint(notes)}</div>` : ""}</td><td><h4>${plainAmount(line.amount)}</h4></td></tr>`;
     })
     .join("");
-  return `<table class="receipt-header"><tbody>${shopHeading()}<tr><th class="center" colspan="2"><h4>SALES BILL</h4></th></tr>${slipRow("BILL NO.", invoice.billNo)}${slipRow("DATE", legacyDate(invoice.billedOn))}${slipRow("NAME", invoice.customerName)}${slipRow("MOBILE NO.", invoice.customerPhone)}</tbody></table><table class="receipt-items"><thead><tr><th><h4>SL.NO.</h4></th><th><h4>PARTICULARS</h4></th><th><h4>AMOUNT</h4></th></tr></thead><tbody>${lines}</tbody></table><table class="receipt-totals"><tbody>${slipRow("GROSS", plainAmount(gross))}${slipRow("DISCOUNT", plainAmount(discount))}${slipRow("NET TOTAL", plainAmount(invoice.total))}${slipRow("PAID", plainAmount(collected))}${slipRow("BALANCE", plainAmount(invoice.balance))}</tbody></table><table class="receipt-footer"><tbody><tr><th><h4>NOTE : <br>1. Any complaint for goods should be made within 3 days.<br>2. We are not responsible for any damage or colour fades.</h4></th></tr></tbody></table>`;
+  return `<table class="receipt-header"><tbody>${shopHeading()}<tr><th class="center" colspan="2"><h4>SALES BILL</h4></th></tr>${slipRow("BILL NO.", invoice.billNo)}${slipRow("DATE", legacyDate(invoice.billedOn))}${slipRow("NAME", invoice.customerName)}${slipRow("MOBILE NO.", invoice.customerPhone)}</tbody></table><table class="receipt-items"><thead><tr><th><h4>SL.NO.</h4></th><th><h4>PARTICULARS</h4></th><th><h4>AMOUNT</h4></th></tr></thead><tbody>${lines}</tbody></table><table class="receipt-totals"><tbody>${slipRow("GROSS", plainAmount(gross))}${slipRow("DISCOUNT", plainAmount(discount))}${slipRow("NET TOTAL", plainAmount(invoice.total))}${slipRow("PAID", plainAmount(invoice.collected))}${credit}${slipRow("BALANCE", plainAmount(invoice.balance))}${refund}</tbody></table><table class="receipt-footer"><tbody><tr><th><h4>NOTE : <br>1. Any complaint for goods should be made within 3 days.<br>2. We are not responsible for any damage or colour fades.</h4></th></tr></tbody></table>`;
 }
 
 function salesBillDocument(invoice: InvoiceDetail): string {
@@ -2427,13 +2489,24 @@ function UnrecordedBills({ onOpen }: { onOpen: (id: string) => void }) {
           return [
             {
               name: "Not recorded",
-              columns: ["Bill no.", "Date", "Net", "Collected", "Balance", "Status"],
+              columns: [
+                "Bill no.",
+                "Date",
+                "Net",
+                "Collected",
+                "Return credit",
+                "Balance",
+                "Refund or credit due",
+                "Status",
+              ],
               rows: data.invoices.map((bill) => [
                 bill.billNo,
                 bill.billedOn,
                 bill.total,
                 bill.collected,
+                bill.returnCredit,
                 bill.balance,
+                bill.refundDue,
                 billStatusLabel(bill.status),
               ]),
             },
@@ -2563,14 +2636,26 @@ function DueList({
             return [
               {
                 name: "Unpaid",
-                columns: ["Bill no.", "Date", "Customer", "Net", "Collected", "Balance", "Status"],
+                columns: [
+                  "Bill no.",
+                  "Date",
+                  "Customer",
+                  "Net",
+                  "Collected",
+                  "Return credit",
+                  "Balance",
+                  "Refund or credit due",
+                  "Status",
+                ],
                 rows: data.invoices.map((bill) => [
                   bill.billNo,
                   bill.billedOn,
                   bill.customerName,
                   bill.total,
                   bill.collected,
+                  bill.returnCredit,
                   bill.balance,
+                  bill.refundDue,
                   billStatusLabel(bill.status),
                 ]),
               },
@@ -2775,6 +2860,8 @@ function DayClose() {
         bills: number;
         billed: number;
         collected: number;
+        returnCredit: number;
+        refundDue: number;
         due: number;
         pending: number;
         unpaid: number;
@@ -2805,10 +2892,12 @@ function DayClose() {
                   "Bills",
                   "Billed",
                   "Collected",
+                  "Return credit",
+                  "Refund or credit due",
                   "Still due",
                   "Unpaid bills",
                   "Pending promised",
-                  ...PAYMENT_MODES.filter((mode) => mode !== "PENDING").map(paymentModeLabel),
+                  ...PAYMENT_MODES.filter(isCollection).map(paymentModeLabel),
                 ],
                 rows: [
                   [
@@ -2816,10 +2905,12 @@ function DayClose() {
                     day.bills,
                     day.billed,
                     day.collected,
+                    day.returnCredit,
+                    day.refundDue,
                     day.due,
                     day.unpaid,
                     day.pending,
-                    ...PAYMENT_MODES.filter((mode) => mode !== "PENDING").map(
+                    ...PAYMENT_MODES.filter(isCollection).map(
                       (mode) => day.modes.find((item) => item.mode === mode)?.amount ?? 0,
                     ),
                   ],
@@ -2850,6 +2941,16 @@ function DayClose() {
             label="Pending promises due"
             value={formatRupees(day.pending)}
             note="Due on the selected date; not counted as collected"
+          />
+          <CloseCard
+            label="Return credits"
+            value={formatRupees(day.returnCredit)}
+            note="Applied today to reduce bill balances"
+          />
+          <CloseCard
+            label="Refund or credit due"
+            value={formatRupees(day.refundDue)}
+            note="Overpaid on bills dated this day"
           />
           {day.modes.map((mode) => (
             <CloseCard

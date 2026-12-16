@@ -41,6 +41,38 @@ export function isPendingPayment(mode: string | null | undefined): boolean {
   return mode === "PENDING";
 }
 
+export function isCollection(mode: string | null | undefined) {
+  return !isPendingPayment(mode) && mode !== "SALES RETURN";
+}
+
+export function paymentTotals(payments: readonly { amount: number; mode: string | null }[]) {
+  let received = 0;
+  let credits = 0;
+  for (const { amount, mode } of payments) {
+    if (mode === "SALES RETURN") credits += Math.round(amount * 100);
+    else if (isCollection(mode)) received += Math.round(amount * 100);
+  }
+  return { collected: received / 100, returnCredit: credits / 100 };
+}
+
+export function billSettlement(
+  total: number,
+  collected: number,
+  returnCredit: number,
+  stored: string,
+) {
+  const settled = Math.round(collected * 100) + Math.round(returnCredit * 100);
+  const remaining = Math.round(total * 100) - settled;
+  return {
+    collected,
+    returnCredit,
+    balance: Math.max(0, remaining) / 100,
+    // A legacy negative bill is an anomaly, not proof of a refund obligation.
+    refundDue: total >= 0 && stored !== "cancelled" ? Math.max(0, -remaining) / 100 : 0,
+    status: paymentStatus(total, settled / 100, stored),
+  };
+}
+
 export type InvoiceLine = {
   id: string;
   inventoryNo: string;
@@ -82,6 +114,8 @@ export type InvoiceSummary = {
   discount: number;
   total: number;
   collected: number;
+  returnCredit: number;
+  refundDue: number;
   balance: number;
 };
 

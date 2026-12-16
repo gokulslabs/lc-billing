@@ -156,7 +156,7 @@ stitching.get("/", async (c) => {
   const safe = q.replace(/[%_,.()]/g, "").toLowerCase();
   const page = readPage(c.req.query("page"));
   if (q && !safe) return c.json({ orders: [], total: 0, page });
-  const hasRecords = scoped && (await tailoringRecordsAvailable());
+  const hasRecords = (scoped || exporting) && (await tailoringRecordsAvailable());
   if (view === "orders" && !hasRecords) return c.json({ orders: [], total: 0, page });
   const namedGarments = safe
     ? await supabaseAdmin.from("stitching_products").select("id").ilike("name", `%${safe}%`)
@@ -179,7 +179,7 @@ stitching.get("/", async (c) => {
     const ranked = supabaseAdmin
       .from("stitching_orders")
       .select(sortRelation ? `${fields},${sortRelation}(name)` : fields, { count: "exact" });
-    if (hasRecords) ranked.eq("customer_record", view === "records");
+    if (scoped && hasRecords) ranked.eq("customer_record", view === "records");
     const matched =
       due === "today"
         ? ranked.in("status", ["PENDING", "TRIAL"]).eq("delivery_on", today)

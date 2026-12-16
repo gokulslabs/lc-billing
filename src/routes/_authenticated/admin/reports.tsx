@@ -83,7 +83,7 @@ const REPORTS = [
   {
     id: "salesExpenses",
     label: "Sales less expenses",
-    description: "Net sales, refunds and expenses by day or month",
+    description: "Net sales, return credits and expenses by day or month",
   },
   { id: "returns", label: "Cancelled invoices" },
   { id: "items", label: "Bill items" },
@@ -112,7 +112,7 @@ const REPORT_NOTES: Record<ReportId, string> = {
   itemSales:
     "Choose a bill date range. Sold adds tracked returns back to the remaining billed quantity. Returned includes tracked returns against those bills, even if they came back later. Use Returned items to filter by return date.",
   salesExpenses:
-    "Refunds use the date of the recorded Sales return payment. Profit is net billed sales minus recorded refunds and expenses.",
+    "Return credits use the entry date. Profit is net billed sales less return credits and expenses. Item returns already reduce billed sales.",
   items: "One row per line on those bills. This is the same list as Extract, without the customer.",
   extract: "The same lines as Items, with the customer name added.",
   collections: "Payments taken on the chosen date, one row per payment.",
@@ -123,10 +123,10 @@ const REPORT_NOTES: Record<ReportId, string> = {
   mismatch:
     "Inventory numbers whose shelf quantity does not equal what was received minus what was billed. Matching numbers stay on the stock list.",
   itemReturns:
-    "Shows merchandise returned from posted invoices, including exchanges, by return date. Line value removed shows the reduction on the original invoice line. For return payments, use Recorded sales returns. Coverage starts when item return tracking was enabled.",
+    "Shows merchandise returned from posted invoices, including exchanges, by return date. Line value removed shows the reduction on the original invoice line. For separate return credits, use Recorded sales returns. Coverage starts when item return tracking was enabled.",
   returns: "Cancelled bills in the dates, one row per bill.",
   returnEntries:
-    "Shows recorded Sales return payment entries. Item-only returns and store credit balances are outside this report.",
+    "These credits reduce the amount due. They do not record a cash refund. See Returned items for goods taken back.",
 };
 
 function ReportsRoute() {
@@ -665,7 +665,7 @@ const MONEY = new Set([
   "Net sales",
   "Recorded expenses",
   "Recorded returns",
-  "Refunds",
+  "Return credits",
   "Line value removed",
   "Difference",
   "Profit",
@@ -915,7 +915,13 @@ async function loadReport(
       timeZone: "UTC",
     });
     return {
-      columns: [monthly ? "Month" : "Date", "Net sales", "Refunds", "Recorded expenses", "Profit"],
+      columns: [
+        monthly ? "Month" : "Date",
+        "Net sales",
+        "Return credits",
+        "Recorded expenses",
+        "Profit",
+      ],
       rows: entries.map(([period, row]) => [
         monthly ? monthLabel.format(new Date(`${period}T00:00:00Z`)) : legacyReportDate(period),
         row.sales,
@@ -1197,11 +1203,12 @@ async function loadReport(
         showroom: string | null;
         invoiced: number;
         paid: number;
+        returnCredit: number;
         balance: number;
         status: string;
       }[];
       total: number;
-      totals: { invoiced: number; paid: number; balance: number };
+      totals: { invoiced: number; paid: number; returnCredit: number; balance: number };
     }>(
       `/api/reports/pending?books=${range.books}&page=${full ? 1 : page}${full ? "&export=1" : ""}`,
     );
@@ -1216,6 +1223,7 @@ async function loadReport(
         "Date",
         "Inv amount",
         "Paid",
+        "Return credits",
         "Balance",
         "Status",
       ],
@@ -1227,6 +1235,7 @@ async function loadReport(
         row.billedOn,
         row.invoiced,
         row.paid,
+        row.returnCredit,
         row.balance,
         billStatusLabel(row.status),
       ]),
@@ -1239,6 +1248,7 @@ async function loadReport(
         "",
         data.totals.invoiced,
         data.totals.paid,
+        data.totals.returnCredit,
         data.totals.balance,
         "",
       ],

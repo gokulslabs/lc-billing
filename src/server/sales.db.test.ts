@@ -54,6 +54,95 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     await sql.end();
   });
 
+  it("allocates 12 concurrent product codes and rejects duplicate manual inserts and edits", async () => {
+    const [group] = await sql<
+      { id: string }[]
+    >`insert into product_groups (code,name) values ('QAX', 'Allocation') returning id`;
+    const pool = postgres(url, { max: 12 });
+    const create = (code: string | null) => pool<{ id: string; code: string }[]>`
+      insert into products (name, code, group_id, unit, price)
+      values ('Sample', ${code}, ${group!.id}, 'NO', 100) returning id, code`;
+    try {
+      await create("QAX9999");
+      const rows = await Promise.all(Array.from({ length: 12 }, () => create(null)));
+      expect(rows.map(([row]) => row!.code).sort()).toEqual(
+        Array.from({ length: 12 }, (_, index) => `QAX-${10000 + index}`),
+      );
+      await expect(create(" qax-10000 ")).rejects.toMatchObject({ code: "23505" });
+      await expect(
+        sql`update products set code = 'qax-10000' where code = 'QAX-10001'`,
+      ).rejects.toMatchObject({ code: "23505" });
+      const manual = await Promise.allSettled([create("QAX-MANUAL"), create(" qax-manual ")]);
+      expect(manual.filter((row) => row.status === "fulfilled")).toHaveLength(1);
+    } finally {
+      await pool.end();
+    }
+  });
+
+  it("matches a nonblank book and name or shared phone but excludes the current card", async () => {
+    const [card] = await sql<
+      { id: string }[]
+    >`insert into customers(name,book_no,phone) values ('Sample  Buyer','QA-001','999001') returning id`;
+    const [matches] = await sql`select
+      shop_customer_duplicate('sample BUYER',' qa-001 ','',null) as card,
+      shop_customer_duplicate('Someone','','999001',null) as phone,
+      shop_customer_duplicate('Someone','QA-001','',null) as other,
+      shop_customer_duplicate('Sample Buyer','','',null) as blank,
+      shop_customer_duplicate('Sample Buyer','QA-001','999001',${card!.id}) as self`;
+    expect(matches).toEqual({ card: "card", phone: "phone", other: null, blank: null, self: null });
+  });
+
+  it("keeps paid returns separate from unpaid bills and return credits across summaries", async () => {
+    const [buyer] = await sql<
+      { id: string }[]
+    >`insert into customers (name) values ('Returns test') returning id`;
+    const [bill, returned] = await sql<{ id: string }[]>`
+      insert into invoices(bill_no, billed_on, status, customer_id) values
+      ('RET-CREDIT','2024-07-17','partial',${buyer!.id}),('RET-PAID','2024-07-17','paid',${buyer!.id}) returning id`;
+    await sql`with category as (insert into product_groups (code,name) values ('RET','Returns test') returning id),
+      item as (insert into products(name,code,group_id,unit,price) select 'Test','RET-01',id,'NO',100 from category returning id)
+      insert into invoice_lines(invoice_id,product_id,inventory_no,quantity,rate,amount)
+      select ${bill!.id},id,'RETURN-TEST',1,100,100 from item`;
+    await sql`insert into payments(invoice_id,paid_on,mode,amount) values
+      (${bill!.id}, '2024-07-17','UPI',40), (${bill!.id}, '2024-07-17','SALES RETURN',10),
+      (${bill!.id},'2024-07-17','PENDING',50), (${returned!.id},'2024-07-17','UPI',90)`;
+    const [result] = await sql<
+      { due: { invoices: unknown[] }; pending: { pending: unknown[] } }[]
+    >`select
+      shop_day_close('2024-07-17',array['UPI','SALES RETURN']) as closing,
+      shop_dashboard_summary('2024-07-17','2024-07-01') as dashboard,
+      shop_due_report('2024-07-01',false,0,null) as due,
+      shop_pending_report('2024-07-01',false,0,null) as pending,
+      shop_business_analytics('2024-07-17','2024-07-17')->'summary' as business,
+      shop_advanced_analytics('2024-07-17','2024-07-17')->'summary' as advanced,
+      (select collected::int from shop_customer_totals(${buyer!.id})) as received`;
+    expect(result).toMatchObject({
+      closing: {
+        collected: 130,
+        returnCredit: 10,
+        due: 50,
+        refundDue: 90,
+        pending: 50,
+        modes: [{ mode: "UPI", amount: 130 }],
+      },
+      dashboard: { collections: 130, dueOnToday: 50 },
+      business: { collected: 130 },
+      advanced: { collected: 130, outstanding_balance: 50 },
+      received: 130,
+    });
+    expect(result!.due.invoices).toContainEqual(
+      expect.objectContaining({
+        billNo: "RET-CREDIT",
+        collected: 40,
+        returnCredit: 10,
+        balance: 50,
+      }),
+    );
+    expect(result!.pending.pending).toContainEqual(
+      expect.objectContaining({ billNo: "RET-CREDIT", paid: 40, returnCredit: 10, balance: 50 }),
+    );
+  });
+
   it("records the non-cash expense channel without changing cash or legacy columns", async () => {
     const [saved] = await sql<{ id: string }[]>`
       insert into expense_records (sheet, entry_date, details, noncash_method)

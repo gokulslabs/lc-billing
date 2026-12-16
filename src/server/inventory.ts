@@ -175,6 +175,11 @@ function coversInventory(row: LegacyPurchaseReceiptRow, number: string): boolean
 }
 
 inventory.get("/purchases", async (c) => {
+  const allDates = c.req.query("export") === "1";
+  if (allDates) {
+    const denied = await denyUnlessAdmin(c);
+    if (denied) return denied;
+  }
   const from = c.req.query("from") || shopToday();
   const to = c.req.query("to") || from;
   const bounds = kolkataBounds(from, to);
@@ -182,18 +187,15 @@ inventory.get("/purchases", async (c) => {
   const [catalogue, legacy, loaded] = await Promise.all([
     loadCatalogue(),
     legacyPurchases(),
-    readAll((from, to) =>
-      supabaseAdmin
+    readAll((from, to) => {
+      const query = supabaseAdmin
         .from("inventory_items")
         .select(
           "inventory_no, product_id, received_quantity, created_at, supplier_name, supplier_bill_no, cost, receipt_batch, source_stock_id, status",
-        )
-        .gte("created_at", bounds.start)
-        .lt("created_at", bounds.end)
-        .order("created_at")
-        .order("id")
-        .range(from, to),
-    ),
+        );
+      if (!allDates) query.gte("created_at", bounds.start).lt("created_at", bounds.end);
+      return query.order("created_at").order("id").range(from, to);
+    }),
   ]);
   if (!catalogue || !legacy || !loaded) return c.json({ error: "Could not load purchases." }, 500);
 
@@ -228,7 +230,7 @@ inventory.get("/purchases", async (c) => {
   }
   const purchases = [...groupPurchases(stockRows, catalogue)];
   for (const row of legacy) {
-    if (row.purchased_on < from || row.purchased_on > to) continue;
+    if (!allDates && (row.purchased_on < from || row.purchased_on > to)) continue;
     purchases.push({
       legacyId: row.legacy_id,
       date: row.purchased_on,
@@ -461,7 +463,7 @@ inventory.get("/", async (c) => {
     const loaded = await readAll<ItemRow>((from, to) =>
       stockQuery().range(from, to).overrideTypes<ItemRow[], { merge: false }>(),
     );
-    if (!loaded) return c.json({ error: "Could not load stock." }, 500);
+    if (!loaded || loaded.truncated) return c.json({ error: "Could not load stock." }, 500);
     const rows = loaded.rows.flatMap((row) => {
       const product = catalogue.get(row.product_id);
       return product ? [toItem(row, product)] : [];

@@ -6,6 +6,7 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { passwordProblem } from "@/lib/password";
 import { counterWorkspaceRoutes } from "@/server/counter-workspace";
 import { customerRoutes } from "@/server/customers";
+import { exportRecords } from "@/server/export-records";
 import { expenseRoutes } from "@/server/expenses";
 import { dashboardRoutes } from "@/server/dashboard";
 import { inventoryRoutes } from "@/server/inventory";
@@ -89,7 +90,8 @@ employees.get("/", async (c) => {
         .range(from, to),
     ),
   ]);
-  if (!loaded || !roles) return c.json({ error: "Could not load employees." }, 500);
+  if (!loaded || loaded.truncated || !roles)
+    return c.json({ error: "Could not load employees." }, 500);
   const archivedById = new Map(archived?.rows.map(({ id, archived_at }) => [id, archived_at]));
   return c.json({
     accessAvailable: roles.available && archived !== null,
@@ -246,6 +248,7 @@ api.route("/api/reports", reportRoutes);
 api.route("/api/stitching-orders", stitchingRoutes);
 api.route("/api/settings", settingsRoutes);
 api.route("/api/expenses", expenseRoutes);
+api.route("/api/export-records", exportRecords);
 
 async function readJson(c: { req: { json: () => Promise<unknown> } }): Promise<unknown> {
   try {

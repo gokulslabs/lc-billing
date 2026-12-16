@@ -3,7 +3,7 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { PAGE_SIZE, readPage } from "@/lib/paging";
 import { monthStart, rangeProblem } from "@/lib/reports";
 import type { ReportAnalytics } from "@/lib/report-analytics";
-import { isPendingPayment, NEW_COUNTER_FROM, shopToday } from "@/lib/sales";
+import { isCollection, NEW_COUNTER_FROM, shopToday } from "@/lib/sales";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
 import { PAGE_SIZE as DATABASE_PAGE_SIZE, readAll, readIn } from "@/server/read-all";
 
@@ -264,8 +264,8 @@ reports.get("/collections", async (c) => {
       .order("id")
       .range(from, to),
   );
-  if (!payments) return c.json({ error: "Could not load collections." }, 500);
-  const rows = payments.rows.filter((row) => !isPendingPayment(row.mode));
+  if (!payments || payments.truncated) return c.json({ error: "Could not load collections." }, 500);
+  const rows = payments.rows.filter((row) => isCollection(row.mode));
   const invoices = await loadInvoiceMap(rows.map((row) => row.invoice_id));
   if (!invoices) return c.json({ error: "Could not load bills." }, 500);
   return c.json({
@@ -295,7 +295,9 @@ reports.get("/showrooms", async (c) => {
   });
   if (!payments || payments.truncated)
     return c.json({ error: "Could not load all payment records for this period." }, 500);
-  const rows = payments.rows.filter((row) => !isPendingPayment(row.mode));
+  const rows = payments.rows.filter((row) =>
+    returnsOnly ? row.mode === "SALES RETURN" : isCollection(row.mode),
+  );
   const invoices = await loadInvoiceMap(rows.map((row) => row.invoice_id));
   if (!invoices) return c.json({ error: "Could not load bills." }, 500);
   const customers = await loadCustomers([...invoices.values()].map((row) => row.customer_id));
