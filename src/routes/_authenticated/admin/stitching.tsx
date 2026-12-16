@@ -28,8 +28,6 @@ import { billStatusLabel, NEW_COUNTER_FROM } from "@/lib/sales";
 import {
   STITCHING_STATUSES,
   STITCHING_DESCRIPTIONS,
-  TAILORING_CATEGORIES,
-  type TailoringCategory,
   type StitchingMeasurement,
   type StitchingOrder,
   type StitchingProduct,
@@ -140,7 +138,7 @@ function StitchingPage() {
             if (!open) closeOrder();
           }}
         >
-          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-3xl">
+          <DialogContent className="max-h-[90dvh] overflow-y-auto sm:max-w-5xl">
             <DialogHeader>
               <DialogTitle>New tailoring order</DialogTitle>
               <DialogDescription>
@@ -305,11 +303,6 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
-          {isAdmin ? (
-            <Button asChild variant="outline">
-              <Link to="/admin/settings">Tailoring settings</Link>
-            </Button>
-          ) : null}
           {status === "board" ? null : (
             <ExportExcelButton
               filename={records ? "customer-tailoring-records" : "stitching-orders"}
@@ -337,6 +330,7 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
                     name: records ? "Customer records" : "Orders",
                     columns: [
                       "Order",
+                      "Bill number",
                       "Bag",
                       "Customer",
                       "Phone",
@@ -347,6 +341,7 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
                     ],
                     rows: data.orders.map((order) => [
                       order.orderNo,
+                      order.billNo ?? "",
                       order.bagNo ?? "",
                       order.customerName,
                       order.customerPhone,
@@ -688,14 +683,15 @@ function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => voi
                       </button>
                       <p className="text-xs text-muted-foreground">
                         {order.orderNo}
+                        {order.billNo ? ` · Bill ${order.billNo}` : ""}
                         {order.bagNo ? ` · Bag ${order.bagNo}` : ""}
                       </p>
                       {order.wearer ? (
                         <p className="text-xs text-primary">For {order.wearer}</p>
                       ) : null}
-                      {order.category || order.size || order.design ? (
+                      {order.size || order.design ? (
                         <p className="text-xs text-muted-foreground">
-                          {[order.category, order.design, order.size].filter(Boolean).join(" · ")}
+                          {[order.design, order.size].filter(Boolean).join(" · ")}
                         </p>
                       ) : null}
                     </TableCell>
@@ -999,7 +995,6 @@ function OrderScreen({
   });
   const [specification, setSpecification] = useState({
     wearer: "",
-    category: "Women" as TailoringCategory,
     design: "",
     size: "",
     notes: "",
@@ -1021,6 +1016,7 @@ function OrderScreen({
   const [initialCustomerUsed, setInitialCustomerUsed] = useState(false);
   const [productId, setProductId] = useState("");
   const [bagNo, setBagNo] = useState("");
+  const [billNo, setBillNo] = useState("");
   const [orderedOn, setOrderedOn] = useState(localToday());
   const [deliveryOn, setDeliveryOn] = useState("");
   const [status, setStatus] = useState<StitchingStatus>("PENDING");
@@ -1078,6 +1074,7 @@ function OrderScreen({
     ? customerId !== order.customerId ||
       productId !== order.productId ||
       bagNo !== (order.bagNo ?? "") ||
+      billNo !== (order.billNo ?? "") ||
       orderedOn !== order.orderedOn ||
       deliveryOn !== (order.deliveryOn ?? "") ||
       status !== order.status ||
@@ -1089,6 +1086,7 @@ function OrderScreen({
       customerId.length > 0 ||
       productId.length > 0 ||
       bagNo.trim().length > 0 ||
+      billNo.trim().length > 0 ||
       deliveryOn.length > 0 ||
       amount !== "0" ||
       description !== "" ||
@@ -1096,7 +1094,6 @@ function OrderScreen({
       measurements.some((row) => row.label.trim().length > 0 || row.value.trim().length > 0);
   const specificationDirty =
     specification.wearer !== (order?.wearer ?? "") ||
-    specification.category !== (order?.category ?? "Women") ||
     specification.design !== (order?.design ?? "") ||
     specification.size !== (order?.size ?? "") ||
     specification.notes !== (order?.notes ?? "") ||
@@ -1115,7 +1112,6 @@ function OrderScreen({
     setSeen(order.id);
     setSpecification({
       wearer: order.wearer ?? "",
-      category: order.category ?? "Women",
       design: order.design ?? "",
       size: order.size ?? "",
       notes: order.notes ?? "",
@@ -1126,6 +1122,7 @@ function OrderScreen({
     setCustomerPhone(order.customerPhone);
     setProductId(order.productId);
     setBagNo(order.bagNo ?? "");
+    setBillNo(order.billNo ?? "");
     setOrderedOn(order.orderedOn);
     setDeliveryOn(order.deliveryOn ?? "");
     setStatus(order.status);
@@ -1186,12 +1183,14 @@ function OrderScreen({
       const value = Number(amount);
       if (!customerId) throw new Error("Choose a customer.");
       if (!productId) throw new Error("Choose a stitching type.");
+      if (!billNo.trim()) throw new Error("Enter the bill number.");
       if (!id && !deliveryOn) throw new Error("Choose a due date.");
       if (!Number.isFinite(value)) throw new Error("Enter an amount.");
       const body = JSON.stringify({
         customerId,
         productId,
         bagNo,
+        billNo,
         orderedOn,
         deliveryOn,
         status,
@@ -1296,7 +1295,7 @@ function OrderScreen({
   }
 
   return (
-    <div className={id ? "mx-auto max-w-3xl space-y-8 p-6 md:p-10" : "min-w-0"}>
+    <div className={id ? "mx-auto max-w-5xl space-y-8 p-6 md:p-10" : "min-w-0"}>
       {id ? (
         <div>
           <div className="flex flex-wrap items-center gap-3">
@@ -1515,328 +1514,10 @@ function OrderScreen({
             </div>
           </>
         )}
-        <Field label="Stitching for" id="stitch-wearer">
-          <Input
-            id="stitch-wearer"
-            value={specification.wearer}
-            maxLength={80}
-            placeholder={customerName || "Customer"}
-            onChange={(event) => setSpecification({ ...specification, wearer: event.target.value })}
-          />
-        </Field>
-        <fieldset className="space-y-1">
-          <legend className="text-sm font-medium">Category</legend>
-          <div className="inline-flex flex-wrap gap-1 rounded-lg bg-muted p-1">
-            {TAILORING_CATEGORIES.map((category) => (
-              <Button
-                key={category}
-                type="button"
-                size="sm"
-                variant={specification.category === category ? "secondary" : "ghost"}
-                aria-pressed={specification.category === category}
-                onClick={() => setSpecification({ ...specification, category })}
-              >
-                {category}
-              </Button>
-            ))}
-          </div>
-        </fieldset>
-        <div className="grid gap-3 sm:grid-cols-2">
-          {id ? (
-            <div className="space-y-1">
-              <p className="text-sm font-medium">Garment</p>
-              <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
-                {order?.productName ?? "Loading garment…"}
-              </p>
-              <p className="text-xs text-muted-foreground">
-                These measurements belong to order {order?.orderNo ?? "…"}.
-              </p>
-            </div>
-          ) : (
-            <Field label="Stitching type" id="stitch-product">
-              <Select
-                value={productId}
-                onValueChange={chooseProduct}
-                disabled={!products.data?.products.length}
-              >
-                <SelectTrigger id="stitch-product">
-                  <SelectValue
-                    placeholder={products.isPending ? "Loading stitching types…" : "Choose"}
-                  />
-                </SelectTrigger>
-                <SelectContent>
-                  {(products.data?.products ?? []).map((product) => (
-                    <SelectItem key={product.id} value={product.id}>
-                      {product.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              {products.isSuccess && products.data.products.length === 0 ? (
-                <p className="text-sm text-muted-foreground">
-                  Add a garment in Tailoring settings.
-                </p>
-              ) : null}
-            </Field>
-          )}
-          <Field label="Design / details (optional)" id="stitch-design">
-            <Input
-              id="stitch-design"
-              value={specification.design}
-              maxLength={160}
-              placeholder="e.g. Bridal blouse, princess cut"
-              onChange={(event) =>
-                setSpecification({ ...specification, design: event.target.value })
-              }
-            />
-          </Field>
-        </div>
-        {products.error ? (
-          <p role="alert" className="text-sm text-destructive">
-            {products.error.message}
-          </p>
-        ) : null}
-        {productId ? (
-          <div className="space-y-3">
-            {availableProfiles.length ? (
-              <section className="space-y-2 rounded-lg border bg-card p-3">
-                <h3 className="text-sm font-semibold">Family measurement cards</h3>
-                <div className="flex flex-wrap gap-2">
-                  {availableProfiles.map((profile) => (
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      key={profile.id}
-                      onClick={() => {
-                        if (copyMeasurements(profile.measurements) !== false) {
-                          setSpecification({ ...specification, wearer: profile.personName });
-                        }
-                      }}
-                    >
-                      Use {profile.personName}'s measurements
-                    </Button>
-                  ))}
-                </div>
-              </section>
-            ) : null}
-            {reusable ? (
-              <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3">
-                <p className="text-sm">
-                  Saved customer measurements · Reference {reusable.orderNo}
-                </p>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={() => copyMeasurements(reusable.measurements)}
-                >
-                  Use previous measurements
-                </Button>
-              </div>
-            ) : null}
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="text-lg font-semibold">
-                {garment?.name ? `${garment.name} measurements` : "Measurements"}
-              </h2>
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="rounded-full"
-                  onClick={() => {
-                    const garment =
-                      order?.productName ??
-                      products.data?.products.find((item) => item.id === productId)?.name ??
-                      "";
-                    const url = measurementWhatsAppUrl({
-                      customerName,
-                      orderNo: order?.orderNo ?? "New",
-                      garment,
-                      measurements,
-                    });
-                    if (!url) {
-                      toast.error("Enter measurements before sharing.");
-                      return;
-                    }
-                    window.open(url, "_blank", "noopener,noreferrer");
-                  }}
-                >
-                  Share on WhatsApp
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  className="rounded-full"
-                  onClick={() =>
-                    setMeasurements((current) => [...current, { label: "", value: "" }])
-                  }
-                >
-                  Add row
-                </Button>
-              </div>
-            </div>
-            {products.isPending ? (
-              <p role="status" className="text-sm">
-                Loading measurement fields…
-              </p>
-            ) : null}
-            {garment && configured.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                This stitching type has no measurement fields in Settings.
-              </p>
-            ) : null}
-            {configured.length ? (
-              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                {configured.map(({ id: fieldId, index, label, value }) => (
-                  <div key={fieldId} className="min-w-0 space-y-1 rounded-md bg-muted/40 p-2">
-                    <Label htmlFor={`stitch-field-${fieldId}`} className="block text-xs">
-                      {label}
-                    </Label>
-                    <Input
-                      id={`stitch-field-${fieldId}`}
-                      value={value}
-                      maxLength={40}
-                      onChange={(event) => {
-                        const next = event.target.value;
-                        if (index === -1)
-                          setMeasurements((current) => [...current, { label, value: next }]);
-                        else updateRow(setMeasurements, index, { value: next });
-                      }}
-                    />
-                  </div>
-                ))}
-              </div>
-            ) : null}
-            {additional.length ? (
-              <section className="space-y-2" aria-label="Additional measurements">
-                <h3 className="text-sm font-semibold">Additional measurements</h3>
-                <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-                  {additional.map(({ index, label, value }, row) => (
-                    <div key={index} className="min-w-0 space-y-1 rounded-md bg-muted/40 p-2">
-                      <Input
-                        aria-label={`Additional measurement ${row + 1} name`}
-                        value={label}
-                        placeholder="Measurement name"
-                        maxLength={40}
-                        onChange={(event) =>
-                          updateRow(setMeasurements, index, { label: event.target.value })
-                        }
-                      />
-                      <Input
-                        aria-label={`Additional measurement ${row + 1} value`}
-                        value={value}
-                        placeholder="Value"
-                        maxLength={40}
-                        onChange={(event) =>
-                          updateRow(setMeasurements, index, { value: event.target.value })
-                        }
-                      />
-                    </div>
-                  ))}
-                </div>
-              </section>
-            ) : null}
-            <Field label="Other measurements (optional)" id="stitch-other-measurements">
-              <Textarea
-                id="stitch-other-measurements"
-                value={specification.otherMeasurements}
-                maxLength={1000}
-                onChange={(event) =>
-                  setSpecification({ ...specification, otherMeasurements: event.target.value })
-                }
-              />
-            </Field>
-          </div>
-        ) : null}
-        <div className="grid gap-4 sm:grid-cols-2">
-          <Field label="Assign tailor" id="stitch-tailor">
-            <select
-              id="stitch-tailor"
-              className="block h-9 w-full rounded-md border bg-background px-2"
-              value={tailorId ?? ""}
-              disabled={tailors.isPending || tailors.isError || save.isPending}
-              onChange={(event) => setAssignmentOverride(event.target.value || null)}
-            >
-              <option value="">Unassigned</option>
-              {tailorId && !tailors.data?.tailors.some(({ id }) => id === tailorId) ? (
-                <option value={tailorId}>Previously assigned tailor</option>
-              ) : null}
-              {tailors.data?.tailors.map(({ id, name }) => (
-                <option key={id} value={id}>
-                  {name}
-                </option>
-              ))}
-            </select>
-            {tailors.data?.tailors.length === 0 ? (
-              <p className="text-sm text-muted-foreground">
-                Add someone to the Tailoring department in Team to assign orders.
-              </p>
-            ) : null}
-            {tailors.error ? (
-              <p role="alert" className="text-sm text-destructive">
-                {tailors.error.message}
-              </p>
-            ) : null}
-          </Field>
-          <Field label="Due date" id="stitch-delivery">
-            <Input
-              id="stitch-delivery"
-              type="date"
-              value={deliveryOn}
-              required={!id}
-              onChange={(event) => setDeliveryOn(event.target.value)}
-            />
-          </Field>
-          <Field label="Stitching charge ₹ (optional)" id="stitch-amount">
-            <Input
-              id="stitch-amount"
-              readOnly={Boolean(billing?.bill)}
-              value={amount}
-              onChange={(event) => setAmount(event.target.value)}
-              required
-            />
-          </Field>
-          <Field label="Size (optional)" id="stitch-size">
-            <Input
-              id="stitch-size"
-              value={specification.size}
-              maxLength={40}
-              placeholder="e.g. M, 38"
-              onChange={(event) => setSpecification({ ...specification, size: event.target.value })}
-            />
-          </Field>
-        </div>
-        {id ? (
-          <Field label="Status" id="stitch-status">
-            <Select value={status} onValueChange={(value) => setStatus(value as StitchingStatus)}>
-              <SelectTrigger id="stitch-status">
-                <SelectValue />
-              </SelectTrigger>
-              <SelectContent>
-                {STITCHING_STATUSES.map((item) => (
-                  <SelectItem key={item} value={item}>
-                    {item}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-          </Field>
-        ) : null}
-        <Field label="Notes" id="stitch-notes">
-          <Textarea
-            id="stitch-notes"
-            value={specification.notes}
-            maxLength={1000}
-            onChange={(event) => setSpecification({ ...specification, notes: event.target.value })}
-          />
-        </Field>
-        <details className="rounded-md border p-3">
-          <summary className="cursor-pointer text-sm font-medium">
-            Order date, bag number and shop processes
-          </summary>
-          <div className="mt-3 space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
+        <div className="grid items-start gap-4 lg:grid-cols-[minmax(0,2fr)_minmax(14rem,1fr)]">
+          <aside className="space-y-4 rounded-md border p-3 lg:col-start-2 lg:row-start-1">
+            <h2 className="text-sm font-semibold">Order details</h2>
+            <div className="space-y-3">
               <Field label="Order date" id="stitch-date">
                 <Input
                   id="stitch-date"
@@ -1895,8 +1576,329 @@ function OrderScreen({
                 </label>
               ))}
             </fieldset>
+          </aside>
+          <div className="min-w-0 space-y-4 lg:col-start-1 lg:row-start-1">
+            <Field label="Bill number" id="stitch-bill">
+              <Input
+                id="stitch-bill"
+                value={billNo}
+                maxLength={40}
+                placeholder="Enter bill number"
+                onChange={(event) => setBillNo(event.target.value)}
+                required
+              />
+              <p className="text-xs text-muted-foreground">Enter the bill number for this order.</p>
+            </Field>
+            <Field label="Stitching for" id="stitch-wearer">
+              <Input
+                id="stitch-wearer"
+                value={specification.wearer}
+                maxLength={80}
+                placeholder={customerName || "Customer"}
+                onChange={(event) =>
+                  setSpecification({ ...specification, wearer: event.target.value })
+                }
+              />
+            </Field>
+            <div className="grid gap-3 sm:grid-cols-2">
+              {id ? (
+                <div className="space-y-1">
+                  <p className="text-sm font-medium">Garment</p>
+                  <p className="rounded-md border bg-muted/40 px-3 py-2 text-sm">
+                    {order?.productName ?? "Loading garment…"}
+                  </p>
+                  <p className="text-xs text-muted-foreground">
+                    These measurements belong to order {order?.orderNo ?? "…"}.
+                  </p>
+                </div>
+              ) : (
+                <Field label="Stitching type" id="stitch-product">
+                  <Select
+                    value={productId}
+                    onValueChange={chooseProduct}
+                    disabled={!products.data?.products.length}
+                  >
+                    <SelectTrigger id="stitch-product">
+                      <SelectValue
+                        placeholder={products.isPending ? "Loading stitching types…" : "Choose"}
+                      />
+                    </SelectTrigger>
+                    <SelectContent>
+                      {(products.data?.products ?? []).map((product) => (
+                        <SelectItem key={product.id} value={product.id}>
+                          {product.name}
+                        </SelectItem>
+                      ))}
+                    </SelectContent>
+                  </Select>
+                  {products.isSuccess && products.data.products.length === 0 ? (
+                    <p className="text-sm text-muted-foreground">
+                      Add a garment in Tailoring settings.
+                    </p>
+                  ) : null}
+                </Field>
+              )}
+              <Field label="Design / details (optional)" id="stitch-design">
+                <Input
+                  id="stitch-design"
+                  value={specification.design}
+                  maxLength={160}
+                  placeholder="e.g. Bridal blouse, princess cut"
+                  onChange={(event) =>
+                    setSpecification({ ...specification, design: event.target.value })
+                  }
+                />
+              </Field>
+            </div>
+            {products.error ? (
+              <p role="alert" className="text-sm text-destructive">
+                {products.error.message}
+              </p>
+            ) : null}
+            {productId ? (
+              <div className="space-y-3">
+                {availableProfiles.length ? (
+                  <section className="space-y-2 rounded-lg border bg-card p-3">
+                    <h3 className="text-sm font-semibold">Family measurement cards</h3>
+                    <div className="flex flex-wrap gap-2">
+                      {availableProfiles.map((profile) => (
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          key={profile.id}
+                          onClick={() => {
+                            if (copyMeasurements(profile.measurements) !== false) {
+                              setSpecification({ ...specification, wearer: profile.personName });
+                            }
+                          }}
+                        >
+                          Use {profile.personName}'s measurements
+                        </Button>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+                {reusable ? (
+                  <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border bg-card p-3">
+                    <p className="text-sm">
+                      Saved customer measurements · Reference {reusable.orderNo}
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => copyMeasurements(reusable.measurements)}
+                    >
+                      Use previous measurements
+                    </Button>
+                  </div>
+                ) : null}
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h2 className="text-lg font-semibold">
+                    {garment?.name ? `${garment.name} measurements` : "Measurements"}
+                  </h2>
+                  <div className="flex flex-wrap gap-2">
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="rounded-full"
+                      onClick={() => {
+                        const garment =
+                          order?.productName ??
+                          products.data?.products.find((item) => item.id === productId)?.name ??
+                          "";
+                        const url = measurementWhatsAppUrl({
+                          customerName,
+                          orderNo: order?.orderNo ?? "New",
+                          garment,
+                          measurements,
+                        });
+                        if (!url) {
+                          toast.error("Enter measurements before sharing.");
+                          return;
+                        }
+                        window.open(url, "_blank", "noopener,noreferrer");
+                      }}
+                    >
+                      Share on WhatsApp
+                    </Button>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      className="rounded-full"
+                      onClick={() =>
+                        setMeasurements((current) => [...current, { label: "", value: "" }])
+                      }
+                    >
+                      Add row
+                    </Button>
+                  </div>
+                </div>
+                {products.isPending ? (
+                  <p role="status" className="text-sm">
+                    Loading measurement fields…
+                  </p>
+                ) : null}
+                {garment && configured.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    This stitching type has no measurement fields in Settings.
+                  </p>
+                ) : null}
+                {configured.length ? (
+                  <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                    {configured.map(({ id: fieldId, index, label, value }) => (
+                      <div key={fieldId} className="min-w-0 space-y-1 rounded-md bg-muted/40 p-2">
+                        <Label htmlFor={`stitch-field-${fieldId}`} className="block text-xs">
+                          {label}
+                        </Label>
+                        <Input
+                          id={`stitch-field-${fieldId}`}
+                          value={value}
+                          maxLength={40}
+                          onChange={(event) => {
+                            const next = event.target.value;
+                            if (index === -1)
+                              setMeasurements((current) => [...current, { label, value: next }]);
+                            else updateRow(setMeasurements, index, { value: next });
+                          }}
+                        />
+                      </div>
+                    ))}
+                  </div>
+                ) : null}
+                {additional.length ? (
+                  <section className="space-y-2" aria-label="Additional measurements">
+                    <h3 className="text-sm font-semibold">Additional measurements</h3>
+                    <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                      {additional.map(({ index, label, value }, row) => (
+                        <div key={index} className="min-w-0 space-y-1 rounded-md bg-muted/40 p-2">
+                          <Input
+                            aria-label={`Additional measurement ${row + 1} name`}
+                            value={label}
+                            placeholder="Measurement name"
+                            maxLength={40}
+                            onChange={(event) =>
+                              updateRow(setMeasurements, index, { label: event.target.value })
+                            }
+                          />
+                          <Input
+                            aria-label={`Additional measurement ${row + 1} value`}
+                            value={value}
+                            placeholder="Value"
+                            maxLength={40}
+                            onChange={(event) =>
+                              updateRow(setMeasurements, index, { value: event.target.value })
+                            }
+                          />
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                ) : null}
+                <Field label="Other measurements (optional)" id="stitch-other-measurements">
+                  <Textarea
+                    id="stitch-other-measurements"
+                    value={specification.otherMeasurements}
+                    maxLength={1000}
+                    onChange={(event) =>
+                      setSpecification({ ...specification, otherMeasurements: event.target.value })
+                    }
+                  />
+                </Field>
+              </div>
+            ) : null}
+            <div className="grid gap-4 sm:grid-cols-2">
+              <Field label="Assign tailor" id="stitch-tailor">
+                <select
+                  id="stitch-tailor"
+                  className="block h-9 w-full rounded-md border bg-background px-2"
+                  value={tailorId ?? ""}
+                  disabled={tailors.isPending || tailors.isError || save.isPending}
+                  onChange={(event) => setAssignmentOverride(event.target.value || null)}
+                >
+                  <option value="">Unassigned</option>
+                  {tailorId && !tailors.data?.tailors.some(({ id }) => id === tailorId) ? (
+                    <option value={tailorId}>Previously assigned tailor</option>
+                  ) : null}
+                  {tailors.data?.tailors.map(({ id, name }) => (
+                    <option key={id} value={id}>
+                      {name}
+                    </option>
+                  ))}
+                </select>
+                {tailors.data?.tailors.length === 0 ? (
+                  <p className="text-sm text-muted-foreground">
+                    Add someone to the Tailoring department in Team to assign orders.
+                  </p>
+                ) : null}
+                {tailors.error ? (
+                  <p role="alert" className="text-sm text-destructive">
+                    {tailors.error.message}
+                  </p>
+                ) : null}
+              </Field>
+              <Field label="Due date" id="stitch-delivery">
+                <Input
+                  id="stitch-delivery"
+                  type="date"
+                  value={deliveryOn}
+                  required={!id}
+                  onChange={(event) => setDeliveryOn(event.target.value)}
+                />
+              </Field>
+              <Field label="Stitching charge ₹ (optional)" id="stitch-amount">
+                <Input
+                  id="stitch-amount"
+                  readOnly={Boolean(billing?.bill)}
+                  value={amount}
+                  onChange={(event) => setAmount(event.target.value)}
+                  required
+                />
+              </Field>
+              <Field label="Size (optional)" id="stitch-size">
+                <Input
+                  id="stitch-size"
+                  value={specification.size}
+                  maxLength={40}
+                  placeholder="e.g. M, 38"
+                  onChange={(event) =>
+                    setSpecification({ ...specification, size: event.target.value })
+                  }
+                />
+              </Field>
+            </div>
+            {id ? (
+              <Field label="Status" id="stitch-status">
+                <Select
+                  value={status}
+                  onValueChange={(value) => setStatus(value as StitchingStatus)}
+                >
+                  <SelectTrigger id="stitch-status">
+                    <SelectValue />
+                  </SelectTrigger>
+                  <SelectContent>
+                    {STITCHING_STATUSES.map((item) => (
+                      <SelectItem key={item} value={item}>
+                        {item}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+              </Field>
+            ) : null}
+            <Field label="Notes" id="stitch-notes">
+              <Textarea
+                id="stitch-notes"
+                value={specification.notes}
+                maxLength={1000}
+                onChange={(event) =>
+                  setSpecification({ ...specification, notes: event.target.value })
+                }
+              />
+            </Field>
           </div>
-        </details>
+        </div>
         <div className="flex flex-wrap justify-end gap-3">
           {!id ? (
             <Button type="button" variant="outline" onClick={onBack}>
@@ -1942,8 +1944,8 @@ function TailoringDetail({
     ["Garment", order.productName],
     ["Recorded", slashDate(order.orderedOn)],
     ["Bag", order.bagNo],
+    ["Bill number", order.billNo],
     ["Stitching for", order.wearer],
-    ["Category", order.category],
     ["Design / details", order.design],
     ["Size", order.size],
     [

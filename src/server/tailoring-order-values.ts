@@ -2,11 +2,12 @@ import { blankToNull } from "@/lib/customers";
 import type { StitchingOrderInput } from "@/lib/stitching";
 
 export function tailoringOrderValues(
-  input: Omit<StitchingOrderInput, "customerId" | "measurements">,
+  input: Omit<StitchingOrderInput, "customerId" | "measurements" | "billNo"> & { billNo?: string },
 ) {
   return {
     stitching_product_id: input.productId,
     bag_no: blankToNull(input.bagNo),
+    ...(input.billNo !== undefined ? { manual_bill_no: blankToNull(input.billNo) } : {}),
     ordered_on: input.orderedOn,
     delivery_on: input.deliveryOn || null,
     status: input.status,

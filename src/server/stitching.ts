@@ -31,6 +31,7 @@ type OrderRow = {
   customer_id: string;
   stitching_product_id: string | null;
   bag_no: string | null;
+  manual_bill_no?: string | null;
   ordered_on: string;
   delivery_on: string | null;
   status: string;
@@ -50,7 +51,7 @@ type OrderRow = {
 const orderFields =
   "id,order_no,customer_id,stitching_product_id,bag_no,ordered_on,delivery_on,status,amount,description,processes";
 const detailFields =
-  "customer_record,wearer,garment_category,design_details,garment_size,tailoring_notes,other_measurements";
+  "customer_record,wearer,garment_category,design_details,garment_size,tailoring_notes,other_measurements,manual_bill_no";
 
 export async function tailoringRecordsAvailable() {
   const { error } = await supabaseAdmin.from("stitching_orders").select("customer_record").limit(0);
@@ -212,7 +213,9 @@ stitching.get("/", async (c) => {
             `bag_no.ilike.%${safe}%`,
             ...(customerIds.length ? [`customer_id.in.(${customerIds.join(",")})`] : []),
             ...(garmentIds.length ? [`stitching_product_id.in.(${garmentIds.join(",")})`] : []),
-            ...(hasRecords ? [`wearer.ilike.%${safe}%`, `design_details.ilike.%${safe}%`] : []),
+            ...(hasRecords
+              ? [`wearer.ilike.%${safe}%`, `design_details.ilike.%${safe}%`, `manual_bill_no.ilike.%${safe}%`]
+              : []),
           ].join(","),
         )
       : filtered;
@@ -544,6 +547,7 @@ function toOrder(
     productId: row.stitching_product_id ?? "",
     productName: row.stitching_product_id ? (products.get(row.stitching_product_id) ?? "") : "",
     bagNo: row.bag_no,
+    billNo: row.manual_bill_no ?? null,
     orderedOn: row.ordered_on,
     deliveryOn: row.delivery_on,
     status: isStatus(row.status) ? row.status : "PENDING",

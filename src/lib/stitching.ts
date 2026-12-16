@@ -37,6 +37,7 @@ export type StitchingOrder = {
   productId: string;
   productName: string;
   bagNo: string | null;
+  billNo?: string | null;
   orderedOn: string;
   deliveryOn: string | null;
   status: StitchingStatus;
@@ -72,6 +73,7 @@ export const stitchingOrderSchema = z.object({
   customerId: z.string().uuid("Choose a customer."),
   productId: z.string().uuid("Choose a garment."),
   bagNo: z.string().trim().max(40, "Bag number is too long."),
+  billNo: z.string().trim().min(1, "Enter the bill number.").max(40, "Bill number is too long."),
   orderedOn: day,
   deliveryOn: z.string().trim(),
   status: z.enum(STITCHING_STATUSES, { message: "Choose a status." }),
