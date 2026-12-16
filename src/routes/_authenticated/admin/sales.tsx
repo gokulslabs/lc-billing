@@ -1022,10 +1022,10 @@ function BillScreen({
                         variant="outline"
                         size="sm"
                         className="mb-2"
-                        aria-label={`Edit price for ${line.inventoryNo}`}
+                        aria-label={`Edit ${line.inventoryNo}`}
                         onClick={() => setPriceEdit(line)}
                       >
-                        Edit price
+                        Edit
                       </Button>
                     )}
                   {editable &&
@@ -1372,7 +1372,7 @@ function BillScreen({
         <Dialog open onOpenChange={(open) => { if (!open) setPriceEdit(null); }}>
           <DialogContent className="sm:max-w-md">
             <DialogHeader>
-              <DialogTitle>Edit price for {priceEdit.inventoryNo}</DialogTitle>
+              <DialogTitle>Edit {priceEdit.inventoryNo}</DialogTitle>
               <DialogDescription>Change the rate or discount for this item. Quantity stays the same.</DialogDescription>
             </DialogHeader>
             <InvoiceLinePriceForm
