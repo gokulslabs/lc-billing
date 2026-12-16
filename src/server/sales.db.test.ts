@@ -54,6 +54,42 @@ describe.skipIf(!allowed)("invoice database integrity", () => {
     await sql.end();
   });
 
+  it("reserves inventory numbers after deletion and renumbering and skips historical ranges", async () => {
+    const [group] = await sql<{ id: string }[]>`
+      insert into product_groups (code, name) values ('QAR', 'Reservation tests') returning id
+    `;
+    const [product] = await sql<{ id: string }[]>`
+      insert into products (code, name, group_id, unit, price)
+      values ('QAR-1', 'Test product', ${group!.id}, 'NO', 100) returning id
+    `;
+    const insert = (number: string) => sql<{ id: string }[]>`
+      insert into inventory_items (inventory_no, product_id, quantity, received_quantity, status)
+      values (${number}, ${product!.id}, 1, 1, 'available') returning id
+    `;
+    const [stock] = await insert("QA-RESERVE-A");
+    await sql`update inventory_items set inventory_no = 'QA-RESERVE-B' where id = ${stock!.id}`;
+    await sql`delete from inventory_items where id = ${stock!.id}`;
+    await expect(insert(" qa-reserve-a ")).rejects.toMatchObject({ code: "23505" });
+    await expect(insert("QA-RESERVE-B")).rejects.toMatchObject({ code: "23505" });
+    const results = await Promise.allSettled([insert("QA-RACE"), insert(" qa-race ")]);
+    expect(results.filter((result) => result.status === "fulfilled")).toHaveLength(1);
+
+    const [counter] = await sql<{ first: string; last: string; following: string }[]>`
+      select prefix || lpad((last_number+1)::text, digits, '0') as first,
+        prefix || lpad((last_number+2)::text, digits, '0') as last,
+        prefix || lpad((last_number+3)::text, digits, '0') as following
+      from inventory_number_counter where singleton
+    `;
+    await sql`insert into legacy_purchase_receipts
+      (legacy_id, purchased_on, product_code, group_name, product_name, quantity, unit, first_inventory_no, last_inventory_no)
+      values (999999, '2026-01-01', 'QAR-1', 'Test', 'Test', 2, 'NO', ${counter!.first}, ${counter!.last})`;
+    await expect(insert(counter!.first)).rejects.toMatchObject({ code: "23505" });
+    const allocated = await sql<{ inventory_no: string }[]>`
+      select inventory_no from shop_add_stock(${product!.id}, 1, 1, null, null, null)
+    `;
+    expect(allocated).toEqual([{ inventory_no: counter!.following }]);
+  });
+
   it("allocates 12 concurrent product codes and rejects duplicate manual inserts and edits", async () => {
     const [group] = await sql<
       { id: string }[]
