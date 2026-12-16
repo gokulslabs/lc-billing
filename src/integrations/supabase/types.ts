@@ -217,8 +217,6 @@ export type Database = {
       };
       inventory_items: {
         Row: {
-          receipt_batch: string | null;
-          source_stock_id: string | null;
           stock_verified_at: string | null;
           stock_verified_quantity: number | null;
           created_at: string;
@@ -837,20 +835,29 @@ export type Database = {
         };
         Returns: undefined;
       };
-      shop_labels: {
-        Args: { p_numbers: string[]; p_actor: string; p_reason: string | null; p_preview: Json };
-        Returns: Json;
-      };
-      shop_stock_report: { Args: { p_day: string | null }; Returns: Json };
-      shop_review_label: {
+      shop_adjust_stock: {
         Args: {
           p_id: string;
+          p_expected: number;
+          p_quantity: number | null;
+          p_status: string | null;
           p_actor: string;
-          p_evidence: string;
-          p_count: number;
-          p_split: boolean;
         };
-        Returns: string[];
+        Returns: Database["public"]["Tables"]["inventory_items"]["Row"][];
+      };
+      shop_receive_stock_once: {
+        Args: {
+          p_key: string;
+          p_actor: string;
+          p_product_id: string;
+          p_number: string | null;
+          p_count: number;
+          p_quantity: number;
+          p_cost: number | null;
+          p_supplier: string | null;
+          p_bill: string | null;
+        };
+        Returns: Database["public"]["Tables"]["inventory_items"]["Row"][];
       };
       shop_add_stock: {
         Args: {

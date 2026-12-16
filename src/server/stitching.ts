@@ -51,7 +51,14 @@ type OrderRow = {
 const orderFields =
   "id,order_no,customer_id,stitching_product_id,bag_no,ordered_on,delivery_on,status,amount,description,processes";
 const detailFields =
-  "customer_record,wearer,garment_category,design_details,garment_size,tailoring_notes,other_measurements,manual_bill_no";
+  "customer_record,wearer,garment_category,design_details,garment_size,tailoring_notes,other_measurements";
+
+async function tailoringBillNumbersAvailable() {
+  const { error } = await supabaseAdmin.from("stitching_orders").select("manual_bill_no").limit(0);
+  if (!error) return true;
+  if (error.code === "42703" || error.code === "PGRST204") return false;
+  throw new Error("Could not check tailoring bill numbers.");
+}
 
 export async function tailoringRecordsAvailable() {
   const { error } = await supabaseAdmin.from("stitching_orders").select("customer_record").limit(0);
@@ -158,6 +165,7 @@ stitching.get("/", async (c) => {
   const page = readPage(c.req.query("page"));
   if (q && !safe) return c.json({ orders: [], total: 0, page });
   const hasRecords = (scoped || exporting) && (await tailoringRecordsAvailable());
+  const hasBillNumbers = hasRecords && (await tailoringBillNumbersAvailable());
   if (view === "orders" && !hasRecords) return c.json({ orders: [], total: 0, page });
   const namedGarments = safe
     ? await supabaseAdmin.from("stitching_products").select("id").ilike("name", `%${safe}%`)
@@ -174,7 +182,7 @@ stitching.get("/", async (c) => {
   const customerIds = ((namedCustomers.data ?? []) as { id: string }[]).map((row) => row.id);
   const today = shopToday();
   const fields = hasRecords
-    ? `${orderFields},${detailFields}${view === "orders" ? ",assigned_tailor:employees!stitching_orders_tailor_id_fkey(full_name)" : ""}`
+    ? `${orderFields},${detailFields}${hasBillNumbers ? ",manual_bill_no" : ""}${view === "orders" ? ",assigned_tailor:employees!stitching_orders_tailor_id_fkey(full_name)" : ""}`
     : orderFields;
   const ordersQuery = () => {
     const ranked = supabaseAdmin
@@ -214,7 +222,11 @@ stitching.get("/", async (c) => {
             ...(customerIds.length ? [`customer_id.in.(${customerIds.join(",")})`] : []),
             ...(garmentIds.length ? [`stitching_product_id.in.(${garmentIds.join(",")})`] : []),
             ...(hasRecords
-              ? [`wearer.ilike.%${safe}%`, `design_details.ilike.%${safe}%`, `manual_bill_no.ilike.%${safe}%`]
+              ? [
+                  `wearer.ilike.%${safe}%`,
+                  `design_details.ilike.%${safe}%`,
+                  ...(hasBillNumbers ? [`manual_bill_no.ilike.%${safe}%`] : []),
+                ]
               : []),
           ].join(","),
         )
@@ -324,6 +336,8 @@ async function tailoringListDetails(
 }
 
 stitching.post("/", async (c) => {
+  if (!(await tailoringBillNumbersAvailable()))
+    return c.json({ error: "The tailoring bill number database update is required." }, 503);
   const parsed = await readOrder(c);
   if ("error" in parsed) return c.json({ error: parsed.error }, parsed.status);
   if (!parsed.deliveryOn) return c.json({ error: "Choose a due date." }, 400);
@@ -367,6 +381,8 @@ stitching.patch("/:id/status", async (c) => {
 });
 
 stitching.patch("/:id", async (c) => {
+  if (!(await tailoringBillNumbersAvailable()))
+    return c.json({ error: "The tailoring bill number database update is required." }, 503);
   const id = c.req.param("id");
   const parsed = await readOrder(c);
   if ("error" in parsed) return c.json({ error: parsed.error }, parsed.status);
@@ -429,9 +445,10 @@ async function readOrder(c: { req: { json: () => Promise<unknown> } }): Promise<
 
 async function loadOrder(id: string): Promise<StitchingOrder | null> {
   const available = await tailoringRecordsAvailable();
+  const billNumbers = available && (await tailoringBillNumbersAvailable());
   const { data, error } = await supabaseAdmin
     .from("stitching_orders")
-    .select(available ? `${orderFields},${detailFields}` : orderFields)
+    .select(available ? `${orderFields},${detailFields}${billNumbers ? ",manual_bill_no" : ""}` : orderFields)
     .eq("id", id)
     .maybeSingle()
     .overrideTypes<OrderRow, { merge: false }>();

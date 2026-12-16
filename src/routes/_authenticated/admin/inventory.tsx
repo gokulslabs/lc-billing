@@ -1,13 +1,12 @@
-import { useDeferredValue, useState, type ReactNode } from "react";
-import { Barcode, Pencil, Plus } from "lucide-react";
-
+import { useDeferredValue, useEffect, useRef, useState, type ReactNode } from "react";
+import { Barcode, Ellipsis, Pencil, Plus } from "lucide-react";
+import { flushSync } from "react-dom";
 import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { z } from "zod";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
 import {
-  barcodeSelection,
   purchaseInventoryLabel,
   INVENTORY_SORTS,
   type InventoryItem,
@@ -17,7 +16,7 @@ import {
 import { formatRupees, unitLabel, type Product, type ProductGroup } from "@/lib/products";
 import { monthStart } from "@/lib/reports";
 import { lineAmount, shopToday } from "@/lib/sales";
-import { type BarcodeLabel } from "@/components/app/BarcodeLabel";
+import { LabelSheet, type BarcodeLabel } from "@/components/app/BarcodeLabel";
 import { barcodeLabelsDocument } from "@/lib/barcode-labels";
 import { printHtmlInSameTab } from "@/components/app/ShopSlip";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
@@ -27,6 +26,12 @@ import { PAGE_SIZE } from "@/lib/paging";
 import { DeskTable, PhoneCard, PhoneCards } from "@/components/app/PhoneList";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import {
   Dialog,
   DialogContent,
@@ -78,11 +83,6 @@ function InventoryPage() {
   const navigate = Route.useNavigate();
   const [tab, setTab] = useState("stock");
   const [addStock, setAddStock] = useState(false);
-  const [selection, setSelection] = useState<string[]>([]);
-  function choose(numbers: string[]) {
-    setSelection(numbers);
-    setTab("barcodes");
-  }
   const activeTab = receive ? "stock" : tab;
   return (
     <div className="mx-auto w-full min-w-0 max-w-[100rem] space-y-5 p-4 md:p-8">
@@ -115,11 +115,9 @@ function InventoryPage() {
           <TabsTrigger value="stock">Stock numbers</TabsTrigger>
           <TabsTrigger value="purchases">Purchases</TabsTrigger>
           <TabsTrigger value="barcodes">Barcodes</TabsTrigger>
-          <TabsTrigger value="checks">Stock checks</TabsTrigger>
         </TabsList>
         <TabsContent value="stock">
           <StockPanel
-            choose={choose}
             addStock={addStock || Boolean(receive)}
             receivingProductId={receive}
             onCloseAdd={() => {
@@ -135,26 +133,21 @@ function InventoryPage() {
           />
         </TabsContent>
         <TabsContent value="purchases">
-          <PurchasesPanel choose={choose} />
+          <PurchasesPanel />
         </TabsContent>
         <TabsContent value="barcodes">
-          <BarcodePanel initial={selection} />
-        </TabsContent>
-        <TabsContent value="checks">
-          <Checks choose={choose} />
+          <BarcodePanel />
         </TabsContent>
       </Tabs>
     </div>
   );
 }
 
-type Picker = { choose: (numbers: string[]) => void };
 function StockPanel({
-  choose,
   addStock,
   receivingProductId,
   onCloseAdd,
-}: Picker & {
+}: {
   addStock: boolean;
   receivingProductId: string | undefined;
   onCloseAdd: () => void;
@@ -172,25 +165,29 @@ function StockPanel({
   const [page, setPage] = useState(1);
   const [status, setStatus] = useState("all");
   const [editor, setEditor] = useState<InventoryItem | "new" | null>(null);
-  const [picked, pick] = useState<string[]>([]);
-  function select(item: InventoryItem) {
-    return (
-      <input
-        type="checkbox"
-        className="mr-2 accent-primary"
-        aria-label={"Select " + item.inventoryNo}
-        disabled={item.status !== "available" || item.quantity <= 0}
-        checked={picked.includes(item.inventoryNo)}
-        onChange={(e) =>
-          pick(
-            e.target.checked
-              ? [...picked, item.inventoryNo]
-              : picked.filter((n) => n !== item.inventoryNo),
-          )
-        }
-      />
+  const [stickers, setStickers] = useState<BarcodeLabel[]>([]);
+  const previewRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    if (stickers.length === 0) return;
+    const frame = requestAnimationFrame(() =>
+      previewRef.current?.scrollIntoView({ behavior: "smooth", block: "start" }),
     );
-  }
+    return () => cancelAnimationFrame(frame);
+  }, [stickers]);
+  const labelPreview = useMutation({
+    mutationFn: (item: InventoryItem) =>
+      apiFetch<{ labels: BarcodeLabel[] }>(
+        `/api/inventory/barcodes?${new URLSearchParams({ starting: item.inventoryNo })}`,
+      ),
+    onSuccess: (result) => {
+      flushSync(() => setStickers(result.labels));
+      printBarcodeSheet(result.labels);
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  const printInventoryItem = (item: InventoryItem) => {
+    labelPreview.mutate(item);
+  };
   const groups = useQuery({
     queryKey: ["product-groups"],
     queryFn: () => apiFetch<{ groups: ProductGroup[] }>("/api/product-groups"),
@@ -357,16 +354,6 @@ function StockPanel({
             {stock.error.message}
           </p>
         ) : null}
-        {picked.length > 0 ? (
-          <div className="flex gap-2 p-3">
-            <Button disabled={picked.length > 200} onClick={() => choose(picked)}>
-              Preview selected ({picked.length}/200)
-            </Button>
-            <Button variant="outline" onClick={() => pick([])}>
-              Clear
-            </Button>
-          </div>
-        ) : null}
         {!stock.isLoading && rows.length === 0 ? (
           <p className="p-6 text-center text-sm text-muted-foreground">
             No stock matches these filters.
@@ -378,20 +365,15 @@ function StockPanel({
               {rows.map((item) => (
                 <PhoneCard
                   key={item.id}
-                  title={
-                    <>
-                      {select(item)}
-                      {item.productName}
-                    </>
-                  }
+                  title={item.productName}
                   detail={`${item.inventoryNo} · ${item.productCode} · ${item.groupName} · ${unitLabel(item.unit)} · ${formatRupees(item.price)} · qty ${formatQty(item.quantity)} · ${item.status}`}
                 >
                   <Button
                     variant="outline"
                     size="sm"
                     className="rounded-full"
-                    disabled={item.status !== "available" || item.quantity <= 0}
-                    onClick={() => choose([item.inventoryNo])}
+                    disabled={labelPreview.isPending}
+                    onClick={() => printInventoryItem(item)}
                   >
                     Print
                   </Button>
@@ -402,6 +384,25 @@ function StockPanel({
                     onClick={() => setEditor(item)}
                   >
                     Edit
+                  </Button>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    className="rounded-full"
+                    onClick={() => {
+                      if (
+                        !window.confirm(
+                          `Remove inventory ${item.inventoryNo}? This cannot be undone.`,
+                        )
+                      )
+                        return;
+                      void apiFetch(`/api/inventory/${item.id}`, { method: "DELETE" })
+                        .then(() => queryClient.invalidateQueries({ queryKey: ["inventory"] }))
+                        .then(() => queryClient.invalidateQueries({ queryKey: ["products"] }))
+                        .catch((reason: Error) => toast.error(reason.message));
+                    }}
+                  >
+                    Remove
                   </Button>
                 </PhoneCard>
               ))}
@@ -425,7 +426,6 @@ function StockPanel({
                   {rows.map((item) => (
                     <TableRow key={item.id}>
                       <TableCell className="whitespace-nowrap font-mono text-sm">
-                        {select(item)}
                         {item.inventoryNo}
                       </TableCell>
                       <TableCell className="whitespace-nowrap font-mono text-sm text-primary">
@@ -455,8 +455,8 @@ function StockPanel({
                             size="icon"
                             title="Print barcode"
                             aria-label={`Print barcode for ${item.inventoryNo}`}
-                            disabled={item.status !== "available" || item.quantity <= 0}
-                            onClick={() => choose([item.inventoryNo])}
+                            disabled={labelPreview.isPending}
+                            onClick={() => printInventoryItem(item)}
                           >
                             <Barcode aria-hidden />
                           </Button>
@@ -469,6 +469,39 @@ function StockPanel({
                           >
                             <Pencil aria-hidden />
                           </Button>
+                          <DropdownMenu>
+                            <DropdownMenuTrigger asChild>
+                              <Button
+                                variant="ghost"
+                                size="icon"
+                                aria-label={`More actions for ${item.inventoryNo}`}
+                              >
+                                <Ellipsis aria-hidden />
+                              </Button>
+                            </DropdownMenuTrigger>
+                            <DropdownMenuContent align="end">
+                              <DropdownMenuItem
+                                onSelect={() => {
+                                  if (
+                                    !window.confirm(
+                                      `Remove inventory ${item.inventoryNo}? This cannot be undone.`,
+                                    )
+                                  )
+                                    return;
+                                  void apiFetch(`/api/inventory/${item.id}`, { method: "DELETE" })
+                                    .then(() =>
+                                      queryClient.invalidateQueries({ queryKey: ["inventory"] }),
+                                    )
+                                    .then(() =>
+                                      queryClient.invalidateQueries({ queryKey: ["products"] }),
+                                    )
+                                    .catch((reason: Error) => toast.error(reason.message));
+                                }}
+                              >
+                                Remove
+                              </DropdownMenuItem>
+                            </DropdownMenuContent>
+                          </DropdownMenu>
                         </div>
                       </TableCell>
                     </TableRow>
@@ -489,6 +522,24 @@ function StockPanel({
           </div>
         ) : null}
       </section>
+      {stickers.length > 0 ? (
+        <div ref={previewRef} className="scroll-mt-4 space-y-3">
+          <div className="flex items-center justify-between gap-3 print:hidden">
+            <p className="text-sm text-muted-foreground">
+              Preview · {stickers.length} barcode label{stickers.length === 1 ? "" : "s"}
+            </p>
+            <Button
+              type="button"
+              variant="outline"
+              className="rounded-full"
+              onClick={() => printBarcodeSheet(stickers)}
+            >
+              Print
+            </Button>
+          </div>
+          <LabelSheet labels={stickers} />
+        </div>
+      ) : null}
       {addStock || editor !== null ? (
         <StockDialog
           item={editor === "new" ? null : editor}
@@ -503,7 +554,13 @@ function StockPanel({
             setEditor(null);
             onCloseAdd();
             if (created.length > 0) {
-              choose(created.map((row) => row.inventoryNo));
+              setStickers(
+                created.map((row) => ({
+                  number: row.inventoryNo,
+                  caption: row.productName,
+                  price: row.price,
+                })),
+              );
             }
             void queryClient.invalidateQueries({ queryKey: ["inventory"] });
             void queryClient.invalidateQueries({ queryKey: ["products"] });
@@ -556,6 +613,7 @@ function StockDialog({
       : choices;
   const selected = listing.find((product) => product.id === productId);
 
+  const receiptKey = useRef(crypto.randomUUID());
   const save = useMutation({
     mutationFn: () => {
       const amount = Number(quantity);
@@ -567,6 +625,7 @@ function StockDialog({
       if (!item && paid === undefined) throw new Error("Enter the cost.");
       if (paid !== undefined && !Number.isFinite(paid)) throw new Error("Enter the cost.");
       const body = JSON.stringify({
+        ...(!item ? { idempotencyKey: receiptKey.current } : {}),
         productId,
         inventoryNo: item?.inventoryNo ?? "",
         quantity: amount,
@@ -612,18 +671,13 @@ function StockDialog({
           <Field label="Find product" id="stock-find">
             <Input
               id="stock-find"
-              disabled={!!item}
               value={productQuery}
               onChange={(event) => setProductQuery(event.target.value)}
               placeholder="Code or name"
             />
           </Field>
           <Field label="Product" id="stock-product">
-            <Select
-              disabled={!!item}
-              {...(productId ? { value: productId } : {})}
-              onValueChange={setProductId}
-            >
+            <Select {...(productId ? { value: productId } : {})} onValueChange={setProductId}>
               <SelectTrigger id="stock-product">
                 <SelectValue
                   placeholder={
@@ -712,268 +766,117 @@ function StockDialog({
   );
 }
 
-type Verified = BarcodeLabel & { name: string; quantity: number; unit: string; reprint: boolean };
-function BarcodePanel({ initial }: { initial: string[] }) {
-  const [input, setInput] = useState(initial.join("\n"));
-  const [reason, setReason] = useState("");
-  const [labels, setLabels] = useState<Verified[]>([]);
-  const request = useMutation({
-    mutationFn: async (print: boolean) => {
-      const numbers = barcodeSelection.safeParse(input.trim().split(/[\s,]+/));
-      if (!numbers.success)
-        throw new Error("Enter 1–200 distinct IN numbers. Ranges and placeholders are blocked.");
-      if (print && !labels.length) throw new Error("Preview the selection first.");
-      return apiFetch<{ labels: Verified[] }>("/api/inventory/barcodes", {
-        method: "POST",
-        body: JSON.stringify({
-          numbers: numbers.data,
-          ...(print ? { preview: labels, reason } : {}),
-        }),
-      });
+function BarcodePanel() {
+  const [starting, setStarting] = useState("");
+  const [quantity, setQuantity] = useState("");
+  const [labels, setLabels] = useState<BarcodeLabel[]>([]);
+  const print = useMutation({
+    mutationFn: (_shouldPrint: boolean) => {
+      const params = new URLSearchParams({ starting: starting.trim() });
+      if (quantity) params.set("quantity", quantity);
+      return apiFetch<{ numbers: string[]; labels: BarcodeLabel[] }>(
+        `/api/inventory/barcodes?${params.toString()}`,
+      );
     },
-    onSuccess: (result, print) => {
-      if (print) {
-        setLabels([]);
-        setReason("");
-        printBarcodeSheet(result.labels);
-      } else setLabels(result.labels);
+    onSuccess: (result, shouldPrint) => {
+      flushSync(() => setLabels(result.labels));
+      if (shouldPrint) printBarcodeSheet(result.labels);
     },
-    onError: () => setLabels([]),
+    onError: (error: Error) => toast.error(error.message),
   });
-  const replace = labels.some((row) => row.reprint);
+
   return (
-    <section className="space-y-4 rounded-2xl border bg-card p-5">
-      <h2 className="font-semibold">Print saved stock labels</h2>
+    <div className="space-y-4">
       <p className="text-sm text-muted-foreground">
-        Select pieces in Stock numbers, open a purchase, or scan the exact numbers below. One
-        sticker per piece or roll. Remove sold items from the list.
+        For ordinary NO stock, Auto prints one label per available piece, counting up from that
+        number. The full range must exist as available stock for the same product. The 17 reviewed
+        lots and stock measured in metres use one barcode; a custom count prints copies of it. For
+        ordinary NO stock, a custom count prints that many consecutive labels. Product codes list
+        saved inventory numbers for that product.
       </p>
-      <textarea
-        className="w-full rounded-xl border bg-background p-3 font-mono"
-        aria-label="Inventory numbers"
-        rows={5}
-        placeholder="One IN number per line"
-        disabled={request.isPending}
-        value={input}
-        onChange={(e) => {
-          setInput(e.target.value);
+      <form
+        className="flex flex-wrap items-end gap-3"
+        onSubmit={(event) => {
+          event.preventDefault();
           setLabels([]);
-          setReason("");
-          request.reset();
+          print.mutate(false);
         }}
-      />
-      <Button disabled={request.isPending || !input.trim()} onClick={() => request.mutate(false)}>
-        Preview labels
-      </Button>
-      {request.error ? (
-        <p role="alert" className="text-destructive">
-          {request.error.message}
-        </p>
-      ) : null}
-      {labels.length > 0 ? (
-        <>
-          <p className="font-medium">
-            {labels.length} labels · Match each item and price before printing
-          </p>
-          <div className="max-h-64 overflow-auto">
-            {labels.map((l) => (
-              <div className="border-b py-2 text-sm" key={l.number}>
-                {l.number} · {l.caption} · {l.name} · {formatRupees(l.price)} · {l.quantity}{" "}
-                {l.unit} {l.reprint ? " · Replacement" : ""}
-              </div>
-            ))}
-          </div>
-          {replace ? (
-            <Field
-              label="Replacement reason (required for existing or previously printed labels)"
-              id="reason"
-            >
-              <Input
-                id="reason"
-                placeholder="For example, damaged sticker"
-                value={reason}
-                maxLength={160}
-                onChange={(e) => setReason(e.target.value)}
-              />
-            </Field>
-          ) : null}
-          <Button
-            disabled={request.isPending || (replace && reason.trim().length < 4)}
-            onClick={() => request.mutate(true)}
-          >
-            Confirm and print {labels.length}
-          </Button>
-          <p className="text-xs text-muted-foreground">
-            Print requests are logged when the print dialog opens, including cancelled requests.
-          </p>
-        </>
-      ) : null}
-    </section>
-  );
-}
-type Issue = {
-  id: string;
-  inventory_no: string;
-  code: string;
-  unit: string;
-  quantity: number;
-  status: string;
-  received_quantity: number;
-  keep_lot_barcode?: boolean;
-  billed: number;
-  bills: string | null;
-  review: string | null;
-  issue: string;
-};
-type Report = {
-  issues: Issue[];
-  days: string[];
-  history: {
-    at: string;
-    action: string;
-    actor_id: string;
-    detail: { number: string; reason?: string; evidence?: string; replacement_numbers?: string[] };
-  }[];
-};
-function Checks({ choose }: Picker) {
-  const [day, setDay] = useState("");
-  const [q, setQ] = useState("");
-  const client = useQueryClient();
-  const report = useQuery({
-    queryKey: ["stock-checks", day],
-    queryFn: () => apiFetch<Report>("/api/inventory/checks?day=" + day),
-    retry: false,
-  });
-  const review = useMutation({
-    mutationFn: (body: object) =>
-      apiFetch<{ numbers: string[] }>("/api/inventory/checks", {
-        method: "POST",
-        body: JSON.stringify(body),
-      }),
-    onSuccess: ({ numbers }) => {
-      void client.invalidateQueries();
-      toast.success("Review recorded.");
-      if (numbers.length) choose(numbers);
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-  function verify(row: Issue) {
-    const split = !row.keep_lot_barcode && row.unit === "NO" && row.quantity > 1;
-    const count = window.prompt(
-      "Enter the physical count for " + row.inventory_no + " (" + row.unit + ").",
-    );
-    if (!count) return;
-    if (Number(count) !== row.quantity)
-      return void toast.error("Count differs. Keep the hold and reconcile the receipt.");
-    const evidence = window.prompt(
-      "Record the supplier receipt and label evidence. Confirm the product and unit match. Do not enter customer details.",
-    );
-    if (
-      !evidence ||
-      !window.confirm(
-        split
-          ? "Retire this lot and issue " + count + " unique piece numbers?"
-          : "Confirm " +
-              row.code +
-              " and " +
-              row.unit +
-              " match the physical label and receipt? This clears only the label hold.",
-      )
-    )
-      return;
-    review.mutate({ id: row.id, count: Number(count), evidence, split });
-  }
-  if (report.error) return <p role="alert">{report.error.message}</p>;
-  if (!report.data) return <p>Checking stock…</p>;
-  const rows = report.data.issues ?? [];
-  const shown = rows.filter((r) =>
-    [r.inventory_no, r.code, r.issue, r.bills].join(" ").toLowerCase().includes(q.toLowerCase()),
-  );
-  return (
-    <section className="space-y-4 rounded-2xl border bg-card p-5">
-      <h2 className="font-semibold">Stock checks · {rows.length} records to review</h2>
-      <p className="text-sm">
-        Compare the physical label, receipt, bills and returns. Only confirm an exact match. Keep
-        disputed items aside. Daily snapshots run at 12:05 am IST.
-      </p>
-      <div className="flex flex-wrap gap-2">
-        <select
-          className="rounded-lg border bg-background p-2"
-          aria-label="Report date"
-          value={day}
-          onChange={(e) => setDay(e.target.value)}
-        >
-          <option value="">Live inventory</option>
-          {report.data.days?.map((d) => (
-            <option key={d}>{d}</option>
-          ))}
-        </select>
-        <Input
-          className="max-w-sm"
-          placeholder="Number, code, bill or issue"
-          value={q}
-          onChange={(e) => setQ(e.target.value)}
-        />
-        <Button variant="outline" onClick={() => void report.refetch()}>
-          Refresh
+      >
+        <Field label="Product code or inventory no." id="barcode-start">
+          <Input
+            id="barcode-start"
+            value={starting}
+            onChange={(event) => {
+              setStarting(event.target.value);
+              setLabels([]);
+            }}
+            className="w-48"
+            placeholder="SR-0002 or IN0021288"
+            disabled={print.isPending}
+            required
+          />
+        </Field>
+        <Field label="Label count (optional)" id="barcode-quantity">
+          <Input
+            id="barcode-quantity"
+            type="number"
+            min={1}
+            max={200}
+            step={1}
+            value={quantity}
+            onChange={(event) => {
+              setQuantity(event.target.value);
+              setLabels([]);
+            }}
+            className="w-36"
+            placeholder="Auto"
+            disabled={print.isPending}
+          />
+        </Field>
+        <Button type="submit" className="rounded-full" disabled={print.isPending}>
+          {print.isPending ? "Preparing preview…" : "Show"}
         </Button>
-      </div>
-      <div className="max-h-[55vh] divide-y overflow-auto">
-        {shown.map((row) => (
-          <article key={row.id} className="space-y-1 py-3 text-sm">
-            <b>
-              {row.inventory_no} · {row.code} · {row.status}
-            </b>
-            <p>{row.issue}</p>
-            <p className="text-muted-foreground">
-              Received {row.received_quantity} · Billed {row.billed} · Remaining {row.quantity}{" "}
-              {row.unit} · Bills {row.bills || "—"}
-            </p>
-            {!day && row.review && row.status === "available" && row.quantity > 0 ? (
-              <Button
-                size="sm"
-                variant="outline"
-                disabled={review.isPending}
-                onClick={() => verify(row)}
-              >
-                {!row.keep_lot_barcode && row.unit === "NO" && row.quantity > 1
-                  ? "Verify and split lot"
-                  : "Verify label and unit"}
-              </Button>
-            ) : null}
-          </article>
-        ))}
-      </div>
-      <details>
-        <summary className="cursor-pointer font-medium">
-          Latest 200 label requests and reviews
-        </summary>
-        {report.data.history?.map((h, i) => (
-          <p className="border-b py-2 text-sm" key={i}>
-            {new Date(h.at).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })} IST · {h.action}{" "}
-            · {h.detail.number} · {h.detail.reason || h.detail.evidence} · User {h.actor_id}{" "}
-            {h.detail.replacement_numbers?.join(", ")}
-          </p>
-        ))}
-      </details>
-    </section>
+        <Button
+          type="button"
+          variant="outline"
+          className="rounded-full"
+          disabled={print.isPending}
+          onClick={(event) => {
+            if (!event.currentTarget.form?.reportValidity()) return;
+            print.mutate(true);
+          }}
+        >
+          Print
+        </Button>
+        {labels.length > 0 ? (
+          <ExportExcelButton
+            filename="barcode-labels"
+            load={async () => [
+              {
+                name: "Labels",
+                columns: ["Inventory no."],
+                rows: labels.map(({ number }) => [number]),
+              },
+            ]}
+          />
+        ) : null}
+      </form>
+      {labels.length > 0 ? (
+        <section className="space-y-3" aria-label="Barcode label preview">
+          <div className="text-sm font-medium">
+            Preview · {labels.length} label
+            {labels.length === 1 ? "" : "s"}
+          </div>
+          <LabelSheet labels={labels} />
+        </section>
+      ) : null}
+    </div>
   );
 }
+
 type StockGroup = { id: string; name: string; quantity: number; amount: number };
 
-function PurchasesPanel({ choose }: Picker) {
-  function receiptButton(row: PurchaseLine) {
-    return row.legacyId ? (
-      <span className="text-xs text-muted-foreground">
-        Historical range · check individual labels
-      </span>
-    ) : (
-      <Button variant="outline" size="sm" onClick={() => choose(row.inventoryNos)}>
-        Review labels ({row.inventoryNos.length})
-      </Button>
-    );
-  }
-
+function PurchasesPanel() {
   const today = shopToday();
   const start = monthStart(today);
   const [from, setFrom] = useState(start);
@@ -1073,9 +976,7 @@ function PurchasesPanel({ choose }: Picker) {
                 key={`${row.date}-${row.productId}-${index}`}
                 title={row.productName}
                 detail={`${row.date} · ${row.productCode} · ${row.groupName} · ${formatQty(row.quantity)} ${row.unit} · ${receiptBlank(row.supplierName)} · ${purchaseInventoryLabel(row)}`}
-              >
-                {receiptButton(row)}
-              </PhoneCard>
+              />
             ))}
           </PhoneCards>
           <DeskTable>
@@ -1112,7 +1013,6 @@ function PurchasesPanel({ choose }: Picker) {
                     </TableCell>
                     <TableCell className="whitespace-nowrap font-mono text-sm">
                       {purchaseInventoryLabel(row)}
-                      <div>{receiptButton(row)}</div>
                     </TableCell>
                   </TableRow>
                 ))}

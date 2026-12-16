@@ -12,6 +12,7 @@ import { checkoutSchema, postedInvoiceTailoringSchema } from "@/lib/checkout";
 import { cleanMeasurements } from "@/lib/stitching";
 import { tailoringOrderValues } from "@/server/tailoring-order-values";
 import { quantityForUnit } from "@/lib/inventory";
+import { sharedLotInventoryNumbers } from "@/lib/shared-lot-inventory";
 import type { Unit } from "@/lib/products";
 import {
   BILL_PAYS,
@@ -119,6 +120,7 @@ type StockRow = {
   inventory_no: string;
   product_id: string;
   quantity: number | string;
+  received_quantity: number | string | null;
   status: string;
 };
 
@@ -210,18 +212,30 @@ sales.get("/preview", async (c) => {
 
   // One indexed database lookup returns the stock row and its current product pricing.
   const { data: preview, error: previewError } = await fastInventoryPreview(inventoryNo);
-  if (previewError)
-    return c.json(
-      {
-        error:
-          previewError.code === "PT409"
-            ? previewError.message
-            : "Unable to verify stock. Try again.",
-      },
-      409,
-    );
-  if (!preview) return c.json({ error: "Inventory number not found." }, 404);
-  return c.json({ preview });
+  if (!previewError) {
+    if (preview) return c.json({ preview });
+    // Preserve the existing case-insensitive scan fallback for legacy codes.
+  }
+
+  const stock = await findStock(inventoryNo);
+  if (!stock) return c.json({ error: "Inventory number not found." }, 404);
+  const products = await loadProducts([stock.product_id]);
+  const product = products?.get(stock.product_id);
+  if (!product) return c.json({ error: "Could not load this product." }, 500);
+  return c.json({
+    preview: {
+      inventoryNo: stock.inventory_no,
+      productId: stock.product_id,
+      productCode: product.code,
+      groupName: product.groupName,
+      productName: product.name,
+      unit: product.unit,
+      rate: product.price,
+      discountPercent: product.discountPercent,
+      status: stock.status,
+      available: stock.status === "available" ? Number(stock.quantity) : 0,
+    },
+  });
 });
 
 sales.get("/due", async (c) => {
@@ -554,6 +568,18 @@ sales.post("/:id/lines", async (c) => {
   if (!product) return c.json({ error: "Could not load this product." }, 500);
   const quantityError = quantityForUnit(product.unit, parsed.data.quantity);
   if (quantityError) return c.json({ error: quantityError }, 400);
+  if (
+    product.unit === "NO" &&
+    !sharedLotInventoryNumbers.has(stock.inventory_no.toUpperCase()) &&
+    Number(stock.received_quantity) <= 1
+  ) {
+    const already = await pieceAlreadyBilled(stock.id);
+    if (already === "error") return c.json({ error: "Could not check this NO." }, 500);
+    if (already.length > 0) {
+      const label = already.length === 1 ? `bill ${already[0]}` : `bills ${already.join(", ")}`;
+      return c.json({ error: `This NO is already on ${label}.` }, 400);
+    }
+  }
   const available = Number(stock.quantity);
   if (parsed.data.quantity > available + 0.0001)
     return c.json({ error: "Not enough stock on this inventory number." }, 400);
@@ -610,8 +636,6 @@ sales.post("/:id/lines", async (c) => {
 });
 
 sales.post("/:id/lines/:lineId/replace", async (c) => {
-  const approval = await denyUnlessAdmin(c, "An administrator must confirm the returned item.");
-  if (approval) return approval;
   const ids = z.object({ id: z.uuid(), lineId: z.uuid() }).safeParse(c.req.param());
   if (!ids.success) return c.json({ error: "Choose an invoice item." }, 400);
   const parsed = replaceInvoiceLineSchema.safeParse(await readJson(c));
@@ -661,8 +685,6 @@ sales.post("/:id/lines/:lineId/replace", async (c) => {
 });
 
 sales.post("/:id/lines/:lineId/return", async (c) => {
-  const approval = await denyUnlessAdmin(c, "An administrator must confirm the returned item.");
-  if (approval) return approval;
   const parsed = returnLineSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
   const invoice = await findInvoice(c.req.param("id"));
@@ -1060,6 +1082,22 @@ async function loadDetail(
   };
 }
 
+async function pieceAlreadyBilled(itemId: string): Promise<string[] | "error"> {
+  const { data, error } = await supabaseAdmin
+    .from("invoice_lines")
+    .select("invoice_id")
+    .eq("inventory_item_id", itemId);
+  if (error || !data) return "error";
+  if (data.length === 0) return [];
+  const ids = [...new Set(data.map((row) => row.invoice_id))];
+  const { data: invoices, error: invoiceError } = await supabaseAdmin
+    .from("invoices")
+    .select("bill_no, status")
+    .in("id", ids);
+  if (invoiceError || !invoices) return "error";
+  return invoices.filter((row) => row.status !== "cancelled").map((row) => row.bill_no);
+}
+
 async function customerRecord(id: string): Promise<{ id: string; name: string } | null | "error"> {
   const { data, error } = await supabaseAdmin
     .from("customers")
@@ -1084,7 +1122,7 @@ async function findInvoice(id: string): Promise<InvoiceRow | null> {
 async function findStock(inventoryNo: string): Promise<StockRow | null> {
   const exact = await supabaseAdmin
     .from("inventory_items")
-    .select("id, inventory_no, product_id, quantity, status")
+    .select("id, inventory_no, product_id, quantity, received_quantity, status")
     .eq("inventory_no", inventoryNo)
     .maybeSingle();
   if (exact.error) return null;
@@ -1092,7 +1130,7 @@ async function findStock(inventoryNo: string): Promise<StockRow | null> {
 
   const insensitive = await supabaseAdmin
     .from("inventory_items")
-    .select("id, inventory_no, product_id, quantity, status")
+    .select("id, inventory_no, product_id, quantity, received_quantity, status")
     .ilike("inventory_no", inventoryNumberLikePattern(inventoryNo))
     .maybeSingle();
   return insensitive.error || !insensitive.data ? null : (insensitive.data as StockRow);
@@ -1100,12 +1138,12 @@ async function findStock(inventoryNo: string): Promise<StockRow | null> {
 
 async function fastInventoryPreview(
   inventoryNo: string,
-): Promise<{ data: unknown; error: { code: string; message: string } | null }> {
+): Promise<{ data: unknown; error: unknown }> {
   const client = supabaseAdmin as unknown as {
     rpc: (
       functionName: string,
       args: Record<string, unknown>,
-    ) => Promise<{ data: unknown; error: { code: string; message: string } | null }>;
+    ) => Promise<{ data: unknown; error: unknown }>;
   };
   return client.rpc("shop_preview_inventory_item", { p_inventory_no: inventoryNo });
 }

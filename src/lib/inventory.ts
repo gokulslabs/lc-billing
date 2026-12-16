@@ -1,6 +1,7 @@
 import type { Product } from "@/lib/products";
 import { z } from "zod";
 import type { Unit } from "@/lib/products";
+import { sharedLotInventoryNumbers } from "@/lib/shared-lot-inventory";
 
 export type ProductStock = Product & {
   categoryName: string;
@@ -67,17 +68,24 @@ export const inventoryUpdateSchema = inventorySchema.extend({
   cost: cost.optional(),
 });
 
-export const barcodeSelection = z
-  .array(
-    z
-      .string()
-      .trim()
-      .toUpperCase()
-      .regex(/^IN(?!0+$)[0-9]{1,15}$/, "Use an exact IN number."),
-  )
-  .min(1)
-  .max(200)
-  .refine((rows) => new Set(rows).size === rows.length, "Select each number only once.");
+export const barcodeStartingSchema = z.object({
+  starting: z
+    .string()
+    .trim()
+    .min(1, "Enter a starting number.")
+    .max(40, "Starting number or product code is too long."),
+});
+
+export const barcodeQuantitySchema = z.object({
+  quantity: z
+    .number()
+    .int("Label count must be a whole number.")
+    .min(1, "Print at least one label.")
+    .max(200, "Print at most 200 labels."),
+});
+
+export const barcodeSchema = barcodeStartingSchema.extend(barcodeQuantitySchema.shape);
+
 export type InventoryInput = z.infer<typeof inventorySchema>;
 
 export const INVENTORY_SORTS = [
@@ -118,12 +126,33 @@ export function slipPlan(
   quantity: number,
   inventoryNo: string,
 ): { count: number; each: number } | string {
-  if (inventoryNo.trim()) return "Inventory numbers are assigned automatically.";
-  if (unit === "NO" && Number.isInteger(quantity) && quantity > 1) {
+  const typed = inventoryNo.trim().length > 0;
+  if (unit === "NO" && !typed && Number.isInteger(quantity) && quantity > 1) {
     if (quantity > PIECE_LABEL_LIMIT) return "Print at most 200 labels.";
     return { count: quantity, each: 1 };
   }
   return { count: 1, each: quantity };
+}
+
+export function nextInventoryNo(existing: readonly string[]): string {
+  let max = 0;
+  let prefix = "";
+  let width = 0;
+  for (const value of existing) {
+    const match = /^(\D*)(\d+)$/.exec(value.trim());
+    if (!match?.[2]) continue;
+    const parsed = Number(match[2]);
+    const nextPrefix = match[1] ?? "";
+    if (!Number.isSafeInteger(parsed)) continue;
+    if (parsed < max) continue;
+    if (parsed === max && prefix && !nextPrefix) continue;
+    max = parsed;
+    prefix = nextPrefix;
+    width = match[2].length;
+  }
+  const next = String(max + 1);
+  if (!prefix) return next;
+  return prefix + next.padStart(Math.max(width, next.length), "0");
 }
 
 export type PurchaseLine = {
@@ -143,7 +172,6 @@ export type PurchaseLine = {
 };
 
 export type PurchaseRow = {
-  batch?: string | null;
   createdAt: string;
   inventoryNo: string;
   productId: string;
@@ -175,8 +203,7 @@ export function groupPurchases(
     const date = shopDate(row.createdAt);
     const supplierName = row.supplierName.trim();
     const supplierBillNo = row.supplierBillNo.trim();
-    const key =
-      row.batch ?? `${date}\u0000${row.productId}\u0000${supplierName}\u0000${supplierBillNo}`;
+    const key = `${date}\u0000${row.productId}\u0000${supplierName}\u0000${supplierBillNo}`;
     const current = grouped.get(key);
     const lineCost = row.cost == null ? null : Math.round(row.quantity * row.cost * 100) / 100;
     if (current) {
@@ -240,6 +267,87 @@ function nextCalendarDay(value: string): string {
   const next = new Date(Date.UTC(year ?? 0, (month ?? 1) - 1, date ?? 1));
   next.setUTCDate(next.getUTCDate() + 1);
   return next.toISOString().slice(0, 10);
+}
+
+export function barcodeNumbers(starting: string, count: number): string[] {
+  const match = /^(\D*)(\d+)$/.exec(starting.trim());
+  if (!match?.[2]) return [];
+  const origin = Number(match[2]);
+  if (!Number.isSafeInteger(origin) || !Number.isSafeInteger(origin + count - 1)) return [];
+  const prefix = match[1] ?? "";
+  const width = match[2].length;
+  const numbers: string[] = [];
+  for (let offset = 0; offset < count; offset += 1) {
+    const next = String(origin + offset);
+    numbers.push(prefix + next.padStart(Math.max(width, next.length), "0"));
+  }
+  return numbers;
+}
+
+export type StockBarcodePlan =
+  { numbers: string[]; repeatsStartingNumber: boolean } | { error: string };
+
+export type BarcodeRangeRecord = {
+  inventory_no: string;
+  product_id: string;
+  quantity: number | string;
+  status: string;
+};
+
+/** Plan labels for one stock record. Only the explicitly reviewed legacy lots and rolls share a barcode. */
+export function planStockBarcodeLabels(input: {
+  inventoryNo: string;
+  unit: Unit;
+  groupName: string;
+  availableQuantity: number;
+  requestedCount?: number;
+}): StockBarcodePlan {
+  const inventoryNo = input.inventoryNo.trim();
+  const quantity = Number(input.availableQuantity);
+  if (!Number.isFinite(quantity) || quantity <= 0)
+    return { error: "No stock remains on this inventory number." };
+  if (input.unit === "NO" && !Number.isInteger(quantity))
+    return { error: "Piece stock must have a whole-number quantity before labels can be printed." };
+
+  const repeatsStartingNumber =
+    sharedLotInventoryNumbers.has(inventoryNo.toUpperCase()) ||
+    input.unit === "MT" ||
+    input.groupName.toUpperCase() === "FABRICS";
+  const count = input.requestedCount ?? (repeatsStartingNumber ? 1 : quantity);
+  if (!Number.isSafeInteger(count) || count < 1)
+    return { error: "Enter a whole-number label count greater than zero." };
+  if (count > 200)
+    return { error: `This inventory number needs ${count} labels. Print up to 200 at a time.` };
+  if (input.unit === "NO" && count > quantity)
+    return { error: `This inventory number has ${quantity} units available.` };
+
+  if (repeatsStartingNumber)
+    return { numbers: Array.from({ length: count }, () => inventoryNo), repeatsStartingNumber };
+
+  const numbers = barcodeNumbers(inventoryNo, count);
+  if (numbers.length !== count)
+    return { error: "This inventory number cannot count up for that many labels." };
+  return { numbers, repeatsStartingNumber };
+}
+
+export function barcodeRangeProblem(
+  numbers: string[],
+  rows: readonly BarcodeRangeRecord[],
+  productId: string,
+): string | null {
+  const byNumber = new Map(rows.map((row) => [row.inventory_no.toUpperCase(), row]));
+  const unavailable = numbers.find((number) => {
+    const row = byNumber.get(number.toUpperCase());
+    return !row || row.status !== "available" || Number(row.quantity) <= 0;
+  });
+  if (unavailable)
+    return `Barcode range reaches ${unavailable}, which has no available stock. Use a product code to select saved labels.`;
+  const otherProduct = numbers.find(
+    (number) => byNumber.get(number.toUpperCase())?.product_id !== productId,
+  );
+  if (otherProduct)
+    return `Barcode range reaches ${otherProduct}, assigned to another product. Use a product code to select saved labels.`;
+  return null;
 }
 
 export function zodMessage(error: z.ZodError): string {

@@ -44,7 +44,7 @@ export function barcodeLabelsDocument(labels: BarcodeLabel[]): string {
             const barcode = widths
               ? `<svg viewBox="-10 0 ${x + 20} 30" preserveAspectRatio="none" role="img" aria-label="${escapeHtml(label.number)}">${bars}</svg>`
               : "";
-            return `<section class="sticker"><p class="brand">LC · ${escapeHtml(label.caption ?? "Ladies Collections")}</p>${barcode}<p class="number">${escapeHtml(label.number)}</p><p class="price">${escapeHtml(formatStickerPrice(label.price))}</p></section>`;
+            return `<section class="sticker"><p class="brand">LADIES COLLECTION</p>${barcode}<p class="number">${escapeHtml(label.number)}</p><p class="price">${escapeHtml(formatStickerPrice(label.price))}</p></section>`;
           })
           .join("")}</div>`,
     )

@@ -3,7 +3,11 @@ import { z } from "zod";
 import type { LegacyPurchaseReceiptRow } from "@/integrations/supabase/types";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import {
-  barcodeSelection,
+  barcodeNumbers,
+  barcodeRangeProblem,
+  barcodeQuantitySchema,
+  barcodeStartingSchema,
+  planStockBarcodeLabels,
   groupPurchases,
   inventoryUpdateSchema,
   stockQuantitySchema,
@@ -28,6 +32,8 @@ import { inventoryNumberLikePattern } from "@/server/inventory-number";
 
 type Env = { Variables: { userId: string } };
 
+// These legacy lot numbers share one barcode for their full quantity. The stock
+// row itself remains the billing unit, so each sale reduces this same row.
 type ItemRow = {
   id: string;
   inventory_no: string;
@@ -67,76 +73,195 @@ function sortInventoryQuery<
 const inventory = new Hono<Env>();
 inventory.use("*", requireShop);
 
-inventory.get("/barcodes", (c) =>
-  c.json({ error: "Reload Inventory and select exact saved stock numbers." }, 410),
-);
-inventory.post("/barcodes", async (c) => {
-  const parsed = z
-    .strictObject({
-      numbers: barcodeSelection,
-      reason: z.string().trim().max(160).optional(),
-      preview: z
-        .array(
-          z.strictObject({
-            number: z.string(),
-            caption: z.string(),
-            price: z.number(),
-            quantity: z.number(),
-            unit: z.string(),
-            name: z.string(),
-            reprint: z.boolean(),
-          }),
-        )
-        .min(1)
-        .max(200)
-        .optional(),
-    })
-    .safeParse(await readJson(c));
-  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
-  const { numbers, reason, preview } = parsed.data;
-  const { data, error } = await supabaseAdmin.rpc("shop_labels", {
-    p_numbers: numbers,
-    p_actor: c.get("userId"),
-    p_reason: reason || null,
-    p_preview: preview ?? null,
+async function pricesForNumbers(
+  numbers: string[],
+  fallbackPrice: number,
+  catalogue: Map<string, CatalogueProduct>,
+): Promise<{ number: string; price: number }[] | string | null> {
+  const { data, error } = await supabaseAdmin
+    .from("inventory_items")
+    .select("inventory_no, product_id, status")
+    .in("inventory_no", numbers);
+  if (error) return null;
+  const retired = (data ?? []).find((row) => row.status === "retired");
+  if (retired) return retired.inventory_no;
+  const prices = new Map(
+    (data ?? []).flatMap((row) => {
+      const product = catalogue.get(row.product_id);
+      return product ? [[row.inventory_no, product.price] as const] : [];
+    }),
+  );
+  return numbers.map((number) => ({ number, price: prices.get(number) ?? fallbackPrice }));
+}
+
+inventory.get("/barcodes", async (c) => {
+  const rawQuantity = c.req.query("quantity");
+  const parsedStarting = barcodeStartingSchema.safeParse({
+    starting: c.req.query("starting") ?? "",
   });
-  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
-  if (error || !data) return c.json({ error: "Could not verify the selected labels." }, 500);
-  return c.json({ labels: data });
-});
-inventory.get("/checks", async (c) => {
-  const denied = await denyUnlessAdmin(c, "Only administrators can review stock discrepancies.");
-  if (denied) return denied;
-  const day = c.req.query("day") || null;
-  if (day && !/^\d{4}-\d{2}-\d{2}$/.test(day))
-    return c.json({ error: "Choose a report date." }, 400);
-  const { data, error } = await supabaseAdmin.rpc("shop_stock_report", { p_day: day });
-  if (error || !data) return c.json({ error: "Could not load stock checks." }, 500);
-  return c.json(data as Record<string, unknown>);
-});
-inventory.post("/checks", async (c) => {
-  const denied = await denyUnlessAdmin(c, "Only administrators can approve a stock review.");
-  if (denied) return denied;
-  const parsed = z
-    .object({
-      id: z.string().uuid(),
-      count: z.number().positive(),
-      evidence: z.string().trim().min(8).max(250),
-      split: z.boolean(),
-    })
-    .safeParse(await readJson(c));
-  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
-  const { id, count, evidence, split } = parsed.data;
-  const { data, error } = await supabaseAdmin.rpc("shop_review_label", {
-    p_actor: c.get("userId"),
-    p_id: id,
-    p_count: count,
-    p_evidence: evidence,
-    p_split: split,
+  if (!parsedStarting.success) return c.json({ error: zodMessage(parsedStarting.error) }, 400);
+  let quantity: number | undefined;
+  if (rawQuantity !== undefined) {
+    const parsedQuantity = barcodeQuantitySchema.safeParse({ quantity: Number(rawQuantity) });
+    if (!parsedQuantity.success) return c.json({ error: zodMessage(parsedQuantity.error) }, 400);
+    quantity = parsedQuantity.data.quantity;
+  }
+  const starting = parsedStarting.data.starting;
+  const code = starting.toUpperCase();
+  const catalogue = await loadCatalogue();
+  if (!catalogue) return c.json({ error: "Could not load product prices." }, 500);
+
+  let { data: stock, error: stockError } = await supabaseAdmin
+    .from("inventory_items")
+    .select("inventory_no, product_id, quantity, status")
+    .eq("inventory_no", starting)
+    .maybeSingle();
+  if (!stockError && !stock) {
+    ({ data: stock, error: stockError } = await supabaseAdmin
+      .from("inventory_items")
+      .select("inventory_no, product_id, quantity, status")
+      .ilike("inventory_no", inventoryNumberLikePattern(starting))
+      .maybeSingle());
+  }
+  if (stockError) return c.json({ error: "Could not look up that inventory number." }, 500);
+
+  if (stock?.status === "retired")
+    return c.json({ error: `Inventory number ${stock.inventory_no} is retired.` }, 400);
+
+  if (stock) {
+    const product = catalogue.get(stock.product_id);
+    if (!product) return c.json({ error: "Could not load selling prices for these labels." }, 500);
+    const plan = planStockBarcodeLabels({
+      inventoryNo: stock.inventory_no,
+      unit: product.unit,
+      groupName: product.groupName,
+      availableQuantity: Number(stock.quantity),
+      ...(quantity === undefined ? {} : { requestedCount: quantity }),
+    });
+    if ("error" in plan) return c.json({ error: plan.error }, 400);
+    const numbers = plan.numbers;
+    if (plan.repeatsStartingNumber) {
+      const labels = numbers.map((number) => ({ number, price: product.price }));
+      return c.json({ numbers, labels });
+    }
+    if (numbers.length === 1) {
+      return c.json({
+        numbers,
+        labels: [{ number: numbers[0]!, price: product.price }],
+      });
+    }
+    const variants = [
+      ...new Set(numbers.flatMap((number) => [number, number.toUpperCase(), number.toLowerCase()])),
+    ];
+    const { data: rangeRows, error: rangeError } = await supabaseAdmin
+      .from("inventory_items")
+      .select("inventory_no, product_id, quantity, status")
+      .in("inventory_no", variants);
+    if (rangeError) return c.json({ error: "Could not verify the barcode range." }, 500);
+    const rangeProblem = barcodeRangeProblem(numbers, rangeRows ?? [], stock.product_id);
+    if (rangeProblem) return c.json({ error: rangeProblem }, 400);
+    const byNumber = new Map((rangeRows ?? []).map((row) => [row.inventory_no.toUpperCase(), row]));
+    const labels = numbers.map((number) => ({
+      number: byNumber.get(number.toUpperCase())!.inventory_no,
+      price: product.price,
+    }));
+    return c.json({ numbers: labels.map((item) => item.number), labels });
+  }
+
+  let numbers: string[] = [];
+  let items = new Map<string, string>();
+  // Manual ranges starting at an individual piece still print distinct existing barcodes.
+  if (quantity !== undefined) {
+    numbers = barcodeNumbers(starting, quantity);
+    if (numbers.length === quantity) {
+      const variants = [
+        ...new Set(
+          numbers.flatMap((number) => [number, number.toUpperCase(), number.toLowerCase()]),
+        ),
+      ];
+      const { data, error } = await supabaseAdmin
+        .from("inventory_items")
+        .select("inventory_no, product_id, quantity, status")
+        .in("inventory_no", variants);
+      if (error) return c.json({ error: "Could not load inventory for these labels." }, 500);
+      const retired = (data ?? []).find((item) => item.status === "retired");
+      if (retired)
+        return c.json(
+          { error: `This label range includes retired inventory number ${retired.inventory_no}.` },
+          400,
+        );
+      const matched = new Map((data ?? []).map((item) => [item.inventory_no.toUpperCase(), item]));
+      const unavailable = numbers.find((number) => {
+        const item = matched.get(number.toUpperCase());
+        return !item || item.status !== "available" || Number(item.quantity) <= 0;
+      });
+      if (unavailable)
+        return c.json(
+          {
+            error: `Barcode range reaches ${unavailable}, which has no available stock. Use a product code to select saved labels.`,
+          },
+          400,
+        );
+      const productIds = new Set(
+        numbers.map((number) => matched.get(number.toUpperCase())?.product_id),
+      );
+      if (productIds.size !== 1)
+        return c.json(
+          {
+            error:
+              "This barcode range reaches another product. Use the product code to print that product's saved inventory numbers.",
+          },
+          400,
+        );
+      numbers = numbers.map((number) => matched.get(number.toUpperCase())?.inventory_no ?? number);
+      items = new Map((data ?? []).map((item) => [item.inventory_no, item.product_id]));
+    }
+  }
+
+  if (numbers.length === 0 || numbers.some((number) => !items.has(number))) {
+    const { data: product, error: productError } = await supabaseAdmin
+      .from("products")
+      .select("id")
+      .eq("code", code)
+      .maybeSingle();
+    if (productError) return c.json({ error: "Could not look up that product code." }, 500);
+    if (product) {
+      const inventory = supabaseAdmin
+        .from("inventory_items")
+        .select("inventory_no, product_id, status")
+        .eq("product_id", product.id)
+        .eq("status", "available")
+        .gt("quantity", 0)
+        .order("inventory_no")
+        .order("id");
+      const { data, error } =
+        quantity === undefined ? await inventory.limit(201) : await inventory.limit(quantity);
+      if (error) return c.json({ error: "Could not load this product's inventory labels." }, 500);
+      const rows = data ?? [];
+      if (rows.length === 0)
+        return c.json({ error: `No inventory labels found for product code ${code}.` }, 404);
+      if (rows.length > 200)
+        return c.json({ error: "Enter up to 200 labels at a time for this product." }, 400);
+      numbers = rows.map((item) => item.inventory_no);
+      items = new Map(rows.map((item) => [item.inventory_no, item.product_id]));
+    } else if (numbers.length > 0) {
+      const missing = numbers.filter((number) => !items.has(number));
+      const sample = missing.slice(0, 5).join(", ");
+      const more = missing.length > 5 ? ` and ${missing.length - 5} more` : "";
+      return c.json({ error: `Inventory numbers not found: ${sample}${more}.` }, 400);
+    } else {
+      return c.json({ error: "Enter a valid product code or inventory number." }, 404);
+    }
+  }
+
+  const labels = numbers.flatMap((number) => {
+    const product = catalogue.get(items.get(number) ?? "");
+    return product ? [{ number, price: product.price }] : [];
   });
-  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
-  if (error) return c.json({ error: "Could not save the review. Refresh before continuing." }, 500);
-  return c.json({ numbers: data });
+  if (labels.length !== numbers.length) {
+    return c.json({ error: "Could not load selling prices for these labels." }, 500);
+  }
+  return c.json({ numbers, labels });
 });
 
 async function legacyPurchases(): Promise<LegacyPurchaseReceiptRow[] | null> {
@@ -191,7 +316,7 @@ inventory.get("/purchases", async (c) => {
       const query = supabaseAdmin
         .from("inventory_items")
         .select(
-          "inventory_no, product_id, received_quantity, created_at, supplier_name, supplier_bill_no, cost, receipt_batch, source_stock_id, status",
+          "inventory_no, product_id, received_quantity, created_at, supplier_name, supplier_bill_no, cost",
         );
       if (!allDates) query.gte("created_at", bounds.start).lt("created_at", bounds.end);
       return query.order("created_at").order("id").range(from, to);
@@ -210,15 +335,8 @@ inventory.get("/purchases", async (c) => {
   for (const row of loaded.rows) {
     const code = catalogue.get(row.product_id)?.code;
     const number = row.inventory_no.trim().toUpperCase();
-    if (row.source_stock_id || row.status === "retired") continue;
-    if (
-      !row.receipt_batch &&
-      code &&
-      covered.get(code)?.some((receipt) => coversInventory(receipt, number))
-    )
-      continue;
+    if (code && covered.get(code)?.some((receipt) => coversInventory(receipt, number))) continue;
     stockRows.push({
-      batch: row.receipt_batch,
       createdAt: row.created_at,
       inventoryNo: row.inventory_no,
       productId: row.product_id,
@@ -444,7 +562,8 @@ inventory.get("/", async (c) => {
       .from("inventory_items")
       .select(groups ? `${stockColumns},category_product:products!inner()` : stockColumns, {
         count: "exact",
-      });
+      })
+      .neq("status", "retired");
     const statused = availableOnly
       ? selected.eq("status", "available")
       : soldOnly
@@ -483,7 +602,11 @@ inventory.get("/", async (c) => {
 });
 
 inventory.post("/", async (c) => {
-  const parsed = stockReceiptSchema.safeParse(await readJson(c));
+  const raw = await readJson(c);
+  const key = z.object({ idempotencyKey: z.string().uuid() }).safeParse(raw);
+  if (!key.success)
+    return c.json({ error: "A valid receipt reference is required. Reload and try again." }, 400);
+  const parsed = stockReceiptSchema.safeParse(raw);
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
   const catalogue = await loadCatalogue();
   const product = catalogue?.get(parsed.data.productId);
@@ -497,17 +620,20 @@ inventory.post("/", async (c) => {
   const supplierName = parsed.data.supplierName || null;
   const supplierBillNo = parsed.data.supplierBillNo || null;
   const cost = parsed.data.cost ?? null;
-  const { data, error } = await supabaseAdmin.rpc("shop_add_stock", {
+  const { data, error } = await supabaseAdmin.rpc("shop_receive_stock_once", {
+    p_key: key.data.idempotencyKey,
+    p_actor: c.get("userId"),
     p_product_id: product.id,
+    p_number: requested || null,
     p_count: plan.count,
     p_quantity: plan.each,
     p_cost: cost,
-    p_supplier_name: supplierName,
-    p_supplier_bill_no: supplierBillNo,
+    p_supplier: supplierName,
+    p_bill: supplierBillNo,
   });
+  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
   if (isDuplicate(error))
     return c.json({ error: "Inventory numbers changed. Check the number and try again." }, 409);
-  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
   if (error || !data?.length) return c.json({ error: "Could not add stock." }, 500);
   const items = data.map((row) => toItem(row, product));
   return c.json({ item: items[0], items }, 201);
@@ -544,38 +670,18 @@ inventory.post("/:id/verify", async (c) => {
   return c.json({ item: toItem(data as ItemRow, product) });
 });
 
-inventory.patch("/:id/stock-status", async (c) => {
-  const denied = await denyUnlessAdmin(c, "Only administrators can change recorded stock.");
+async function adjustStock(
+  c: import("hono").Context<Env>,
+  quantity: number | null,
+  status: string | null,
+) {
+  const denied = await denyUnlessAdmin(c, "Only an admin can adjust stock.");
   if (denied) return denied;
-  const body = (await readJson(c)) as { status?: unknown } | null;
-  const parsed = stockStatusSchema.safeParse(body?.status);
-  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
-  const { data, error } = await supabaseAdmin
-    .from("inventory_items")
-    .update({ status: parsed.data })
-    .eq("id", c.req.param("id"))
-    .select(
-      "id, inventory_no, product_id, quantity, status, stock_verified_at, stock_verified_quantity",
-    )
-    .maybeSingle();
-  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
-  if (error) return c.json({ error: "Could not update stock status." }, 500);
-  if (!data) return c.json({ error: "Stock row not found." }, 404);
-  const catalogue = await loadCatalogue();
-  const product = catalogue?.get(data.product_id);
-  if (!product) return c.json({ error: "Could not load the product." }, 500);
-  return c.json({ item: toItem(data as ItemRow, product) });
-});
-
-inventory.patch("/:id/stock-quantity", async (c) => {
-  const denied = await denyUnlessAdmin(c, "Only administrators can change recorded stock.");
-  if (denied) return denied;
-  const parsed = stockQuantitySchema.safeParse(await readJson(c));
-  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
   const id = c.req.param("id");
+  if (!id) return c.json({ error: "Stock row not found." }, 404);
   const existing = await supabaseAdmin
     .from("inventory_items")
-    .select("product_id")
+    .select("quantity, product_id")
     .eq("id", id)
     .maybeSingle();
   if (existing.error) return c.json({ error: "Could not check stock." }, 500);
@@ -583,36 +689,37 @@ inventory.patch("/:id/stock-quantity", async (c) => {
   const catalogue = await loadCatalogue();
   const product = catalogue?.get(existing.data.product_id);
   if (!product) return c.json({ error: "Could not load the product." }, 500);
-  const quantityError = quantityForUnit(product.unit, parsed.data.quantity);
-  if (quantityError) return c.json({ error: quantityError }, 400);
-  const used = await lineCount(id);
-  if (used === null) return c.json({ error: "Could not check this stock row." }, 500);
-  if (used > 0)
-    return c.json(
-      { error: "This number is already on a bill. Change the quantity from the bill." },
-      400,
-    );
-  const { data, error } = await supabaseAdmin
-    .from("inventory_items")
-    .update({
-      quantity: parsed.data.quantity,
-      status: parsed.data.quantity > 0 ? "available" : "sold",
-      stock_verified_quantity: parsed.data.quantity,
-      stock_verified_at: new Date().toISOString(),
-    })
-    .eq("id", id)
-    .select(
-      "id, inventory_no, product_id, quantity, status, stock_verified_at, stock_verified_quantity",
-    )
-    .maybeSingle();
+  if (quantity !== null) {
+    const problem = quantityForUnit(product.unit, quantity);
+    if (problem && quantity !== 0) return c.json({ error: problem }, 400);
+  }
+  const { data, error } = await supabaseAdmin.rpc("shop_adjust_stock", {
+    p_id: id,
+    p_expected: Number(existing.data.quantity),
+    p_quantity: quantity,
+    p_status: status,
+    p_actor: c.get("userId"),
+  });
   if (error?.code === "PT409") return c.json({ error: error.message }, 409);
-  if (error) return c.json({ error: "Could not update stock quantity." }, 500);
-  if (!data) return c.json({ error: "Stock row not found." }, 404);
-  return c.json({ item: toItem(data as ItemRow, product) });
+  if (error || !data?.[0]) return c.json({ error: "Could not update stock." }, 500);
+  return c.json({ item: toItem(data[0] as ItemRow, product) });
+}
+
+inventory.patch("/:id/stock-status", async (c) => {
+  const body = (await readJson(c)) as { status?: unknown } | null;
+  const parsed = stockStatusSchema.safeParse(body?.status);
+  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
+  return adjustStock(c, null, parsed.data);
+});
+
+inventory.patch("/:id/stock-quantity", async (c) => {
+  const parsed = stockQuantitySchema.safeParse(await readJson(c));
+  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
+  return adjustStock(c, parsed.data.quantity, null);
 });
 
 inventory.patch("/:id", async (c) => {
-  const denied = await denyUnlessAdmin(c, "Only administrators can change recorded stock.");
+  const denied = await denyUnlessAdmin(c, "Only an admin can edit stock.");
   if (denied) return denied;
   const parsed = inventoryUpdateSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
@@ -650,30 +757,37 @@ inventory.patch("/:id", async (c) => {
   const { data, error } = await supabaseAdmin
     .from("inventory_items")
     .update({
+      inventory_no: parsed.data.inventoryNo,
+      product_id: product.id,
       quantity: parsed.data.quantity,
       status: parsed.data.quantity > 0 ? "available" : "sold",
-
+      ...(used === 0 ? { received_quantity: parsed.data.quantity } : {}),
       ...(parsed.data.supplierName ? { supplier_name: parsed.data.supplierName } : {}),
       ...(parsed.data.supplierBillNo ? { supplier_bill_no: parsed.data.supplierBillNo } : {}),
       ...(parsed.data.cost !== undefined ? { cost: parsed.data.cost } : {}),
     })
     .eq("id", id)
-    .eq("inventory_no", parsed.data.inventoryNo)
-    .eq("product_id", product.id)
     .select(
       "id, inventory_no, product_id, quantity, status, stock_verified_at, stock_verified_quantity",
     )
     .maybeSingle();
   if (isDuplicate(error)) return c.json({ error: "That inventory number is already used." }, 400);
-  if (error?.code === "PT409") return c.json({ error: error.message }, 409);
   if (error) return c.json({ error: "Could not update stock." }, 500);
   if (!data) return c.json({ error: "Stock row not found." }, 404);
   return c.json({ item: toItem(data as ItemRow, product) });
 });
 
-inventory.delete("/:id", (c) =>
-  c.json({ error: "Inventory numbers are permanently reserved." }, 409),
-);
+inventory.delete("/:id", async (c) => {
+  const denied = await denyUnlessAdmin(c, "Only an admin can remove stock.");
+  if (denied) return denied;
+  const id = c.req.param("id");
+  const used = await lineCount(id);
+  if (used === null) return c.json({ error: "Could not check this stock row." }, 500);
+  if (used > 0) return c.json({ error: "This number is already on a bill." }, 400);
+  const { error } = await supabaseAdmin.from("inventory_items").delete().eq("id", id);
+  if (error) return c.json({ error: "Could not remove this stock row." }, 500);
+  return c.json({ ok: true });
+});
 
 async function loadCatalogue(): Promise<Map<string, CatalogueProduct> | null> {
   const loaded = await getCatalogue();
