@@ -268,7 +268,10 @@ it('publishes an existing product, edits just the web price, unpublishes and nev
 it('prevents POS billing after checkout and replays the same quote after a lost response', async () => {
   const item = await shelf()
   const { place, quoteId, cookie } = await prepare(item)
+  const preview = async () => (await tills.query('select public.shop_preview_counted_piece($1) as value',[item.barcode])).rows[0].value
+  expect(await preview()).toMatchObject({available:1})
   const results = await Promise.all([place(), place()])
+  expect(await preview()).toEqual({onlineReserved:true})
   expect(results.map((r) => r.statusCode).sort(), results.map((r) => r.body).join(' ')).toEqual([200, 201])
   const ref = results[0].json().order.reference
   expect(results[1].json().order.reference).toBe(ref)
@@ -803,8 +806,46 @@ it('keeps two sizes distinct, supports a separate online price, and rolls back a
   }
 })
 
-// Optional customer-compatibility check against the untouched lc-landing build.
-// Link the build only for the duration of this test. Never copy the UI here.
+it('authorizes the dashboard, limits grants to active staff, audits changes and revokes access immediately', async () => {
+  const path='/staff/billing/'
+  const grant=(permission:string|null, employee=users.packer, token='manager')=>
+    send(path+'team','PUT',token,{employee,permission})
+  for (const page of ['dashboard','team','review','review?issues=all']) {
+    const pageResult=await send(path+page,'GET','manager')
+    expect(pageResult.statusCode,pageResult.body).toBe(200)
+    expect((await send(path+page,'GET','packer')).statusCode).toBe(403)
+  }
+  expect((await grant('viewer',users.packer,'packer')).statusCode).toBe(403)
+  expect((await grant('inventory',users.master)).statusCode).toBe(409)
+  expect((await grant('admin')).statusCode).toBe(400)
+  try {
+    expect((await grant('viewer')).statusCode).toBe(200)
+    expect((await send(path+'session','GET','packer')).json().role).toBe('viewer')
+    expect((await send('/staff/orders','GET','packer')).statusCode).toBe(403)
+    expect((await send('/staff/inventory','GET','packer')).statusCode).toBe(200)
+    expect((await send('/staff/catalog','GET','packer')).statusCode).toBe(403)
+    expect((await grant(null)).statusCode).toBe(200)
+    expect((await send('/staff/catalog','GET','packer')).statusCode).toBe(403)
+    expect((await send(path+'session','GET','packer')).statusCode).toBe(403)
+  } finally { expect((await grant('inventory')).statusCode).toBe(200) }
+  expect((await retail.query("select 1 from commerce.catalog_audit where action='billing.access' and entity_id=$1",[users.packer])).rowCount).toBe(3)
+})
+
+it('links new variants and searches all counted labels without changing the original identity',async()=>{
+  const item=await shelf(2)
+  const extra=label()
+  await receipt(item.id,extra)
+  const {id:_,...sku}=item.published.skus[0]
+  const published=await update({...item.published,skus:[...item.published.skus,{...sku,code:'V-'+extra,barcode:extra,size:'L'}]},'published')
+  expect(published.skus).toHaveLength(2)
+  const found=await send('/staff/inventory?search='+item.labels[1],'GET','manager')
+  expect(found.json().skus[0].id).toBe(item.skuId)
+  const {id:_product,...input}=published
+  const changed=await send('/staff/catalog/products/'+published.slug,'PUT','manager',{...input,skus:input.skus.map(v=>v.id===item.skuId?{...v,barcode:item.labels[1]}:v)})
+  expect(changed.statusCode).toBe(409)
+})
+
+// Run the independently built customer site against the same shared shelf.
 it.skipIf(!process.env.LC_STOREFRONT_DIST)(
   'places desktop and mobile orders from the original React storefront and recovers a lost response',
   async () => {

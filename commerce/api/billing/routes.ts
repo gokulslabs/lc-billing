@@ -1,3 +1,4 @@
+import { workspaceRoutes } from './workspace.js'
 import { sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
@@ -46,6 +47,7 @@ export function billingRoutes(
   auth: ReturnType<typeof staffAuth>,
   media?: MediaStore,
 ) {
+  workspaceRoutes(app, db, auth)
   app.get<{ Querystring: z.infer<typeof search> }>(
     '/staff/billing/products',
     {

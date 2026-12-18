@@ -2,6 +2,7 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
+import { commerceRequest } from "./server/commerce";
 import { api } from "./server/api";
 import { trialRoomApi } from "./server/trial-room";
 import { trialRoomApiPath } from "./lib/trial-room";
@@ -89,6 +90,9 @@ export default {
     const noStore = isApi || isStaffPage;
 
     try {
+      if (pathname.startsWith("/api/v1/")) {
+        return protectResponse(await commerceRequest(request), true, true, isProduction);
+      }
       if (pathname === trialRoomApiPath) {
         return protectResponse(
           await trialRoomApi.fetch(request),

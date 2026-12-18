@@ -7,12 +7,11 @@ import { connect } from './db/index.js'
 const url = pilotUrl()
 const config = loadConfig({ ...process.env, DATABASE_URL: url })
 if (
-  config.SERVE_STOREFRONT !== '0' ||
   config.LC_DEPLOYMENT_PROFILE !== 'development' ||
   !/^http:\/\/127\.0\.0\.1(:\d+)?$/.test(config.PUBLIC_ORIGIN) ||
   config.RAILWAY_ENVIRONMENT_NAME
 ) {
-  throw Error('This backend pilot runs only on loopback without a frontend or deployment')
+  throw Error('This backend pilot runs only on loopback without deployment')
 }
 const verify = localAuth(process.env.LC_PILOT_AUTH_ORIGIN, process.env.LC_PILOT_AUTH_KEY)
 const { db, pool } = connect(url, true)

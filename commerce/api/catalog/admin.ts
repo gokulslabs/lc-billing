@@ -57,7 +57,7 @@ function duplicates(values: string[]) {
   return new Set(values).size !== values.length
 }
 
-export async function saveProduct(db: Executor, input: ProductInput, actorId: string, mode: 'create' | 'update' | 'import', expectedSlug?: string, media?: MediaStore) {
+export async function saveProduct(db: Executor, input: ProductInput, actorId: string, mode: 'create' | 'update' | 'import', expectedSlug?: string, media?: MediaStore, linkedOnly = false) {
   if (expectedSlug && input.slug !== expectedSlug) throw new HttpError(400, 'IMMUTABLE_SLUG', 'Product URLs cannot be changed')
   const [previous] = await db.select().from(products).where(eq(products.slug, input.slug))
   if (mode === 'create' && previous) throw new HttpError(409, 'DUPLICATE_PRODUCT', 'This product URL already exists')
@@ -110,6 +110,9 @@ export async function saveProduct(db: Executor, input: ProductInput, actorId: st
   const [saved] = previous
     ? await db.update(products).set({ ...values, revision: previous.revision + 1 }).where(eq(products.id, previous.id)).returning()
     : await db.insert(products).values(values).returning()
+  const link = linkedOnly ? (await db.execute(sql`select billing_id, size_label from listings l
+    join billing_catalog b on b.id=l.billing_id where l.product_id=${saved.id}`)).rows[0] : undefined
+  if (linkedOnly && !link) throw new HttpError(409, 'BILLING_LINK', 'Choose a linked Billing product')
   const retained = new Set<string>()
   for (const sku of variants) {
     const { id, ...changes } = sku
@@ -120,10 +123,15 @@ export async function saveProduct(db: Executor, input: ProductInput, actorId: st
       if (existing.color !== changes.color || existing.size !== changes.size) {
         throw new HttpError(400, 'SKU_IDENTITY_CHANGED', 'Keep existing colour and size values. Deactivate the SKU and add a new one to replace it.')
       }
+      if (link && existing.barcode !== changes.barcode)
+        throw new HttpError(409, 'BARCODE', 'Keep the mapped barcode. Add pieces in Inventory.')
       retained.add(existing.id)
       await db.update(skus).set(changes).where(eq(skus.id, existing.id))
     } else {
-      await db.insert(skus).values({ ...changes, productId: saved.id })
+      if (link?.size_label && link.size_label !== changes.size)
+        throw new HttpError(409, 'SIZE', 'Check the Billing size')
+      const [variant] = await db.insert(skus).values({ ...changes, productId: saved.id }).returning({id:skus.id})
+      if (link) await db.execute(sql`select enroll_piece(${link.billing_id},${variant.id},${changes.barcode},${actorId})`)
     }
   }
   if (before?.skus.some(sku => sku.id && !retained.has(sku.id))) {
@@ -212,7 +220,7 @@ export function adminRoutes(app: FastifyInstance, db: Database, auth: ReturnType
         try {
           const product = await db.transaction(async tx => {
             await serialiseWrite(tx)
-            return saveProduct(tx, request.body, actor.id, mode, request.params?.slug, media)
+            return saveProduct(tx, request.body, actor.id, mode, request.params?.slug, media, linkedOnly)
           })
           return reply.code(mode === 'create' ? 201 : 200).send(product)
         } catch (error) {

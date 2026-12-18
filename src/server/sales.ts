@@ -214,6 +214,17 @@ sales.get("/preview", async (c) => {
   // One indexed database lookup returns the stock row and its current product pricing.
   const { data: preview, error: previewError } = await fastInventoryPreview(inventoryNo);
   if (!previewError) {
+    if (
+      preview &&
+      typeof preview === "object" &&
+      "onlineReserved" in preview &&
+      preview.onlineReserved
+    ) {
+      return c.json(
+        { error: "This barcode is reserved for an online order. Scan another piece." },
+        409,
+      );
+    }
     if (preview) return c.json({ preview });
     // Preserve the existing case-insensitive scan fallback for legacy codes.
   }
@@ -641,7 +652,8 @@ sales.post("/:id/lines/:lineId/price", async (c) => {
   if (!ids.success) return c.json({ error: "Choose an invoice item." }, 400);
   const parsed = editInvoiceLinePriceSchema.safeParse(await readJson(c));
   if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
-  const { rate, discount, expectedQuantity, expectedRate, expectedAmount, idempotencyKey } = parsed.data;
+  const { rate, discount, expectedQuantity, expectedRate, expectedAmount, idempotencyKey } =
+    parsed.data;
   const { data, error } = await supabaseAdmin.rpc("shop_edit_invoice_line_price", {
     p_key: idempotencyKey,
     p_hash: requestHash([ids.data.id, ids.data.lineId, JSON.stringify(parsed.data)]),
@@ -655,8 +667,10 @@ sales.post("/:id/lines/:lineId/price", async (c) => {
     p_discount: discount,
   });
   if (error?.code === "PT409") return c.json({ error: error.message }, 409);
-  if (missingOperation(error)) return c.json({ error: "The invoice editing database update is required." }, 503);
-  if (error || !data) return c.json({ error: "Could not confirm the price change. Retry the same details." }, 500);
+  if (missingOperation(error))
+    return c.json({ error: "The invoice editing database update is required." }, 503);
+  if (error || !data)
+    return c.json({ error: "Could not confirm the price change. Retry the same details." }, 500);
   return c.json({ lineId: data });
 });
 
@@ -1170,7 +1184,10 @@ async function fastInventoryPreview(
       args: Record<string, unknown>,
     ) => Promise<{ data: unknown; error: unknown }>;
   };
-  return client.rpc("shop_preview_inventory_item", { p_inventory_no: inventoryNo });
+  const preview = process.env["LC_COMMERCE_ORIGIN"]
+    ? "shop_preview_counted_piece"
+    : "shop_preview_inventory_item";
+  return client.rpc(preview, { p_inventory_no: inventoryNo });
 }
 
 async function loadProducts(ids: string[]): Promise<Map<string, ProductInfo> | null> {

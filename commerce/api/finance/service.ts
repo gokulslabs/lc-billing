@@ -71,7 +71,10 @@ export async function lockFinanceOrder(tx: Transaction, reference: string) {
 }
 
 export async function staffLedger(db: Database, reference: string, policy: Config['LC_FINANCE_POLICY']): Promise<StaffFinance> {
-  const entries = await db.select({ entry: paymentEntries, staffEmail: staffUsers.email, seller: sql<InvoiceSeller | null | undefined>`case when ${orders.snapshot} ? 'invoiceSeller' then ${orders.snapshot}->'invoiceSeller' end`,
+  const staffName = isPilot(db)
+    ? sql<string>`coalesce((select full_name from ledger_staff where id=${paymentEntries.staffId}),${staffUsers.email})`
+    : staffUsers.email
+  const entries = await db.select({ entry: paymentEntries, staffEmail: staffName, seller: sql<InvoiceSeller | null | undefined>`case when ${orders.snapshot} ? 'invoiceSeller' then ${orders.snapshot}->'invoiceSeller' end`,
     sellerFrozen: sql<boolean>`${orders.snapshot} ? 'invoiceSeller'`, methods: sql<StaffFinance['methods'] | null>`${orders.snapshot}->'recordingMethods'` }).from(orders)
     .leftJoin(paymentEntries, eq(paymentEntries.orderId, orders.id)).leftJoin(staffUsers, eq(staffUsers.id, paymentEntries.staffId))
     .where(eq(orders.reference, reference)).orderBy(desc(paymentEntries.recordedAt), desc(paymentEntries.id))

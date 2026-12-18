@@ -44,7 +44,8 @@ export function inventoryRoutes(app: FastifyInstance, db: Database, auth: Return
     return db.transaction(async tx => {
       const items = await tx.select({ id: skus.id, code: skus.code, color: skus.color, size: skus.size,
         barcode: skus.barcode, lowStockThreshold: skus.lowStockThreshold, active: skus.active }).from(skus)
-        .where(and(after ? gt(skus.code, after) : undefined, term ? sql`strpos(lower(${skus.code} || ' ' || coalesce(${skus.barcode}, '')), ${term}) > 0` : undefined))
+        .where(and(after ? gt(skus.code, after) : undefined, term ? sql`(strpos(lower(${skus.code} || ' ' || coalesce(${skus.barcode}, '')), ${term}) > 0
+          ${readOnly ? sql`or exists(select 1 from shelf s where s.sku_id=${skus.id} and strpos(lower(s.barcode),${term})>0)`:sql``})` : undefined))
         .orderBy(skus.code).limit(101)
       const page = items.slice(0, 100)
       const locations = await tx.select().from(stockLocations).orderBy(stockLocations.code)
