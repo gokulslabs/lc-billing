@@ -1,8 +1,8 @@
 import { chromium } from 'playwright'
 import assert from 'node:assert/strict'
 const browser = await chromium.launch()
-const shop = 'http://127.0.0.1:3001'
 const billing = 'http://127.0.0.1:3100'
+const shop = billing
 const failures = []
 async function pageFor(mobile = false) {
   const page = await browser.newPage({
@@ -138,6 +138,11 @@ try {
   console.log('Published with uploaded photo and online price')
   assert.equal((await (await preview()).json()).preview.available, 1)
   const shopper = await pageFor(true)
+  assert.equal(await desk.getByRole('link', { name: 'View storefront' }).evaluate((a) => a.origin), shop)
+  await shopper.goto(shop + '/')
+  await shopper.locator('.storefront #bespoke-appointment').waitFor({ state: 'attached' })
+  const sitemap = await shopper.request.get(shop + '/sitemap.xml')
+  assert.ok((await sitemap.text()).includes(shop + '/product/spr-002'))
   await shopper.goto(shop + '/collections')
   await shopper.locator('a[href^="/product/spr-002"]').first().click()
   await shopper.getByRole('heading', { name: 'Rose cotton kurta' }).first().waitFor()

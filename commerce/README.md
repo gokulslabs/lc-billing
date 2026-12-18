@@ -4,7 +4,7 @@
 
 **The cashier and shopper never claimed the same last piece.** In one test the cashier held the piece while the shopper checked out. In another the shopper held it while the cashier submitted the bill. Those tests and eight more simultaneous races each produced one sale or one reservation. Replaying a quote returned the original order. Repeating a dispatch deducted the barcode once.
 
-The implementation lives in LC Billing on `codex/unified-commerce` from `db75877`. The backend modules, API contracts, Drizzle SQL and regression tests came from `lc-landing` at `0d56bb6`. The customer site and adapted Atelier screens now live in Billing under `storefront/`. No hosted database, deployment, customer registration policy, checkout policy or payment settings were changed.
+The implementation lives in LC Billing on `codex/unified-commerce` from `db75877`. The backend modules, API contracts, Drizzle SQL and regression tests came from `lc-landing` at `0d56bb6`. The customer site and adapted Atelier screens now live in Billing under `storefront/`. The approved migration was applied to the existing Billing Supabase project. The hosted app, registration, checkout and payment settings remain unchanged.
 
 ## What changed
 
@@ -20,10 +20,10 @@ The implementation lives in LC Billing on `codex/unified-commerce` from `db75877
 See the [integration report](../UNIFIED_COMMERCE_COMPLETION_REPORT.md) for setup, synthetic logins, publishing instructions and verification results. With the three packages installed and PostgreSQL 16 and Node 24 on PATH, run from the Billing root.
 
 ```sh
-bash commerce/scripts/local.sh
+npm run demo:store
 ```
 
-Open [Billing](http://127.0.0.1:3100/admin-login) and [the store](http://127.0.0.1:3001). The script builds both interfaces, starts private local services and prepares one disposable database. Ctrl+C discards the synthetic records and demo media.
+Open [Billing](http://127.0.0.1:3100/admin-login) and [the store](http://127.0.0.1:3100). The script builds both interfaces, starts private local services and prepares one disposable database. Ctrl+C discards the synthetic records and demo media.
 
 ## API sequence
 
@@ -36,4 +36,4 @@ The API contract is served under `/api/v1/openapi.json`. The main sequence is as
 
 ## Cutover remains gated
 
-This is an isolated rehearsal. Keep Atelier available pending production identity checks, historical reconciliation, device tests, operational rollback approval and explicit cutover authorization.
+The demo uses isolated synthetic stock. Keep Atelier available pending production identity checks, historical reconciliation, device tests, operational rollback approval and explicit cutover authorization.

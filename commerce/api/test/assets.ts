@@ -1,7 +1,7 @@
 import { mkdir, readFile, unlink, writeFile } from 'node:fs/promises'
 import sharp from 'sharp'
 
-// Public frontend assets stay in lc-landing. Give the original catalogue
+// Public frontend assets live in ../storefront. Give the original catalogue
 // import tests real local WebP files for their fixture keys only.
 export default async function setup() {
   const fixtures = JSON.parse(await readFile('api/test/fixtures/catalog.json', 'utf8'))

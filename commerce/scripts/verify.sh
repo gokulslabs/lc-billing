@@ -43,6 +43,15 @@ npm run build
 npm run pilot:bootstrap
 psql -Xq -v ON_ERROR_STOP=1 -d lc_pilot_test -f scripts/seed.sql >"$lab/seed.log"
 snapshot before
+# Rehearse the exact first-install bundle, including a forced rollback, only in this fresh cluster.
+psql -X -v ON_ERROR_STOP=1 -c 'drop role lc_pilot_api'
+node scripts/supabase-migration.mjs >"$lab/install.sql"
+psql -Xq -v ON_ERROR_STOP=1 -d lc_pilot_test -c 'begin' -f "$lab/install.sql" -c 'rollback'
+test "$(psql -XAtq -d lc_pilot_test -c "select to_regnamespace('commerce') is null and to_regrole('lc_pilot_api') is null and to_regprocedure('public.shop_preview_counted_piece(text)') is null")" = "t"
+manifest lc_pilot_test >"$lab/rollback.rows"
+diff -u "$lab/before.rows" "$lab/rollback.rows"
+psql -Xq -1 -v ON_ERROR_STOP=1 -d lc_pilot_test -f "$lab/install.sql"
+echo "Supabase bundle and rollback rehearsed. Checking all migration hashes."
 npm run pilot:migrate
 manifest lc_pilot_test | grep -v '^commerce\.' >"$lab/retail.rows"
 diff -u "$lab/before.rows" "$lab/retail.rows"

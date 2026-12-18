@@ -1,6 +1,10 @@
 # Ladies Collections
 
-Billing, stock, customers, and stitching for the boutique.
+Billing, stock, customers, tailoring and the online store for the boutique.
+
+## Integrated Online Store
+
+The customer website in `storefront/`, Fastify API in `commerce/` and Billing admin are built from this repository. See the [setup, database verification and cutover checklist](UNIFIED_COMMERCE_COMPLETION_REPORT.md). After installing dependencies in all three directories, use `npm run demo:store` for the integrated synthetic preview. Open the [store](http://127.0.0.1:3100/) or [sign in to Billing](http://127.0.0.1:3100/admin-login) and select **Online Store**.
 
 ## Development
 
@@ -9,7 +13,7 @@ bun install
 bun run dev
 ```
 
-The shop site is served by `bun run build` and `bun start`.
+Use `bun run build` and `bun start` for standalone Billing. The integrated build command is `npm run build:store`.
 
 ## AI Trial Room
 

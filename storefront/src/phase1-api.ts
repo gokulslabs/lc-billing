@@ -35,7 +35,7 @@ let billingToken: (() => Promise<string>) | undefined
 export function connectBilling(provider: () => Promise<string>) {
   billingToken = provider
 }
-export const storefrontOrigin = import.meta.env.VITE_STOREFRONT_ORIGIN ?? 'http://127.0.0.1:3001'
+export const storefrontOrigin = globalThis.location?.origin ?? ''
 
 export async function apiRequest(url: string, init?: RequestInit) {
   if (!billingToken) return fetch(url, init)

@@ -44,7 +44,7 @@ function OnlineStore() {
 
   return (
     <div className="min-w-0 p-4 md:p-8">
-      {error && <p role="alert">Online Store could not load. Check the local build and reload.</p>}
+      {error && <p role="alert">Online Store could not load. Reload the page to try again.</p>}
       <div ref={host}>{!error && <p>Opening Online Store…</p>}</div>
     </div>
   );

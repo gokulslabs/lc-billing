@@ -4,15 +4,14 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 export PATH="/opt/homebrew/opt/node@24/bin:/opt/homebrew/opt/postgresql@16/bin:$PATH"
 [[ -z "${RAILWAY_ENVIRONMENT_NAME:-}" ]] || exit 1
+unset LC_BILLING_DATABASE_URL LC_SUPABASE_CA LC_DEPLOYMENT_PROFILE LC_CATALOG_ONLY
 rest=$(bash scripts/postgrest.sh)
 export SUPABASE_URL=http://127.0.0.1:54341 SUPABASE_PUBLISHABLE_KEY=sb_publishable_local_demo SUPABASE_PROJECT_ID=local-demo
 export VITE_SUPABASE_URL="$SUPABASE_URL" VITE_SUPABASE_PUBLISHABLE_KEY="$SUPABASE_PUBLISHABLE_KEY" VITE_SUPABASE_PROJECT_ID="$SUPABASE_PROJECT_ID"
 export LC_COMMERCE_ORIGIN=http://127.0.0.1:3001
-export VITE_STOREFRONT_ORIGIN="$LC_COMMERCE_ORIGIN"
+export PUBLIC_ORIGIN=http://127.0.0.1:3100
 if [[ "${1:-}" != --skip-build ]]; then
-  npm run build
-  (cd ../storefront && npm run build && npm run build:desk)
-  (cd .. && SUPABASE_SERVICE_ROLE_KEY=sb_secret_unused npm run build)
+  (cd .. && SUPABASE_SERVICE_ROLE_KEY=sb_secret_unused npm run build:store)
 fi
 # Refuse to reuse a build pointing at a hosted Supabase project.
 grep -rl 'http://127.0.0.1:54341' ../.output/public >/dev/null || { echo "Rebuild the local Billing client first.";exit 1; }
@@ -47,7 +46,7 @@ export PGRST_DB_URI="$LC_PILOT_DATABASE_URL" PGRST_SERVER_HOST=127.0.0.1 PGRST_S
 "$rest" & pids+=($!)
 node scripts/demo-auth.mjs & pids+=($!)
 export LC_PILOT_AUTH_ORIGIN="$SUPABASE_URL" LC_PILOT_AUTH_KEY="$SUPABASE_PUBLISHABLE_KEY"
-export PUBLIC_ORIGIN="$LC_COMMERCE_ORIGIN" MEDIA_DIR="$lab/media" SERVE_STOREFRONT=1 LC_GUEST_ORDER_SECRET="$(secret)"
+export MEDIA_DIR="$lab/media" SERVE_STOREFRONT=1 LC_GUEST_ORDER_SECRET="$(secret)"
 export LC_CHECKOUT_POLICY='{"deliveryPaise":25000,"freeDeliveryAtPaise":3000000,"merchandiseTaxBps":500,"deliveryTaxBps":1800,"reservationSeconds":1800,"quoteSeconds":300}'
 export LC_FINANCE_POLICY='{"codEnabled":true,"recordingMethods":["cash","bank_transfer"],"invoice":{"name":"Synthetic boutique","address":["Test lane","Mumbai, India"]}}'
 export LC_FULFILLMENT_POLICY='{"regions":[{"name":"Mumbai","prefixes":["400"],"deliveryPaise":25000,"cod":true}],"excludedPins":[],"returnDays":14,"exchangeDays":10}'
@@ -58,7 +57,7 @@ for n in {1..45}; do
   for pid in "${pids[@]}"; do kill -0 "$pid" || exit 1; done
   if curl -fsS "$PUBLIC_ORIGIN/api/v1/ready" >/dev/null 2>&1 && curl -fsS http://127.0.0.1:3100/admin-login >/dev/null 2>&1; then
     echo 'Ready · http://127.0.0.1:3100/admin-login · admin@example.test · Cotton-Mango!27'
-    echo 'Shop · http://127.0.0.1:3001 · Stop with Ctrl+C to discard synthetic records and media'
+    echo 'Shop · http://127.0.0.1:3100/ · Stop with Ctrl+C to discard synthetic records and media'
     if [[ "${LC_DEMO_TEST:-}" == 1 ]]; then
       node scripts/workflow.mjs
       (cd ../storefront && node_modules/.bin/playwright test -c playwright.billing.ts)

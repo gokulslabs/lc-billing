@@ -1,3 +1,4 @@
+import { authOrigin, project } from './supabase.js'
 import { sql } from 'drizzle-orm'
 import type { FastifyRequest } from 'fastify'
 import type { Database } from '../db/index.js'
@@ -10,6 +11,16 @@ export function localAuth(origin?: string, key?: string): VerifySession {
   if (!origin || !key || !/^http:\/\/127\.0\.0\.1:\d+$/.test(origin)) {
     throw Error('Supply the local LC_PILOT_AUTH_ORIGIN and LC_PILOT_AUTH_KEY')
   }
+  return sessionVerifier(origin, key)
+}
+
+export function billingAuth(env: NodeJS.ProcessEnv): VerifySession {
+  if (env.SUPABASE_URL !== authOrigin || env.SUPABASE_PROJECT_ID !== project || !env.SUPABASE_PUBLISHABLE_KEY)
+    throw Error('Expected Billing Supabase Auth configuration')
+  return sessionVerifier(authOrigin, env.SUPABASE_PUBLISHABLE_KEY)
+}
+
+function sessionVerifier(origin: string, key: string): VerifySession {
   return async (token) => {
     const result = await fetch(origin + '/auth/v1/user', {
       headers: { apikey: key, Authorization: 'Bearer ' + token },

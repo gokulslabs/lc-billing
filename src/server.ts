@@ -2,7 +2,7 @@ import "./lib/error-capture";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
-import { commerceRequest } from "./server/commerce";
+import { acceptsStoreOrigin, commerceRequest, isStorefrontPath } from "./server/commerce";
 import { api } from "./server/api";
 import { trialRoomApi } from "./server/trial-room";
 import { trialRoomApiPath } from "./lib/trial-room";
@@ -80,7 +80,8 @@ function securityPath(pathname: string): string {
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
-    const { hostname, pathname } = new URL(request.url);
+    const url = new URL(request.url);
+    const { hostname, pathname } = url;
     const path = securityPath(pathname);
     const isApi = path === "/api" || path.startsWith("/api/");
     const isStaffPage = path === "/admin" || path.startsWith("/admin/") || path === "/admin-login";
@@ -90,6 +91,16 @@ export default {
     const noStore = isApi || isStaffPage;
 
     try {
+      if (acceptsStoreOrigin(url)) {
+        if (isStorefrontPath(pathname)) {
+          return protectResponse(await commerceRequest(request), false, true, isProduction);
+        }
+        if (path === "/shop" || path.startsWith("/shop/") || path === "/cart") {
+          return Response.redirect(
+            new URL(path === "/cart" ? "/checkout" : "/collections", request.url),
+          );
+        }
+      }
       if (pathname.startsWith("/api/v1/")) {
         return protectResponse(await commerceRequest(request), true, true, isProduction);
       }

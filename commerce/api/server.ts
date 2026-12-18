@@ -1,20 +1,28 @@
 import { createApp } from './app.js'
 import { pilotUrl } from './billing/database.js'
-import { localAuth } from './billing/session.js'
+import { billingAuth, localAuth } from './billing/session.js'
 import { loadConfig } from './config.js'
-import { connect } from './db/index.js'
+import { connect, connectBilling } from './db/index.js'
 
-const url = pilotUrl()
+const hosted = process.env.LC_BILLING_DATABASE_URL
+const url = hosted ?? pilotUrl()
 const config = loadConfig({ ...process.env, DATABASE_URL: url })
-if (
+if (hosted) {
+  if (config.LC_DEPLOYMENT_PROFILE !== 'production' || process.env.LC_PILOT_DATABASE_URL ||
+      process.env.LC_PILOT_AUTH_ORIGIN || process.env.LC_PILOT_AUTH_KEY || process.env.LC_DEMO_PASSWORD) {
+    throw Error('Hosted Billing requires production configuration without demo settings')
+  }
+} else if (
   config.LC_DEPLOYMENT_PROFILE !== 'development' ||
   !/^http:\/\/127\.0\.0\.1(:\d+)?$/.test(config.PUBLIC_ORIGIN) ||
   config.RAILWAY_ENVIRONMENT_NAME
 ) {
-  throw Error('This backend pilot runs only on loopback without deployment')
+  throw Error('The synthetic Billing demo runs only on loopback')
 }
-const verify = localAuth(process.env.LC_PILOT_AUTH_ORIGIN, process.env.LC_PILOT_AUTH_KEY)
-const { db, pool } = connect(url, true)
+const verify = hosted
+  ? billingAuth(process.env)
+  : localAuth(process.env.LC_PILOT_AUTH_ORIGIN, process.env.LC_PILOT_AUTH_KEY)
+const { db, pool } = hosted ? connectBilling(url, process.env.LC_SUPABASE_CA) : connect(url, true)
 const app = await createApp(db, config, undefined, verify)
 pool.on('error', () => app.log.error('Idle PostgreSQL connection failed'))
 app.addHook('onClose', () => pool.end())

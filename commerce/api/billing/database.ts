@@ -20,6 +20,21 @@ export function pilotUrl(value = process.env.LC_PILOT_DATABASE_URL): string {
   return url.href
 }
 
+// Use the same ordered SQL and checksums for the local and Supabase installations.
+export async function* migrationFiles() {
+  for (const dir of ['api/db/migrations', 'pilot']) {
+    const filenames = (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort()
+    for (const file of filenames) {
+      const key = dir + '/' + file
+      let sql = await readFile(resolve(key), 'utf8')
+      // Drizzle qualified its foreign keys and enum types with the former schema.
+      if (dir !== 'pilot') sql = sql.replaceAll('"public".', '"commerce".')
+      const sha = createHash('sha256').update(sql).digest('hex')
+      yield { key, sha, sql }
+    }
+  }
+}
+
 export async function installPilot(pool: Pool) {
   pilotUrl(pool.options.connectionString)
   const client = await pool.connect()
@@ -44,22 +59,14 @@ export async function installPilot(pool: Pool) {
       revoke all on schema commerce from public, anon, authenticated, service_role;
       set local search_path = commerce;
       create table if not exists commerce.migrations (file text primary key, sha256 text not null);`)
-    for (const dir of ['api/db/migrations', 'pilot']) {
-      const filenames = (await readdir(dir)).filter((f) => f.endsWith('.sql')).sort()
-      for (const file of filenames) {
-        const key = dir + '/' + file
-        let sql = await readFile(resolve(key), 'utf8')
-        // Drizzle qualified its foreign keys and enum types with the former schema.
-        if (dir !== 'pilot') sql = sql.replaceAll('"public".', '"commerce".')
-        const sha = createHash('sha256').update(sql).digest('hex')
-        const {
-          rows: [ran],
-        } = await client.query('select sha256 from commerce.migrations where file=$1', [key])
-        if (ran && ran.sha256 !== sha) throw Error('Changed applied migration ' + key)
-        if (ran) continue
-        await client.query(sql)
-        await client.query('insert into commerce.migrations values ($1,$2)', [key, sha])
-      }
+    for await (const { key, sha, sql } of migrationFiles()) {
+      const {
+        rows: [ran],
+      } = await client.query('select sha256 from commerce.migrations where file=$1', [key])
+      if (ran && ran.sha256 !== sha) throw Error('Changed applied migration ' + key)
+      if (ran) continue
+      await client.query(sql)
+      await client.query('insert into commerce.migrations values ($1,$2)', [key, sha])
     }
     await client.query('commit')
   } catch (error) {

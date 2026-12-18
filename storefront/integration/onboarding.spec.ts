@@ -120,7 +120,7 @@ test('retry a photo, resume an Excel import, publish and unpublish without dupli
   await desk.getByLabel(/I approve these changes/).check()
   await desk.getByRole('button', { name: 'Publish reviewed products' }).click()
   await expect(product).toContainText(/published/i)
-  const listing = 'http://127.0.0.1:3001/api/v1/products/spr-003'
+  const listing = '/api/v1/products/spr-003'
   expect((await page.request.get(listing)).status()).toBe(200)
   await product.click()
   await desk.getByRole('button', { name: 'Unpublish', exact: true }).click()

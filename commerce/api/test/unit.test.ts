@@ -91,3 +91,21 @@ describe('Railway connected production configuration', () => {
     expect(loadConfig(valid)).toMatchObject({ LC_ALLOW_LIVE_INTAKE: '0', LC_ALLOW_CUSTOMER_REGISTRATION: '0', LC_ENABLE_FIXTURES: '0' })
   })
 })
+
+describe('Billing Supabase configuration', () => {
+  it('accepts only the Billing project with a restricted login and verified TLS', async () => {
+    const { billingPostgres, project, authOrigin } = await import('../billing/supabase.js')
+    const { billingAuth } = await import('../billing/session.js')
+    const direct = 'postgres://lc_billing_store:fixture@db.' + project + '.supabase.co:5432/postgres'
+    const pooler = 'postgres://lc_billing_store.' + project + ':fixture@aws-0-ap-south-1.pooler.supabase.com:5432/postgres'
+    for (const valid of [direct, pooler]) {
+      expect(billingPostgres(valid)).toMatchObject({ ssl: { rejectUnauthorized: true }, database: 'postgres' })
+      for (const rejected of [valid.replace(project, 'other'), valid + '?sslmode=disable',
+        valid.replace('lc_billing_store', 'postgres'), valid.replace('5432', '6543'), valid.replace('fixture', 'sbp_example')])
+        expect(() => billingPostgres(rejected)).toThrow('dedicated Billing')
+    }
+    const env = { SUPABASE_URL: authOrigin, SUPABASE_PROJECT_ID: project, SUPABASE_PUBLISHABLE_KEY: 'fixture' }
+    expect(billingAuth(env)).toBeTypeOf('function')
+    expect(() => billingAuth({ ...env, SUPABASE_URL: 'https://other.supabase.co' })).toThrow('Billing Supabase Auth')
+  })
+})
