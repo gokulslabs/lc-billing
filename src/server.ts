@@ -82,7 +82,19 @@ function securityPath(pathname: string): string {
 
 export default {
   async fetch(request: Request, env: unknown, ctx: unknown) {
-    const url = new URL(request.url);
+    let url = new URL(request.url);
+    // Railway terminates TLS upstream. Restore the configured public origin
+    // only for requests addressed to its public host.
+    const publicOrigin = process.env["PUBLIC_ORIGIN"];
+    if (process.env["RAILWAY_ENVIRONMENT"] && publicOrigin) {
+      const publicUrl = new URL(publicOrigin);
+      const host = request.headers.get("host")?.toLowerCase();
+      const forwardedHost = request.headers.get("x-forwarded-host")?.toLowerCase();
+      if (host === publicUrl.host || forwardedHost === publicUrl.host) {
+        url = new URL(url.pathname + url.search, publicUrl.origin);
+        request = new Request(url, request);
+      }
+    }
     const { hostname, pathname } = url;
     const path = securityPath(pathname);
     const isApi = path === "/api" || path.startsWith("/api/");
