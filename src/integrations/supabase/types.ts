@@ -750,6 +750,7 @@ export type Database = {
         };
         Returns: string;
       };
+      shop_update_customer_record_measurements: { Args: { p_id: string; p_measurements: Json }; Returns: boolean };
       shop_stitching_billing: { Args: { p_order_id: string }; Returns: Json };
       shop_billable_stitching: {
         Args: { p_customer_id: string; p_query: string };

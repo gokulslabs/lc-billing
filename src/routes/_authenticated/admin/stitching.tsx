@@ -1943,6 +1943,8 @@ function TailoringDetail({
   printCopy: (copy: "customer" | "office") => void;
 }) {
   const masterOnly = Boolean(useStaffAccess().data?.masterId);
+  const isAdmin = useIsAdmin();
+  const [editingMeasurements, setEditingMeasurements] = useState(false);
   const details = [
     ["Garment", order.productName],
     ["Recorded", slashDate(order.orderedOn)],
@@ -2016,6 +2018,11 @@ function TailoringDetail({
         <Button variant="outline" onClick={() => printCopy("office")}>
           Office copy
         </Button>
+        {order.customerRecord && isAdmin && !masterOnly && (
+          <Button variant="outline" onClick={() => setEditingMeasurements(true)}>
+            <Pencil aria-hidden /> Edit measurements
+          </Button>
+        )}
         {masterOnly ? null : order.customerRecord ? (
           <Button asChild>
             <a href={`/admin/stitching?order=new&customer=${encodeURIComponent(order.customerId)}`}>
@@ -2028,7 +2035,48 @@ function TailoringDetail({
           </Button>
         ) : null}
       </div>
+      {editingMeasurements && <CustomerRecordMeasurementsEditor order={order} onClose={() => setEditingMeasurements(false)} />}
     </div>
+  );
+}
+
+function CustomerRecordMeasurementsEditor({ order, onClose }: { order: StitchingOrder; onClose: () => void }) {
+  const [rows, setRows] = useState<StitchingMeasurement[]>(() => order.measurements.map(row => ({ ...row })));
+  const cache = useQueryClient();
+  const save = useMutation({
+    mutationFn: () => apiFetch("/api/stitching-orders/" + order.id + "/measurements", {
+      method: "PATCH", body: JSON.stringify({ measurements: rows }),
+    }),
+    onSuccess: () => {
+      void cache.invalidateQueries({ queryKey: ["stitching-order", order.id] });
+      void cache.invalidateQueries({ queryKey: ["stitching-orders"] });
+      void cache.invalidateQueries({ queryKey: ["customer-measurement-cards", order.customerId] });
+      void cache.invalidateQueries({ queryKey: ["customers"] });
+      toast.success("Measurements saved.");
+      onClose();
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  return (
+    <Dialog open onOpenChange={open => { if (!open && !save.isPending) onClose(); }}>
+      <DialogContent className="max-h-[90dvh] overflow-y-auto">
+        <DialogHeader><DialogTitle>Edit measurements</DialogTitle>
+          <DialogDescription>Update the measurements on record {order.orderNo}.</DialogDescription>
+        </DialogHeader>
+        {rows.map((row, index) => (
+          <div key={index} className="flex gap-2">
+            <Input aria-label={"Measurement name " + (index + 1)} maxLength={40} value={row.label}
+              onChange={e => setRows(old => old.map((r, i) => i === index ? { ...r, label: e.target.value } : r))} />
+            <Input aria-label={"Measurement value " + (index + 1)} maxLength={40} value={row.value}
+              onChange={e => setRows(old => old.map((r, i) => i === index ? { ...r, value: e.target.value } : r))} />
+            <Button variant="ghost" aria-label={"Remove measurement " + (index + 1)}
+              onClick={() => setRows(old => old.filter((_, i) => i !== index))}><Trash2 /></Button>
+          </div>
+        ))}
+        <Button variant="outline" disabled={rows.length >= 40} onClick={() => setRows(old => [...old, { label: "", value: "" }])}>Add measurement</Button>
+        <Button disabled={save.isPending} onClick={() => save.mutate()}>Save measurements</Button>
+      </DialogContent>
+    </Dialog>
   );
 }
 

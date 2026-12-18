@@ -4,6 +4,7 @@ import { supabaseAdmin } from "@/integrations/supabase/client.server";
 import { isUnrecordedName } from "@/lib/customers";
 import {
   cleanMeasurements,
+  measurementSchema,
   STITCHING_STATUSES,
   TAILORING_CATEGORIES,
   type TailoringCategory,
@@ -377,6 +378,21 @@ stitching.get("/:id", async (c) => {
   if (!order) return c.json({ error: "Order not found." }, 404);
   const access = await loadStaffAccess(c.get("userId"));
   return c.json({ order: access?.masterId ? masterOrder(order) : order });
+});
+
+stitching.patch("/:id/measurements", async (c) => {
+  const denied = await denyUnlessAdmin(c, "Only an admin can edit customer tailoring records.");
+  if (denied) return denied;
+  const parsed = z.object({ measurements: z.array(measurementSchema).max(40) }).safeParse(await readJson(c));
+  if (!parsed.success) return c.json({ error: zodMessage(parsed.error) }, 400);
+  const measurements = cleanMeasurements(parsed.data.measurements);
+  if (typeof measurements === "string") return c.json({ error: measurements }, 400);
+  const { data, error } = await supabaseAdmin.rpc("shop_update_customer_record_measurements", {
+    p_id: c.req.param("id"), p_measurements: measurements,
+  });
+  if (error) return c.json({ error: "Could not save measurements. Check the database update." }, 500);
+  if (!data) return c.json({ error: "Customer record not found." }, 404);
+  return c.json({ ok: true });
 });
 
 stitching.patch("/:id/status", async (c) => {
