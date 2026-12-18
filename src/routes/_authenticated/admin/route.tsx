@@ -158,6 +158,7 @@ function AuthenticatedLayout() {
   const isAdmin = roles.includes("admin");
   const allowed = staffAccess.data.moduleKeys;
   const current = MODULES.find(({ to }) => to && (pathname === to || pathname.startsWith(to + "/")));
+  if (!isAdmin && current?.key === "online-store") return <Navigate to="/admin" replace />;
   if (!isAdmin && (!current || !allowed.includes(current.key as (typeof allowed)[number]))) {
     const first = MODULES.find(({ key, to }) => to && allowed.includes(key as (typeof allowed)[number]));
     if (first?.to) return <Navigate to={first.to} replace />;

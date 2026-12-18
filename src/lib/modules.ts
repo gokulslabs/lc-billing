@@ -9,6 +9,7 @@ import {
   Scissors,
   Settings,
   ShoppingBag,
+  Store,
   Tag,
   Users,
   UserRound,
@@ -24,6 +25,7 @@ export type AppModule = {
     | "/admin/dashboard"
     | "/admin/employees"
     | "/admin/products"
+    | "/admin/online-store"
     | "/admin/customers"
     | "/admin/inventory"
     | "/admin/sales"
@@ -60,6 +62,13 @@ export const MODULES: AppModule[] = [
     blurb: "Catalogue and prices",
     icon: Tag,
     to: "/admin/products",
+  },
+  {
+    key: "online-store",
+    label: "Online Store",
+    blurb: "Online catalogue and orders",
+    icon: Store,
+    to: "/admin/online-store",
   },
   {
     key: "customers",
@@ -135,7 +144,7 @@ export const MODULES: AppModule[] = [
 
 export const MODULE_GROUPS = [
   { title: "Daily work", keys: ["dashboard", "sales", "customers", "stitching", "expenses"] },
-  { title: "Catalogue", keys: ["products", "inventory", "stock-verification", "settings"] },
+  { title: "Catalogue", keys: ["products", "inventory", "online-store", "stock-verification", "settings"] },
   { title: "Management", keys: ["reports", "attendance", "employees"] },
 ];
 
