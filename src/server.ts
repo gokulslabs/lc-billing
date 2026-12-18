@@ -1,4 +1,6 @@
 import "./lib/error-capture";
+import { readFile } from "node:fs/promises";
+import { resolve } from "node:path";
 
 import { consumeLastCapturedError } from "./lib/error-capture";
 import { renderErrorPage } from "./lib/error-page";
@@ -91,6 +93,22 @@ export default {
     const noStore = isApi || isStaffPage;
 
     try {
+      // Show the bundled customer site while the hosted commerce service is being configured.
+      if (
+        process.env["LC_STOREFRONT_BUNDLE"] === "1" &&
+        !process.env["LC_COMMERCE_ORIGIN"] &&
+        isStorefrontPath(pathname) &&
+        !/^\/(assets|images|templates)(?:\/|$)/.test(pathname) &&
+        request.method === "GET"
+      ) {
+        const html = await readFile(resolve("public/shopfront/index.html"), "utf8");
+        return protectResponse(
+          new Response(html, { headers: { "content-type": "text/html; charset=utf-8" } }),
+          false,
+          true,
+          isProduction,
+        );
+      }
       if (acceptsStoreOrigin(url)) {
         if (isStorefrontPath(pathname)) {
           return protectResponse(await commerceRequest(request), false, true, isProduction);

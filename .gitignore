@@ -34,3 +34,10 @@ dist-ssr
 .env
 
 /public/online-desk/
+/public/shopfront/
+
+# Generated storefront assets
+/public/assets/
+/public/images/
+/public/templates/
+__pycache__/
