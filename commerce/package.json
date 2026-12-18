@@ -1,0 +1,39 @@
+{
+  "name": "lc-billing-commerce",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "tsc -p tsconfig.api.json",
+    "typecheck": "tsc -p tsconfig.test.json",
+    "test": "vitest run --testTimeout 15000 api/test/unit.test.ts api/test/invoice.test.ts",
+    "test:integration": "LC_CATALOG_FIXTURES=1 vitest run --testTimeout 15000 --hookTimeout 25000 --no-file-parallelism api/test/integration.test.ts api/test/catalog.integration.test.ts api/test/customer.integration.test.ts api/test/orders.integration.test.ts api/test/finance.integration.test.ts api/test/fulfillment.integration.test.ts api/test/operations.integration.test.ts",
+    "test:pilot": "vitest run --testTimeout 25000 --hookTimeout 60000 --no-file-parallelism api/test/pilot.test.ts",
+    "pilot:migrate": "node dist-api/billing/migrate.js",
+    "pilot:start": "node dist-api/server.js",
+    "pilot:bootstrap": "node dist-api/billing/bootstrap.js",
+    "verify": "bash scripts/verify.sh"
+  },
+  "dependencies": {
+    "@fastify/cookie": "^11.1.5",
+    "@fastify/rate-limit": "^10.3.0",
+    "@fastify/static": "^11.0.0",
+    "@fastify/swagger": "^9.9.5",
+    "@fontsource/noto-sans-devanagari": "^5.3.0",
+    "@fontsource/noto-sans-tamil": "^5.3.0",
+    "drizzle-orm": "^0.45.4",
+    "fastify": "^5.12.8",
+    "pdfkit": "^0.21.0",
+    "pg": "^8.23.1",
+    "sharp": "^0.35.6",
+    "zod": "^4.6.7"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/pdfkit": "^0.17.7",
+    "@types/pg": "^8.23.1",
+    "playwright": "^1.65.2",
+    "typescript": "^5.8.3",
+    "vitest": "^4.1.12"
+  }
+}

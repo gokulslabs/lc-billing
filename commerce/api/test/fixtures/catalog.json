@@ -1,0 +1,266 @@
+{
+  "products": [
+    {
+      "id": "gulabi-organza-saree",
+      "name": "Gulabi Organza Saree",
+      "category": "sarees",
+      "subtitle": "Embroidered silk organza",
+      "price": 12800,
+      "sizes": [
+        "Free size"
+      ],
+      "description": "Airy silk organza in a soft rose hue, with scattered floral embroidery and a finely worked border. The sheer pallu falls lightly over the shoulder. Includes an unstitched blouse piece.",
+      "fabric": "Silk organza with tonal threadwork and an antique-silver border. Saree length 5.5 m, plus a 0.8 m blouse piece.",
+      "care": "Dry clean only. Fold loosely in a muslin bag and keep away from direct light.",
+      "dispatch": "Dispatches in 3–5 business days.",
+      "variants": [
+        {
+          "color": "Dusty rose",
+          "hex": "#ba7d89",
+          "images": [
+            "silk-rose",
+            "rose-detail"
+          ]
+        },
+        {
+          "color": "Lavender",
+          "hex": "#a699b2",
+          "images": [
+            "lavender",
+            "lavender-detail"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "meher-lehenga",
+      "name": "Meher Embroidered Lehenga",
+      "category": "lehengas",
+      "subtitle": "Embroidered silk and net",
+      "price": 24500,
+      "sizes": [
+        "XS",
+        "S",
+        "M",
+        "L",
+        "XL"
+      ],
+      "description": "A sage green lehenga with botanical threadwork across the skirt. A fitted blouse and sheer dupatta echo the pattern in finer detail.",
+      "fabric": "Silk-blend skirt and blouse with soft cotton lining. Includes an embroidered net dupatta.",
+      "care": "Specialist dry clean only. Store flat or hang from the sewn-in loops.",
+      "dispatch": "Dispatches in 7–10 business days.",
+      "variants": [
+        {
+          "color": "Sage green",
+          "hex": "#77836d",
+          "images": [
+            "silk-sage",
+            "sage-detail",
+            "silk-cut"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "noor-velvet-anarkali",
+      "name": "Noor Velvet Anarkali",
+      "category": "suits",
+      "subtitle": "Velvet anarkali set",
+      "price": 9850,
+      "sizes": [
+        "XS",
+        "S",
+        "M",
+        "L",
+        "XL"
+      ],
+      "description": "Deep plum velvet, a full sweep and a softly embroidered neckline. The set includes straight trousers and a sheer dupatta for evening gatherings.",
+      "fabric": "Viscose velvet with a breathable cotton lining, straight viscose trousers and an organza dupatta.",
+      "care": "Specialist dry clean only. Steam gently from the reverse without pressing.",
+      "dispatch": "Dispatches in 3–5 business days.",
+      "variants": [
+        {
+          "color": "Deep plum",
+          "hex": "#543549",
+          "images": [
+            "silk-plum",
+            "plum-detail"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "zari-banarasi-saree",
+      "name": "Zari Banarasi Saree",
+      "category": "sarees",
+      "subtitle": "Woven Banarasi silk",
+      "price": 16900,
+      "sizes": [
+        "Free size"
+      ],
+      "description": "Wine-coloured Banarasi silk with woven motifs and an antique-silver border. The generous pallu shows the full pattern. Includes an unstitched blouse piece.",
+      "fabric": "Banarasi silk with metallic zari. Saree length 5.5 m, plus a 0.8 m blouse piece.",
+      "care": "Dry clean only. Refold along a different line between wears to protect the zari.",
+      "dispatch": "Dispatches in 3–5 business days.",
+      "variants": [
+        {
+          "color": "Wine",
+          "hex": "#78374c",
+          "images": [
+            "silk-wine",
+            "wine-detail",
+            "silk-drape"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "sitara-pearl-lehenga",
+      "name": "Sitara Pearl Lehenga",
+      "category": "lehengas",
+      "subtitle": "Pearl-embroidered silk",
+      "price": 28900,
+      "sizes": [
+        "S",
+        "M",
+        "L",
+        "XL"
+      ],
+      "description": "Tiny pearls trace the floral motifs on this champagne lehenga. A softly structured blouse and a sheer dupatta complete the set.",
+      "fabric": "Silk-blend shell, cotton lining, faux pearl embellishments and net dupatta.",
+      "care": "Specialist dry clean only. Fold flat with tissue between the embellished panels.",
+      "dispatch": "Dispatches in 7–10 business days.",
+      "variants": [
+        {
+          "color": "Champagne",
+          "hex": "#b6a08b",
+          "images": [
+            "champagne",
+            "champagne-detail"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "ira-silk-suit",
+      "name": "Ira Silk Suit",
+      "category": "suits",
+      "subtitle": "Embroidered silk suit set",
+      "price": 7450,
+      "sizes": [
+        "XS",
+        "S",
+        "M",
+        "L"
+      ],
+      "description": "A straight-cut silk kurta in petal pink, embroidered with small blossoms. Paired with slim trousers and a light, softly edged dupatta.",
+      "fabric": "Silk blend with floral thread embroidery, cotton lining and a chiffon dupatta.",
+      "care": "Dry clean only. Cool steam from the reverse when needed.",
+      "dispatch": "Dispatches in 3–5 business days.",
+      "variants": [
+        {
+          "color": "Petal pink",
+          "hex": "#d9a8a2",
+          "images": [
+            "peach",
+            "peach-detail"
+          ]
+        }
+      ]
+    },
+    {
+      "id": "aara-bespoke-lehenga",
+      "name": "Aara Bespoke Lehenga",
+      "category": "bespoke",
+      "subtitle": "Made-to-measure occasionwear",
+      "price": 36500,
+      "sizes": [
+        "Made to measure"
+      ],
+      "description": "Petal embroidery follows the lines of a mulberry silk skirt. This ensemble is designed to be fitted to you, with a tailored blouse and a sheer embroidered dupatta.",
+      "fabric": "Silk-blend skirt and blouse with cotton lining and a soft net dupatta.",
+      "care": "Specialist dry clean only. Store in a breathable garment bag.",
+      "dispatch": "Allow 4–6 weeks for bespoke production after measurements are confirmed. This storefront lets you preview the order experience.",
+      "variants": [
+        {
+          "color": "Mulberry",
+          "hex": "#90596a",
+          "images": [
+            "mulberry",
+            "mulberry-detail"
+          ]
+        }
+      ]
+    }
+  ],
+  "collections": [
+    {
+      "id": "sarees",
+      "name": "Sarees",
+      "detail": {
+        "image": "wine-detail",
+        "caption": "Banarasi silk and woven zari"
+      },
+      "description": "Fluid drapes in organza and handwoven silk, finished with borders worth a closer look."
+    },
+    {
+      "id": "lehengas",
+      "name": "Lehengas",
+      "detail": {
+        "image": "sage-detail",
+        "caption": "Botanical threadwork on silk"
+      },
+      "description": "Full skirts, softly layered dupattas and embroidery that catches the light as you move."
+    },
+    {
+      "id": "suits",
+      "name": "Suits",
+      "detail": {
+        "image": "plum-detail",
+        "caption": "Velvet with embroidered trim"
+      },
+      "description": "Tailored sets and flowing anarkalis for small gatherings and big celebrations."
+    },
+    {
+      "id": "bespoke",
+      "name": "Bespoke",
+      "detail": {
+        "image": "mulberry-detail",
+        "caption": "Petal embroidery on mulberry silk"
+      },
+      "description": "Made-to-measure occasionwear, with time for every stitch and every fitting."
+    }
+  ],
+  "imperialSizes": [
+    [
+      "XS",
+      "32",
+      "26",
+      "35"
+    ],
+    [
+      "S",
+      "34",
+      "28",
+      "37"
+    ],
+    [
+      "M",
+      "36",
+      "30",
+      "39"
+    ],
+    [
+      "L",
+      "38",
+      "32",
+      "41"
+    ],
+    [
+      "XL",
+      "40",
+      "34",
+      "43"
+    ]
+  ]
+}

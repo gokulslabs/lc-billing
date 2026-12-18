@@ -1,0 +1,6 @@
+{
+  "extends": "./tsconfig.api.json",
+  "compilerOptions": { "noEmit": true },
+  "include": ["api/**/*.ts"],
+  "exclude": []
+}
