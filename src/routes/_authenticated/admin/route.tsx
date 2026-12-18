@@ -184,7 +184,7 @@ function AuthenticatedLayout() {
   const roleLabel = isAdmin ? "Admin" : roles.includes("master") ? "Master" : "Staff";
   const visibleGroups = MODULE_GROUPS.map(({ title, keys }) => ({
     title,
-    keys: keys.filter((key) => isAdmin || allowed.includes(key as (typeof allowed)[number])),
+    keys: keys.filter((key) => key !== "online-store" && (isAdmin || allowed.includes(key as (typeof allowed)[number]))),
   })).filter(({ keys }) => keys.length > 0);
   const accountName = profile?.full_name?.trim() || roleLabel;
   const initials = accountName
