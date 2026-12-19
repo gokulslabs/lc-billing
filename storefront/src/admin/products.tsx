@@ -4,7 +4,7 @@ import { ArrowDown, ArrowUp, ImagePlus, Plus, Trash2 } from 'lucide-react'
 import type { AdminFilter } from '../../api/catalog/bulk-contracts'
 import type { AdminProduct, ProductInput, Taxonomy } from '../../api/catalog/contracts'
 import { imagePath, money, productUrl } from '../catalog'
-import {SelectBilling} from './shelf'
+import {DraftStock, SelectBilling} from './shelf'
 import { storefrontOrigin, phase1Request } from '../phase1-api'
 import { notice, send } from './shared'
 
@@ -98,10 +98,10 @@ function ProductEditor({ item, data, onSave, close }: { item: AdminProduct; data
         <label>Subtitle<input required maxLength={120} value={draft.subtitle} onChange={e => field('subtitle', e.target.value)} /></label>
         <label>Display order<input required type="number" min={0} max={100000} value={draft.position} onChange={e => field('position', Number(e.target.value))} /></label>
         <label>Category<select required value={draft.category} onChange={e => field('category', e.target.value)}>
-          <option value="">Choose a category</option>{data.categories.map(row => <option key={row.slug} value={row.slug}>{row.name}</option>)}
+          {!data.categories.some(row=>row.slug===draft.category) && <option value={draft.category}>{draft.category}</option>}{data.categories.map(row => <option key={row.slug} value={row.slug}>{row.name}</option>)}
         </select></label>
-        <label>Collection<select required value={draft.collection} onChange={e => field('collection', e.target.value)}>
-          <option value="">Choose a collection</option>{data.collections.map(row => <option key={row.slug} value={row.slug}>{row.name}</option>)}
+        <label>Collection (optional)<select value={draft.collection} onChange={e => field('collection', e.target.value)}>
+          <option value="shop-all">No special collection</option>{data.collections.filter(row=>row.slug!=='shop-all').map(row => <option key={row.slug} value={row.slug}>{row.name}</option>)}
         </select></label>
       </div>
       {([
@@ -122,6 +122,8 @@ function ProductEditor({ item, data, onSave, close }: { item: AdminProduct; data
 
     <fieldset disabled={pending} className="admin-form-panel">
       <legend>SKU variants</legend>
+      {!draft.skus.length && <DraftStock listingId={item.id} add={(barcode,code,size,pricePaise)=>
+        field('skus',[{...emptySku,barcode,code,size,pricePaise}])}/>}
       {price.length > 0 && <p>From {money(Math.min(...price) / 100)} · {price.length} sellable variants</p>}
       {draft.skus.map((sku, index) => <div className="admin-variant" key={sku.id ?? index}>
         <div className="admin-inline"><h3>{sku.code || 'Variant ' + (index + 1)}</h3>
@@ -164,7 +166,7 @@ function ProductEditor({ item, data, onSave, close }: { item: AdminProduct; data
     </fieldset>
     <div className="admin-actions">
       <button className="button primary" disabled={pending} value={draft.status} type="submit">{pending ? 'Working…' : draft.status === 'draft' ? 'Save draft' : 'Save changes'}</button>
-      {draft.status !== 'published' && <button className="button secondary" type="submit" disabled={pending} value="published">Publish product</button>}
+      {draft.status !== 'published' && <button className="button secondary" type="submit" disabled={pending || !draft.skus.some(s=>s.active && s.barcode)} value="published">Publish product</button>}
       {draft.status === 'published' && <button type="submit" className="button secondary" disabled={pending} value="draft">Unpublish</button>}
       {item && draft.status === 'published' && <a href={storefrontOrigin + productUrl(item.slug)} className="text-link" target="_blank" rel="noreferrer">View storefront product</a>}
       {item && draft.status !== 'archived' && <button className="button secondary" disabled={pending} value="archived" type="submit"

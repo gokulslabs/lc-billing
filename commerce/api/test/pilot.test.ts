@@ -997,3 +997,125 @@ it('validates bearer identity over loopback and rejects non-local configuration'
     server.close()
   }
 })
+
+it('keeps stock-free photo drafts private and maps a Billing group once on first publication', async () => {
+  const { id, code } = await product()
+  const missing = label()
+  await retail.query(
+    'insert into inventory_items(product_id,inventory_no,quantity,received_quantity) values($1,$2,1,1)',
+    [id, missing],
+  )
+  const search = await send('/staff/billing/products?q=' + code, 'GET', 'manager')
+  expect(search.json().items[0]).toMatchObject({ id, available_labels: 1, ready: 0 })
+  const preview = await send('/staff/billing/products/' + id + '/pieces', 'GET', 'manager')
+  expect(preview.json()).toEqual({ items: [], issues: [{ reason: 'Missing purchase cost', count: 1 }] })
+  const create = (billingId: string) =>
+    send('/staff/billing/listings', 'POST', 'manager', {
+      billingId,
+      slug: 'draft-' + billingId,
+      variants: [],
+    })
+  const created = await create(id)
+  expect(created.statusCode, created.body).toBe(201)
+  const saved = await update(created.json(), 'draft')
+  expect(saved.skus).toEqual([])
+  expect(saved.gallery[0].image).toBe(image)
+  expect(saved.collection).toBe('shop-all')
+  expect((await create(id)).statusCode).toBe(409)
+  const { id: listingId, ...input } = saved
+  const lookup = await send('/staff/billing/products?listingId=' + listingId, 'GET', 'manager')
+  expect(lookup.json().items).toHaveLength(1)
+  const failed = await send('/staff/catalog/products/' + saved.slug, 'PUT', 'manager', {
+    ...input,
+    status: 'published',
+  })
+  expect(failed.statusCode, failed.body).toBe(400)
+  expect((await send('/products/' + saved.slug)).statusCode).toBe(404)
+  const status = async () =>
+    (await retail.query('select published from commerce.categories where billing_group_id=$1', [group])).rows
+  expect(await status()).toEqual([{ published: false }])
+  const second = await create((await product()).id)
+  expect(second.json().category).toBe(saved.category)
+  const barcode = label()
+  await receipt(id, barcode)
+  await update(
+    {
+      ...saved,
+      skus: [
+        {
+          code,
+          barcode,
+          color: 'Rose',
+          size: 'M',
+          hex: '#123456',
+          pricePaise: 10000,
+          lowStockThreshold: 1,
+          active: true,
+        },
+      ],
+    },
+    'published',
+  )
+  expect(await status()).toEqual([{ published: true }])
+  expect((await send('/products/' + saved.slug)).json().skus[0].available).toBe(true)
+  expect(
+    (await retail.query('select cost from inventory_items where inventory_no=$1', [missing])).rows[0].cost,
+  ).toBeNull()
+})
+
+it('blocks republishing a piece already sold at the till', async () => {
+  const item = await shelf()
+  const saved = await update(item.published, 'draft')
+  await cashier(item)
+  const { id: _, ...input } = saved
+  const result = await send('/staff/catalog/products/' + saved.slug, 'PUT', 'manager', {
+    ...input,
+    status: 'published',
+  })
+  expect(result.statusCode, result.body).toBe(409)
+  const bulk = await send('/staff/catalog/batches', 'POST', 'manager', {
+    operationId: randomUUID(),
+    reference: randomUUID(),
+    dryRun: true,
+    entries: [{ action: 'status', slug: saved.slug, revision: saved.revision, status: 'published' }],
+  })
+  expect(bulk.json().rows[0].success, bulk.body).toBe(false)
+  expect((await send('/products/' + saved.slug)).statusCode).toBe(404)
+})
+
+it('respects a manually renamed and unpublished mapped category', async () => {
+  const { id } = await product()
+  const groupId = randomUUID()
+  await retail.query('insert into product_groups(id,code,name) values($1,$2,$3)', [
+    groupId,
+    groupId.slice(0, 8),
+    'Pilot ' + key,
+  ])
+  await retail.query('update products set group_id=$1 where id=$2', [groupId, id])
+  const barcode = label()
+  await receipt(id, barcode)
+  const { category: _, ...body } = draft(id, [barcode])
+  const created = await send('/staff/billing/listings', 'POST', 'manager', body)
+  expect(created.statusCode, created.body).toBe(201)
+  const { id: listingId, ...input } = created.json<AdminProduct>()
+  const edited = await send('/staff/catalog/taxonomy/categories/' + input.category, 'PUT', 'manager', {
+    slug: input.category,
+    name: 'Shop display name',
+    status: 'draft',
+    position: 0,
+    description: '',
+    detail: null,
+  })
+  expect(edited.statusCode, edited.body).toBe(200)
+  const saved = await update({ id: listingId, ...input }, 'draft')
+  const { id: ignored, ...request } = saved
+  const publish = await send('/staff/catalog/products/' + saved.slug, 'PUT', 'manager', {
+    ...request,
+    status: 'published',
+  })
+  expect(publish.statusCode, publish.body).toBe(400)
+  expect(publish.body).toContain('published category')
+  expect((await retail.query('select name from product_groups where id=$1', [groupId])).rows[0].name).toBe(
+    'Pilot ' + key,
+  )
+})

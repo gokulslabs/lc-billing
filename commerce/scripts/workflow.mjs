@@ -138,12 +138,30 @@ try {
   assert.equal((await (await admin.request.get(shop + '/api/v1/checkout/status')).json()).enabled, true)
   console.log('Local store settings saved and reflected in checkout')
   await tab('Products')
+  const image = await import('sharp').then(({ default: sharp }) =>
+    sharp({ create: { width: 800, height: 1100, channels: 3, background: '#934a65' } })
+      .png()
+      .toBuffer(),
+  )
+  await button(desk, 'List Billing product').click()
+  await desk.getByRole('button', { name: /Teal test saree.*1 available labels.*0 ready to list/ }).click()
+  await desk.getByText(/Missing purchase cost/).waitFor()
+  await button(desk, 'Create online draft').click()
+  await desk.getByLabel('Upload image').setInputFiles({ name: 'draft.png', mimeType: 'image/png', buffer: image })
+  await desk.locator('.admin-media-row img').evaluate((i) => i.decode())
+  assert.ok(await button(desk,'Publish product').isDisabled())
+  await button(desk,'Save draft').click()
+  await desk.getByRole('button',{name:/Teal test saree.*0 variants/}).click()
+  await desk.locator('.admin-media-row img').evaluate((i) => i.decode())
+  await desk.getByText(/Missing purchase cost/).waitFor()
+  await button(desk,'Back to products').click()
+  console.log('Photo saved and reopened without stock, publication disabled')
   await button(desk, 'List Billing product').click()
   await desk.getByRole('button', { name: /Rose cotton kurta/ }).click()
+  await desk.getByLabel('IN7012347').check()
   await desk.getByLabel('Size', { exact: true }).fill('M')
   await desk.getByLabel('Colour', { exact: true }).fill('Rose')
   await desk.getByLabel('Online price (₹)').fill('1395')
-  await desk.getByLabel('IN7012347').check()
   await button(desk, 'Create online draft').click()
   for (const [name, text] of Object.entries({
     Description: 'Handcrafted kurta',
@@ -154,11 +172,6 @@ try {
   })) {
     await desk.getByLabel(name, { exact: true }).fill(text)
   }
-  const image = await import('sharp').then(({ default: sharp }) =>
-    sharp({ create: { width: 800, height: 1100, channels: 3, background: '#934a65' } })
-      .png()
-      .toBuffer(),
-  )
   await desk
     .getByLabel('Upload image')
     .setInputFiles({ name: 'sample.png', mimeType: 'image/png', buffer: image })

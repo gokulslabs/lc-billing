@@ -38,3 +38,9 @@ select id from public.shop_receive_stock_once('demo-rose8',null,'60000000-1000-4
 select id from public.shop_receive_stock_once('demo-rose9',null,'60000000-1000-4000-8000-000000000003','IN7012349',1,1,390,'Sample supplier','QA-3');
 select id from public.shop_receive_stock_once('demo-blue',null,'60000000-1000-4000-8000-000000000004','IN7012350',1,1,210,'Sample supplier','QA-4');
 select id from public.shop_receive_stock_once('demo-cloth',null,'60000000-1000-4000-8000-000000000005','IN7012351',1,8,20,'Sample supplier','QA-5');
+
+-- A photo-only draft fixture with a legacy piece awaiting cost verification.
+insert into public.products(id,code,name,unit,price,group_id) values
+ ('60000000-1000-4000-8000-000000000006','TST - 006','Teal test saree','NO',50000,'60000000-1000-4000-8000-000000000001');
+insert into public.inventory_items(product_id,inventory_no,quantity,received_quantity)
+ values('60000000-1000-4000-8000-000000000006','IN7012352',1,1);

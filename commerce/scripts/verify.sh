@@ -69,7 +69,14 @@ while read -r id; do
     test -s "$lab"/media-restored/*/"$id/$variant.webp"
   done
 done <"$lab/keys"
+# Reuse the restored pre-commerce snapshot after verifying rollback.
 test "$(psql -XAtq -d lc_before_test -c "select to_regnamespace('commerce') is null")" = "t"
+sed -n '/^create schema commerce;/,/^-- pilot\/010_listing.sql$/p' "$lab/install.sql" >"$lab/009.sql"
+psql -Xq -1 -v ON_ERROR_STOP=1 -d lc_before_test -f "$lab/009.sql"
+node scripts/listing-upgrade.mjs >"$lab/upgrade.sql"
+psql -Xq -v ON_ERROR_STOP=1 -d lc_before_test -f "$lab/upgrade.sql"
+test "$(psql -XAtq -d lc_before_test -c "set role lc_pilot_api; select count(*) from commerce.listing_sources")" = "1"
+echo "Existing 009 installation upgraded and readable by the API."
 test "$(psql -XAtq -d lc_pilot_restored_test -c 'select count(*) from commerce.reconciliation where (on_hand,reserved,allocated)<>(physical,held,picked)')" = "0"
 LC_PILOT_DATABASE_URL="$db/lc_pilot_restored_test" npm run pilot:migrate
 echo "Pre-pilot rollback and post-pilot restore matched all tables, sequence values and media. No balance mismatches."

@@ -18,7 +18,7 @@ type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0]
 
 const invalid = (code: string, message: string) => new HttpError(400, code, message)
 
-async function applyEntry(tx: Transaction, entry: BulkEntry, actorId: string, reference: string, media?: MediaStore) {
+async function applyEntry(tx: Transaction, entry: BulkEntry, actorId: string, reference: string, media?: MediaStore, linkedOnly = false) {
   const reason = 'Catalogue import ' + reference
   if (entry.action === 'create') {
     if (entry.opening.length && !entry.locationId) throw invalid('LOCATION_REQUIRED', 'Choose an opening stock location.')
@@ -39,7 +39,7 @@ async function applyEntry(tx: Transaction, entry: BulkEntry, actorId: string, re
   if (item.revision !== entry.revision) throw new HttpError(409, 'STALE_PRODUCT', 'This product changed after review. Load it again.')
   const { id: _id, ...draft } = item
   if (entry.action === 'status') {
-    await saveProduct(tx, { ...draft, status: entry.status }, actorId, 'update', entry.slug, media)
+    await saveProduct(tx, { ...draft, status: entry.status }, actorId, 'update', entry.slug, media, linkedOnly)
   } else if (entry.action === 'prices') {
     const changes = new Map(entry.changes.map(change => [change.code, change]))
     if (changes.size !== entry.changes.length || entry.changes.some(change => !draft.skus.some(sku => sku.code === change.code))) {
@@ -137,7 +137,7 @@ export function bulkCatalogueRoutes(app: FastifyInstance, db: Database, auth: Re
             const message = await tx.transaction(async savepoint => {
               if (pilot && entry.action === 'create') return linkBatchProduct(savepoint,entry,actor.id,matches,media)
               if (pilot && entry.action === 'reconcile') throw invalid('BILLING_STOCK_ONLY','Reconcile physical stock in Billing.')
-              await applyEntry(savepoint, entry, actor.id, reference, media)
+              await applyEntry(savepoint, entry, actor.id, reference, media, pilot)
               return 'Ready'
             })
             result.rows.push({ slug, success: true, message })

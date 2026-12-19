@@ -12,6 +12,10 @@ type Retail = {
   size_label: string | null
   price_paise: number
   listing_id: string | null
+  group_name: string
+  mapped_category: string | null
+  available_labels: number
+  ready: number
 }
 type Page<T> = { items: T[]; next: string | null }
 type Issue = { id: string; name: string; code: string; inventory_no: string; reason: string }
@@ -140,6 +144,71 @@ export function Review() {
   )
 }
 
+type Pieces = { items: { inventory_no: string }[]; issues: { reason: string; count: number }[] }
+
+function StockNotes({ pieces }: { pieces: Pieces }) {
+  return (
+    <div role="status">
+      {pieces.issues.map(({ reason, count }) => (
+        <p key={reason}>
+          {reason} · {count} {count === 1 ? 'label' : 'labels'}
+        </p>
+      ))}
+      {!pieces.items.length && !pieces.issues.length && (
+        <p>No available unmapped labels. Check Billing inventory.</p>
+      )}
+      {!pieces.items.length && (
+        <p>You can save photos and details now. A verified piece is required to publish.</p>
+      )}
+    </div>
+  )
+}
+
+function skuCode(code: string) {
+  return code
+    .toUpperCase()
+    .replace(/[^A-Z0-9]+/g, '-')
+    .replace(/^-|-$/g, '')
+    .slice(0, 64)
+}
+
+export function DraftStock({
+  listingId,
+  add,
+}: {
+  listingId: string
+  add: (barcode: string, code: string, size: string, price: number) => void
+}) {
+  const source = useRows<Page<Retail>>('/staff/billing/products?listingId=' + listingId)
+  const product = source.data?.items[0]
+  const pieces = useRows<Pieces>(product ? '/staff/billing/products/' + product.id + '/pieces' : '')
+  return (
+    <>
+      <p>Choose a verified label to add the first variant, or save this draft without stock.</p>
+      {(source.problem || pieces.problem) && <p role="alert">{source.problem || pieces.problem}</p>}
+      {pieces.data && product && (
+        <>
+          <StockNotes pieces={pieces.data} />
+          <div className="admin-actions">
+            {pieces.data.items.map(({ inventory_no }) => (
+              <button
+                type="button"
+                className="button secondary"
+                key={inventory_no}
+                onClick={() =>
+                  add(inventory_no, skuCode(product.code), product.size_label ?? '', product.price_paise)
+                }
+              >
+                Use {inventory_no}
+              </button>
+            ))}
+          </div>
+        </>
+      )}
+    </>
+  )
+}
+
 export function SelectBilling({
   catalog,
   edit,
@@ -153,15 +222,13 @@ export function SelectBilling({
   const [after, page] = useState('')
   const [product, choose] = useState<Retail>()
   const { data, problem } = useRows<Page<Retail>>(searchPath('products', q, after))
-  const pieces = useRows<{ items: { inventory_no: string }[] }>(
-    product ? '/staff/billing/products/' + product.id + '/pieces' : '',
-  )
+  const pieces = useRows<Pieces>(product ? '/staff/billing/products/' + product.id + '/pieces' : '')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [labels, setLabels] = useState<string[]>([])
   async function create(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
-    if (!product || busy || !labels.length) return
+    if (!product || busy) return
     const form = new FormData(e.currentTarget)
     setBusy(true)
     setError('')
@@ -171,18 +238,20 @@ export function SelectBilling({
         send({
           billingId: product.id,
           slug: form.get('slug'),
-          category: form.get('category'),
-          collection: form.get('collection'),
-          variants: [
-            {
-              code: form.get('sku'),
-              color: form.get('color'),
-              hex: form.get('hex'),
-              size: form.get('size'),
-              labels,
-              pricePaise: Math.round(Number(form.get('price')) * 100),
-            },
-          ],
+          category: form.get('category') || undefined,
+          collection: form.get('collection') || undefined,
+          variants: labels.length
+            ? [
+                {
+                  code: form.get('sku'),
+                  color: form.get('color'),
+                  hex: form.get('hex'),
+                  size: form.get('size'),
+                  labels,
+                  pricePaise: Math.round(Number(form.get('price')) * 100),
+                },
+              ]
+            : [],
         }),
       )
       edit(draft)
@@ -218,7 +287,7 @@ export function SelectBilling({
               }}
             />
           </label>
-          <p>Only whole units are eligible. Receive stock and print physical barcodes in Billing first.</p>
+          <p>Choose a whole-unit product. You can prepare photos and details before stock is ready.</p>
           {data?.items.map((row) => (
             <button
               className="admin-list-row"
@@ -233,7 +302,9 @@ export function SelectBilling({
               <strong>{row.name}</strong>
               <span>
                 {row.code} · {row.size_label} {inr(row.price_paise)} ·{' '}
-                {row.listing_id ? 'Already listed' : 'Select'}
+                {row.listing_id
+                  ? 'Already listed'
+                  : row.available_labels + ' available labels · ' + row.ready + ' ready to list'}
               </span>
             </button>
           ))}
@@ -262,28 +333,19 @@ export function SelectBilling({
           <div className="admin-form-grid">
             <label>
               Product URL slug
-              <input
-                required
-                name="slug"
-                defaultValue={product.code.toLowerCase().replace(/[^a-z0-9]+/g, '-')}
-              />
-            </label>
-            <label>
-              Online price (₹)
-              <input
-                required
-                name="price"
-                type="number"
-                min="0.01"
-                step="0.01"
-                defaultValue={product.price_paise / 100}
-              />
+              <input required name="slug" defaultValue={skuCode(product.code).toLowerCase()} />
             </label>
             <label>
               Category
-              <select required name="category">
+              <select name="category" defaultValue="">
+                <option value="">
+                  {' '}
+                  {catalog.categories.find((row) => row.slug === product.mapped_category)?.name ??
+                    product.group_name}{' '}
+                  (from Billing)
+                </option>
                 {catalog.categories
-                  .filter((t) => t.status !== 'archived')
+                  .filter((t) => t.status !== 'archived' && t.slug !== product.mapped_category)
                   .map((t) => (
                     <option key={t.slug} value={t.slug}>
                       {t.name}
@@ -292,46 +354,23 @@ export function SelectBilling({
               </select>
             </label>
             <label>
-              Collection
-              <select required name="collection">
+              Collection (optional)
+              <select name="collection">
+                <option value="">No special collection</option>
                 {catalog.collections
-                  .filter((t) => t.status !== 'archived')
+                  .filter((t) => t.status !== 'archived' && t.slug !== 'shop-all')
                   .map((t) => (
                     <option key={t.slug} value={t.slug}>
                       {t.name}
                     </option>
                   ))}
               </select>
-            </label>
-            <label>
-              SKU code
-              <input
-                required
-                name="sku"
-                defaultValue={product.code.toUpperCase()}
-                pattern="[A-Z0-9][A-Z0-9\\-]{1,63}"
-              />
-            </label>
-            <label>
-              Size
-              <input
-                required
-                name="size"
-                defaultValue={product.size_label ?? ''}
-                readOnly={!!product.size_label}
-              />
-            </label>
-            <label>
-              Colour
-              <input required name="color" />
-            </label>
-            <label>
-              Swatch
-              <input name="hex" type="color" defaultValue="#7e294f" />
             </label>
           </div>
-          <h3>Choose pieces for this variant</h3>
-          <p>Match the printed labels. Add other colours or sizes in the editor.</p>
+          <h3>Choose pieces now or later</h3>
+          <p>
+            Select matching printed labels for one colour and size. Leave unchecked for a photo-only draft.
+          </p>
           <div className="admin-actions">
             {pieces.data?.items.map(({ inventory_no: no }) => (
               <label className="admin-check" key={no}>
@@ -346,10 +385,49 @@ export function SelectBilling({
               </label>
             ))}
           </div>
-          {pieces.data && !pieces.data.items.length && (
-            <p role="status">No eligible pieces. Review unmapped labels in Inventory.</p>
+          {pieces.data && <StockNotes pieces={pieces.data} />}
+          {labels.length > 0 && (
+            <div className="admin-form-grid">
+              <label>
+                Online price (₹)
+                <input
+                  required
+                  name="price"
+                  type="number"
+                  min="0.01"
+                  step="0.01"
+                  defaultValue={product.price_paise / 100}
+                />
+              </label>
+              <label>
+                SKU code
+                <input
+                  required
+                  name="sku"
+                  defaultValue={skuCode(product.code)}
+                  pattern="[A-Z0-9][A-Z0-9\-]{1,63}"
+                />
+              </label>
+              <label>
+                Size
+                <input
+                  required
+                  name="size"
+                  defaultValue={product.size_label ?? ''}
+                  readOnly={!!product.size_label}
+                />
+              </label>
+              <label>
+                Colour
+                <input required name="color" />
+              </label>
+              <label>
+                Swatch
+                <input name="hex" type="color" defaultValue="#7e294f" />
+              </label>
+            </div>
           )}
-          <button className="button primary" disabled={!labels.length || busy}>
+          <button className="button primary" disabled={busy}>
             Create online draft
           </button>
         </form>

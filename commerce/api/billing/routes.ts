@@ -1,3 +1,4 @@
+import { groupCategory, ensureDefaultCollection, type SourceGroup } from './listing.js'
 import { workspaceRoutes } from './workspace.js'
 import { sql } from 'drizzle-orm'
 import type { FastifyInstance } from 'fastify'
@@ -13,8 +14,8 @@ const barcode = z.string().regex(/^IN[0-9]{7}$/)
 const listing = z.strictObject({
   billingId: uuid,
   slug,
-  category: slug,
-  collection: slug,
+  category: slug.optional(),
+  collection: slug.optional(),
   variants: z
     .array(
       z.strictObject({
@@ -26,11 +27,14 @@ const listing = z.strictObject({
         labels: z.array(barcode).min(1).max(100),
       }),
     )
-    .min(1)
     .max(60),
 })
 const count = z.strictObject({ billingId: uuid, skuId: uuid, barcode })
-const search = z.strictObject({ q: z.string().max(100).optional(), after: uuid.optional() })
+const search = z.strictObject({
+  listingId: uuid.optional(),
+  q: z.string().max(100).optional(),
+  after: uuid.optional(),
+})
 const scan = z.strictObject({ shipmentId: uuid, barcode })
 const inspection = z.strictObject({
   caseId: uuid,
@@ -55,11 +59,17 @@ export function billingRoutes(
     },
     async (request) => {
       await requireAdmin(auth, request)
-      const { q = '', after } = request.query
+      const { q = '', after, listingId } = request.query
       const { rows } = await db.execute(sql`
-      select id,code,name,size_label,price_paise::integer,listing_id from billing_catalog
+      with page as materialized (
+      select id,code,name,size_label,price_paise::integer,listing_id,group_name,mapped_category from listing_sources
       where id > ${after ?? '00000000-0000-0000-0000-000000000000'}::uuid
-      and strpos(lower(code || ' ' || name), lower(${q})) > 0 order by id limit 51`)
+      ${listingId ? sql`and listing_id=${listingId}` : sql``}
+      and strpos(lower(code || ' ' || name), lower(${q})) > 0 order by id limit 51)
+      select page.*, stock.* from page cross join lateral (
+        select count(*)::int as available_labels, count(*) filter(where reason is null)::int as ready
+        from listing_labels where product_id=page.id
+      ) stock order by page.id`)
       return { items: rows.slice(0, 50), next: rows.length > 50 ? rows[49].id : null }
     },
   )
@@ -71,9 +81,18 @@ export function billingRoutes(
     async (request) => {
       await requireAdmin(auth, request)
       const { rows } = await db.execute(sql`
-      select id,inventory_no from eligible_pieces where product_id=${request.params.id}
-      order by inventory_no limit 100`)
-      return { items: rows }
+      select id,inventory_no,reason from listing_labels where product_id=${request.params.id}
+      order by inventory_no`)
+      const reasons = new Map<string, number>()
+      for (const { reason } of rows)
+        if (typeof reason === 'string') reasons.set(reason, (reasons.get(reason) ?? 0) + 1)
+      return {
+        items: rows
+          .filter((row) => !row.reason)
+          .slice(0, 100)
+          .map(({ id, inventory_no }) => ({ id, inventory_no })),
+        issues: Array.from(reasons, ([reason, count]) => ({ reason, count })),
+      }
     },
   )
 
@@ -94,12 +113,14 @@ export function billingRoutes(
           await serialiseWrite(tx)
           const {
             rows: [source],
-          } = await tx.execute<{
-            name: string
-            listing_id: string | null
-            price_paise: string
-            size_label: string | null
-          }>(sql`select * from billing_catalog where id=${input.billingId}`)
+          } = await tx.execute<
+            {
+              name: string
+              listing_id: string | null
+              price_paise: string
+              size_label: string | null
+            } & SourceGroup
+          >(sql`select * from listing_sources where id=${input.billingId}`)
           if (!source) throw conflict('Choose a counted Billing product')
           if (source.listing_id) throw conflict('This Billing product already has a listing')
           if (source.size_label && input.variants.some((v) => v.size !== source.size_label))
@@ -108,8 +129,8 @@ export function billingRoutes(
             name: source.name,
             subtitle: source.name,
             slug: input.slug,
-            category: input.category,
-            collection: input.collection,
+            category: input.category ?? (await groupCategory(tx, source, actor.id)),
+            collection: input.collection ?? (await ensureDefaultCollection(tx, actor.id)),
             status: 'draft',
             description: '',
             fabric: '',

@@ -1,3 +1,4 @@
+import { defaultCollection, ensureDefaultCollection, publishDefaults } from '../billing/listing.js'
 import { existsSync } from 'node:fs'
 import { resolve } from 'node:path'
 import { and, asc, desc, eq, gt, inArray, sql, type SQL } from 'drizzle-orm'
@@ -63,6 +64,8 @@ export async function saveProduct(db: Executor, input: ProductInput, actorId: st
   if (mode === 'create' && previous) throw new HttpError(409, 'DUPLICATE_PRODUCT', 'This product URL already exists')
   if (mode === 'update' && !previous) throw new HttpError(404, 'PRODUCT_NOT_FOUND', 'Product was not found')
   if (previous && input.revision !== previous.revision) throw new HttpError(409, 'STALE_PRODUCT', 'Load the current product revision before saving')
+  if (linkedOnly && input.collection === defaultCollection) await ensureDefaultCollection(db, actorId)
+  if (linkedOnly && input.status === 'published') await publishDefaults(db, input.category, input.collection, actorId)
   const [collection] = await db.select().from(collections).where(eq(collections.slug, input.collection))
   const [category] = await db.select().from(categories).where(eq(categories.slug, input.category))
   if (!collection || !category) throw new HttpError(400, 'UNKNOWN_TAXONOMY', 'Choose an existing category and collection')
@@ -70,7 +73,7 @@ export async function saveProduct(db: Executor, input: ProductInput, actorId: st
     const missing = [
       !collection.published && 'published collection',
       !category.published && 'published category',
-      !input.skus.some(sku => sku.active) && 'active SKU',
+      !input.skus.some(sku => sku.active) && (linkedOnly ? 'active variant with a verified Billing barcode' : 'active SKU'),
       !input.gallery.length && 'photos',
       !input.description.trim() && 'description',
       !input.fabric.trim() && 'fabric',
@@ -136,6 +139,13 @@ export async function saveProduct(db: Executor, input: ProductInput, actorId: st
   }
   if (before?.skus.some(sku => sku.id && !retained.has(sku.id))) {
     throw new HttpError(400, 'SKU_OMITTED', 'Deactivate existing SKUs instead of removing them to preserve inventory history')
+  }
+  if (link && status === 'published' && !previous?.published) {
+    const available = await db.execute(sql`select 1 from skus s join reconciliation r on r.sku_id=s.id
+      join stock_locations l on l.id=r.location_id
+      where s.product_id=${saved.id} and s.active and l.online and r.physical>r.held+r.picked
+      and r.on_hand>r.reserved+r.allocated limit 1`)
+    if (!available.rows.length) throw new HttpError(409, 'NO_AVAILABLE_PIECE', 'Verify an available Billing piece before publishing')
   }
   const [after] = await readAdminProducts(db, [saved.id])
   await db.insert(catalogAudit).values({ actorId, entityId: saved.id, action: 'product.' + mode, before, after })
@@ -253,6 +263,7 @@ export function adminRoutes(app: FastifyInstance, db: Database, auth: ReturnType
             const [after] = before
               ? await tx.update(table).set(values).where(eq(table.id, before.id)).returning()
               : await tx.insert(table).values(values).returning()
+            if (linkedOnly && before) await tx.execute(sql`update ${table} set publish_with_listing=false where id=${after.id}`)
             await tx.insert(catalogAudit).values({ actorId: actor.id, entityId: after.id, action: request.params.kind + '.' + mode, before, after })
             return { ...after, status, detail }
           })

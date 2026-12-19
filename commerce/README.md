@@ -25,12 +25,20 @@ npm run demo:store
 
 Open [Billing](http://127.0.0.1:3100/admin-login) and [the store](http://127.0.0.1:3100). The script builds both interfaces, starts private local services and prepares one disposable database. Ctrl+C discards the synthetic records and demo media.
 
+## Listing existing Billing stock
+
+Search by name or code under Online Store → Products → List Billing product. Results show available label counts and how many can be listed. Select a product to see reasons for blocked labels. The category defaults to its Billing group. A website category name can be edited independently. Leave Collection blank to use the general Shop all collection.
+
+Select matching barcodes now, or create a draft without stock and upload photos. Save the draft. To complete it later, reopen the draft, choose the printed label under SKU variants, and enter colour, size and online price. Publishing checks available physical stock. Automatically created categories and collections stay private until first publication. Manually saved taxonomy settings take precedence.
+
+For a database already on commerce 009, run `npm run build && node scripts/listing-upgrade.mjs > /tmp/lc-listing-upgrade.sql` from the commerce directory to **generate** the transactional SQL. Apply the reviewed upgrade before deploying the new API. It validates the previous checksums and records 010. The prior application can run with the additive schema if an application rollback is needed. Keep the Billing sidebar setting unchanged.
+
 ## API sequence
 
 The API contract is served under `/api/v1/openapi.json`. The main sequence is as follows.
 
 1. Find a product through `GET /staff/billing/products` and inspect `GET /staff/billing/products/{id}/pieces`.
-2. Create the draft with `POST /staff/billing/listings`. Use `POST /staff/billing/pieces` for additional labels. Use the existing catalogue, taxonomy and media endpoints to edit and publish.
+2. Create the draft with `POST /staff/billing/listings`. Omit category and collection for defaults. Send `variants: []` for a photo-only draft. Use `POST /staff/billing/pieces` for additional labels. Use the existing catalogue, taxonomy and media endpoints to edit and publish.
 3. Submit the customer's quote through `POST /checkout/orders`. Confirm via the existing order transition endpoint, create a shipment and read `GET /staff/billing/orders/{reference}/pieces`.
 4. Scan each piece through `POST /staff/billing/scan` before dispatch. Use `POST /staff/billing/inspection` against a received case before the existing inspection command.
 
