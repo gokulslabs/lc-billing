@@ -531,3 +531,37 @@ it('starts the connected production profile paused and preserves issued invoice 
     expect(rows.rows).toEqual([{ prefix: 'LC-STG', sample: true }, { prefix: 'LC-QA-LIVE', sample: false }])
   } finally { await local.close() }
 })
+
+it('applies India COD and the ₹2,500 delivery threshold to the discounted subtotal', async () => {
+  const current = (await send('/staff/store-settings', 'GET', admin)).json<Settings>()
+  const region = { name: 'India', prefixes: [...'123456789'], deliveryPaise: 25000, cod: true }
+  const saved = await send('/staff/store-settings', 'PUT', admin, {
+    ...current,
+    policies: {
+      ...current.policies,
+      checkout: { ...checkout, deliveryPaise: 25000, freeDeliveryAtPaise: 250000, merchandiseTaxBps: 0 },
+      delivery: { regions: [region], excludedPins: [], returnDays: 0, exchangeDays: 0 },
+    },
+  })
+  expect(saved.statusCode, saved.body).toBe(200)
+  for (const prefix of region.prefixes) {
+    const response = await send('/delivery/serviceability?pin=' + prefix + '00001')
+    expect(response.json()).toMatchObject({ serviceable: true, cod: true, region: { deliveryPaise: 25000 } })
+  }
+  const discount = await promo({ value: 1 })
+  for (const [price, useCoupon, fee] of [
+    [249999, false, 25000], [250000, false, 0], [250001, false, 0], [250000, true, 25000],
+  ] as const) {
+    await db.update(skus).set({ pricePaise: price, salePaise: null }).where(eq(skus.id, skuId))
+    const cookie = await bag()
+    const quoted = await send('/checkout/quotes', 'POST', cookie, {
+      destination, email: 'india@example.test', paymentMethod: 'cod', ...(useCoupon ? { code: discount.code } : {}),
+    })
+    expect(quoted.statusCode, quoted.body).toBe(201)
+    const totalPaise = price - Number(useCoupon) + fee
+    expect(quoted.json().snapshot).toMatchObject({ paymentMethod: 'cod', totals: { deliveryPaise: fee, totalPaise } })
+    const placed = await submit(cookie, quoted.json().id)
+    expect(placed.statusCode, placed.body).toBe(201)
+    expect(placed.json().order).toMatchObject({ paymentMethod: 'cod', paymentState: 'unpaid', totals: { totalPaise } })
+  }
+})
