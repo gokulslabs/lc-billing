@@ -565,3 +565,46 @@ it('applies India COD and the ₹2,500 delivery threshold to the discounted subt
     expect(placed.json().order).toMatchObject({ paymentMethod: 'cod', paymentState: 'unpaid', totals: { totalPaise } })
   }
 })
+
+it('audits disabled returns and exchanges and enforces the original zero-day terms after delivery', async () => {
+  const settings = '/staff/store-settings'
+  const setWindows = async (days: number) => {
+    const current = (await send(settings, 'GET', admin)).json<Settings>()
+    const result = await send(settings, 'PUT', admin, {
+      ...current, policies: { ...current.policies, delivery: {
+        ...current.policies.delivery!, returnDays: days, exchangeDays: days,
+      } },
+    })
+    expect(result.statusCode, result.body).toBe(200)
+  }
+  await setWindows(0)
+  const buyer = await account('zero-window')
+  const candidate = await quote(await bag(1, buyer), 'zero-window@example.test')
+  expect(candidate.json().snapshot.aftercare).toMatchObject({ returnDays: 0, exchangeDays: 0 })
+  const ref = (await submit(buyer, candidate.json().id)).json().order.reference
+  expect((await transition(ref, 'confirm')).statusCode).toBe(200)
+  const items = [{ skuId, quantity: 1 }]
+  const fulfill = async (body: object) => {
+    const result = await send('/staff/orders/' + ref + '/fulfillment', 'POST', inventory, {
+      operationId: randomUUID(), ...body,
+    })
+    expect(result.statusCode, result.body).toBe(201)
+    return result.json()
+  }
+  const { shipmentId } = await fulfill({
+    action: 'create_shipment', courier: 'QA courier', trackingNumber: 'QA-ZERO-001', items,
+  })
+  await fulfill({ action: 'dispatch', shipmentId })
+  await fulfill({ action: 'deliver', shipmentId })
+  await setWindows(7)
+  for (const kind of ['return', 'exchange']) {
+    const result = await send('/customer/orders/' + ref + '/aftercare', 'POST', buyer, {
+      operationId: randomUUID(), kind, shipmentId, items, reason: 'Synthetic request',
+    })
+    expect(result.statusCode, result.body).toBe(409)
+    expect(result.body).toContain('outside the aftercare window')
+  }
+  expect((await pool.query('select count(*) from aftercare_cases')).rows[0].count).toBe('0')
+  const history = (await send('/staff/operations-audit', 'GET', admin)).json()
+  expect(history.items.filter((row: {action: string}) => row.action === 'store.settings')).toHaveLength(2)
+})

@@ -1124,3 +1124,16 @@ it('respects a manually renamed and unpublished mapped category', async () => {
     'Pilot ' + key,
   )
 })
+
+it('restricts operations history and report downloads to Billing administrators', async () => {
+  for (const endpoint of [
+    '/staff/operations-audit',
+    '/staff/growth-report?start=2026-12-01&end=2026-12-19&format=csv',
+  ]) {
+    const allowed = await send(endpoint, 'GET', 'manager')
+    expect(allowed.statusCode, allowed.body).toBe(200)
+    for (const role of ['packer', 'master'] as const) {
+      expect((await send(endpoint, 'GET', role)).statusCode).toBe(403)
+    }
+  }
+})
