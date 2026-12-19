@@ -44,3 +44,10 @@ insert into public.products(id,code,name,unit,price,group_id) values
  ('60000000-1000-4000-8000-000000000006','TST - 006','Teal test saree','NO',50000,'60000000-1000-4000-8000-000000000001');
 insert into public.inventory_items(product_id,inventory_no,quantity,received_quantity)
  values('60000000-1000-4000-8000-000000000006','IN7012352',1,1);
+
+-- A counted test piece for storefront publishing. The real photo stays outside Git.
+insert into public.product_groups(id,code,name)
+values('60000000-1000-4000-8000-000000000007','TSTSAREE','Sarees');
+insert into public.products(id,code,name,unit,price,group_id) values
+ ('60000000-1000-4000-8000-000000000008','TST-008','Teal Stripe Saree','NO',50000,'60000000-1000-4000-8000-000000000007');
+select id from public.shop_receive_stock_once('demo-teal',null,'60000000-1000-4000-8000-000000000008','IN7012353',1,1,500,'Sample supplier','QA-8');

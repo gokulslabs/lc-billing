@@ -158,6 +158,7 @@ try {
   console.log('Photo saved and reopened without stock, publication disabled')
   await button(desk, 'List Billing product').click()
   await desk.getByRole('button', { name: /Rose cotton kurta/ }).click()
+  await desk.locator('select[name=collection]').selectOption('spring')
   await desk.getByLabel('IN7012347').check()
   await desk.getByLabel('Size', { exact: true }).fill('M')
   await desk.getByLabel('Colour', { exact: true }).fill('Rose')
@@ -187,7 +188,9 @@ try {
   await shopper.locator('.storefront #bespoke-appointment').waitFor({ state: 'attached' })
   const sitemap = await shopper.request.get(shop + '/sitemap.xml')
   assert.ok((await sitemap.text()).includes(shop + '/product/spr-002'))
-  await shopper.goto(shop + '/collections')
+  await shopper.goto(shop + '/collections/spring')
+  await shopper.locator('a[href^="/product/spr-002"]').first().waitFor()
+  await shopper.goto(shop + '/collections/shop-all')
   await shopper.locator('a[href^="/product/spr-002"]').first().click()
   await shopper.getByRole('heading', { name: 'Rose cotton kurta' }).first().waitFor()
   await shopper

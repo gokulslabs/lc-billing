@@ -1,5 +1,5 @@
 import { useListing } from './listing'
-import { ContactLinks, useBoutique } from './boutique'
+import { ContactLinks, shippingSummary, useBoutique } from './boutique'
 import { useState, useEffect, type FormEvent } from 'react'
 import { ArrowRight, ArrowUpRight, Heart, Menu, Minus, Plus, Ruler, Search, ShoppingBag, Truck, UserRound, X } from 'lucide-react'
 import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
@@ -61,7 +61,7 @@ export function Footer() {
     <nav className="client-services" aria-label="Boutique services">
       <div className="page-width client-services-inner">
         <Link to="/delivery"><Truck size={24} aria-hidden="true" /><span>
-          <strong>{phase1Enabled ? 'Delivery information' : 'Delivery across India'}</strong><small>{phase1Enabled ? 'Coverage and charges depend on your PIN code' : 'Complimentary from ' + money(deliveryThreshold)}</small>
+          <strong>{phase1Enabled ? 'Delivery information' : 'Delivery across India'}</strong><small>{phase1Enabled ? shippingSummary(site) : 'Complimentary from ' + money(deliveryThreshold)}</small>
         </span></Link>
         <Link to={appointment}><Ruler size={24} aria-hidden="true" /><span>
           <strong>Made to measure</strong><small>Explore a bespoke fitting</small>
@@ -182,6 +182,7 @@ export function OrderTotals({ amount }: { amount: number }) {
 }
 
 function BagDrawer() {
+  const site = useBoutique()
   const { bag, changeQuantity, openOverlay, unavailable, accountError, shoppingBusy } = useShop()
   const count = bagCount(bag)
   const { products, status } = useCatalog()
@@ -194,7 +195,7 @@ function BagDrawer() {
     {unavailable > 0 && status === 'ready' && <p className="stock-status" role="status">Some pieces in your bag are unavailable.</p>}
     {shoppingBusy && <p className="stock-status" role="status" aria-live="polite">Updating your bag…</p>}
     {bag.length ? <>
-      {phase1Enabled ? <p className="delivery-progress">Delivery is calculated at checkout.</p> : <div className="delivery-progress">
+      {phase1Enabled ? <div className="delivery-progress"><p>{shippingSummary(site)}</p></div> : <div className="delivery-progress">
         <p role="status"><Truck size={17} aria-hidden="true" />{remaining
           ? <span><strong>{money(remaining)} more</strong> for complimentary delivery</span>
           : <span>Complimentary delivery on this bag</span>}</p>
@@ -248,7 +249,8 @@ export function ShopOverlay() {
 }
 
 export function Delivery() {
-  const policy=useBoutique()?.business.delivery
+  const site = useBoutique()
+  const policy = site?.business.delivery
   return <>
     <section className="page-intro collection-intro">
       <h1>Delivery information</h1><p>Delivery timelines and shipping within India.</p>
@@ -257,7 +259,12 @@ export function Delivery() {
       {!phase1Enabled && <><h2>Dispatch times</h2>
       <p>Sarees and suits dispatch in 3–5 business days. Lehengas dispatch in 7–10 business days. For made-to-measure pieces, allow 4–6 weeks after measurements are confirmed.</p></>}
       <h2>Shipping</h2>
-      {phase1Enabled ? <p className="boutique-copy">{policy || 'Contact the atelier for current delivery information.'}</p> : <>
+      {phase1Enabled ? <>
+        <p>{shippingSummary(site)}</p>
+        {site?.shipping && <p>Enter your PIN code at checkout to confirm service and the final fee. Dispatch times are listed on each product page.</p>}
+        {policy && <p className="boutique-copy">{policy}</p>}
+        <Link className="text-link" to="/returns">Returns and exchanges</Link>
+      </> : <>
       <p>Delivery within India costs {money(standardDeliveryFee)} and is complimentary on orders of {money(deliveryThreshold)} or more. The bag shows the shipping charge before checkout.</p>
       <h2>Demo orders</h2>
       <p>Orders placed through the demo checkout are simulations. They do not arrange delivery or take payment.</p></>}

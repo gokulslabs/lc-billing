@@ -25,7 +25,14 @@ const schedule = z.strictObject({ days: z.array(z.number().int().min(0).max(6)).
 }).refine(value => value.startHour < value.endHour, 'Closing hour must follow opening hour')
 export const policies = z.strictObject({ checkout: checkout.nullable(), finance: finance.nullable(), delivery: deliveryPolicy.nullable(), fitting: schedule,
   cancellationHours: z.number().int().min(0).max(720).nullable() })
-export const storefront = z.object({ business, editorial, leadDays: z.number().int(), registrationEnabled: z.boolean() })
+export const storefront = z.object({
+  business, editorial, leadDays: z.number().int(), registrationEnabled: z.boolean(),
+  shipping: z.object({
+    feePaise: z.number().int().nullable(),
+    freeAtPaise: z.number().int().nullable(),
+  }).nullable().optional(),
+  aftercare: z.object({ returnDays: z.number().int(), exchangeDays: z.number().int() }).nullable().optional(),
+})
 export const settings = z.object({ business, editorial, policies, intakeEnabled: z.boolean().optional(), revision: z.number().int().nonnegative() })
 export type Settings = z.infer<typeof settings>
 export type Storefront = z.infer<typeof storefront>

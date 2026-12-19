@@ -91,6 +91,12 @@ export function StoreSettingsDesk() {
 function SettingsForm({ initial, reload }: { initial: Settings; reload: () => void }) {
   const [data, setData] = useState(initial), save = useSave()
   const { business, editorial, policies } = data
+  const missing = [
+    !business.email.trim() && !business.phone.trim() && 'a contact phone or email',
+    !business.privacy.trim() && 'privacy policy',
+    !business.terms.trim() && 'terms',
+    !business.returns.trim() && 'return instructions',
+  ].filter(Boolean)
   const editBusiness = (patch: Partial<Settings['business']>) => setData(current => ({ ...current, business: { ...current.business, ...patch } }))
   const editEditorial = (patch: Partial<Settings['editorial']>) => setData(current => ({ ...current, editorial: { ...current.editorial, ...patch } }))
   const changePolicy = (patch: Partial<Settings['policies']>) => setData({ ...data, policies: { ...policies, ...patch } })
@@ -146,7 +152,10 @@ function SettingsForm({ initial, reload }: { initial: Settings; reload: () => vo
         <button type="button" className="text-link" onClick={() => editEditorial({ related: editorial.related.filter((_, i) => index !== i) })}>Remove recommendation</button></div>)}
       <button type="button" className="button secondary" onClick={() => editEditorial({ related: [...editorial.related, { product: '', items: [] }] })}>Add a recommendation</button>
     </fieldset>
-    <fieldset className="admin-form-panel"><legend>Brand and public policies</legend><div className="admin-form-grid">
+    <fieldset className="admin-form-panel"><legend>Brand and public policies</legend>
+      {missing.length > 0 && <p role="status">Before launch, add {missing.join(', ')}.</p>}
+      <p>Customers see the delivery fees and return windows configured below. Use these fields for additional instructions.</p>
+      <div className="admin-form-grid">
       {strings.map(([key, label]) => <Field key={key} label={label} value={business[key]} type={key === 'email' ? 'email' : key === 'instagram' || key === 'facebook' ? 'url' : 'text'}
         required={key === 'name'} multiline={key === 'address' || key === 'hours'} change={value => editBusiness({ [key]: value })} />)}
       <Field label="Business description" multiline value={business.description ?? ''} change={description => editBusiness({ description })} />

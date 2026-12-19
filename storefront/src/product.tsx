@@ -1,5 +1,5 @@
 import { useSelected } from './listing'
-import { useBoutique } from './boutique'
+import { shippingSummary, useBoutique } from './boutique'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, Maximize2, Minus, Plus, Scissors, Truck } from 'lucide-react'
 import { Link, useParams, useSearchParams } from 'react-router-dom'
@@ -27,7 +27,7 @@ function SizeGuide({ product, close }: { product: Product; close: () => void }) 
 }
 
 function ProductDetails({ product }: { product: Product }) {
-  const { products: feed, collections, revision } = useCatalog()
+  const { products: feed, collections, categories, revision } = useCatalog()
   const boutique=useBoutique()
   const [params, setParams] = useSearchParams()
   const color = params.get('color')
@@ -43,7 +43,13 @@ function ProductDetails({ product }: { product: Product }) {
   const [dialog, setDialog] = useState<'size' | 'gallery' | null>(null)
   const [zoom, setZoom] = useState(false)
   const { addToBag } = useShop()
-  const collection = collections.find(item => item.id === product.collection)
+  const general = product.collection === 'shop-all'
+  const groupName = general
+    ? categories.find(item => item.id === product.category)?.name ?? product.category
+    : collections.find(item => item.id === product.collection)?.name ?? product.collection
+  const groupUrl = general
+    ? collectionUrl() + '?' + new URLSearchParams({category: product.category})
+    : collectionUrl(product.collection)
   const manual=boutique?.editorial.related.find(row=>row.product===product.id)?.items ?? []
   const {items: selected} = useSelected(manual,[],revision)
   const products = [...selected,...feed]
@@ -84,7 +90,7 @@ function ProductDetails({ product }: { product: Product }) {
   return <>
     <div className="product-page page-width">
       <nav className="breadcrumbs" aria-label="Breadcrumb">
-        <Link to="/">Home</Link><ChevronRight size={13} /><Link to={collectionUrl(product.collection)}>{collection?.name ?? product.collection}</Link>
+        <Link to="/">Home</Link><ChevronRight size={13} /><Link to={groupUrl}>{groupName}</Link>
         <ChevronRight size={13} /><span aria-current="page">{product.name}</span>
       </nav>
       <div className="product-layout grid lg:grid-cols-2">
@@ -121,7 +127,7 @@ function ProductDetails({ product }: { product: Product }) {
           </div>
         </div>
         <div className="product-info">
-          <Link className="eyebrow product-category" to={collectionUrl(product.collection)}>{collection?.name ?? product.collection}</Link>
+          <Link className="eyebrow product-category" to={groupUrl}>{groupName}</Link>
           <h1>{product.name}</h1>
           <p className="product-subtitle">{product.subtitle}</p>
           <div className="product-price">{money(price)} {sku?.regularPaise!==undefined&&<><del>{money(sku.regularPaise/100)}</del> <small className="boutique-sale">Sale</small></>} <span>Inclusive of taxes</span></div>
@@ -144,7 +150,7 @@ function ProductDetails({ product }: { product: Product }) {
             </details>
             <details>
               <summary>Delivery &amp; returns <ChevronDown size={17} /></summary>
-              <p>{product.dispatch}</p><p>{phase1Enabled ? 'Delivery charges within India are shown at checkout.' : 'Shipping within India is ' + money(standardDeliveryFee) + ' and complimentary from ' + money(deliveryThreshold) + '.'}</p>
+              <p>{product.dispatch}</p><p>{phase1Enabled ? shippingSummary(boutique) : 'Shipping within India is ' + money(standardDeliveryFee) + ' and complimentary from ' + money(deliveryThreshold) + '.'}</p>
               <p><Link className="text-link" to="/returns">Read the return policy</Link></p>
             </details>
             {product.category === 'bespoke' && <details>
@@ -157,7 +163,7 @@ function ProductDetails({ product }: { product: Product }) {
     </div>
     {!!related.length && <section className="related page-width" aria-labelledby="related-title">
       <div className="section-heading"><h2 id="related-title">You may also like</h2>
-        <Link to={collectionUrl(product.collection)} className="text-link">Shop {(collection?.name ?? product.collection).toLowerCase()}</Link></div>
+        <Link to={groupUrl} className="text-link">Shop {groupName.toLowerCase()}</Link></div>
       <div className="product-grid home-products grid grid-cols-2 lg:grid-cols-4">
         {related.map(item => <ProductCard product={item} key={item.id} />)}
       </div>

@@ -23,5 +23,14 @@ export async function currentSettings(db: Pick<Database,'select'>, config: Confi
 }
 export async function publicSettings(db: Pick<Database,'select'>, config:Config): Promise<Storefront> {
   const {business, editorial, policies} = await currentSettings(db,config)
-  return { business, editorial, leadDays:policies.fitting.leadDays, registrationEnabled: customerRegistrationEnabled(config) }
+  const {checkout, delivery} = policies
+  const fees = new Set(delivery?.regions.map(region => region.deliveryPaise) ?? [checkout?.deliveryPaise])
+  return {
+    business, editorial, leadDays: policies.fitting.leadDays, registrationEnabled: customerRegistrationEnabled(config),
+    shipping: checkout ? {
+      feePaise: fees.size === 1 ? [...fees][0] ?? null : null,
+      freeAtPaise: checkout.freeDeliveryAtPaise,
+    } : null,
+    aftercare: delivery ? {returnDays: delivery.returnDays, exchangeDays: delivery.exchangeDays} : null,
+  }
 }

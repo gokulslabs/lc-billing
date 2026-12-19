@@ -17,7 +17,9 @@ const priceBands = [
 type FilterKey = 'size' | 'color' | 'price' | 'category' | 'available'
 
 export function Collection() {
-  const { category } = useParams()
+  const { category: slug } = useParams()
+  // Shop all includes items in seasonal collections as well as the default collection.
+  const category = slug === 'shop-all' ? undefined : slug
   const [params, setParams] = useSearchParams()
   const [open, setOpen] = useState(false)
   const { products: demo, collections, categories, status, revision, refresh } = useCatalog()
@@ -177,7 +179,7 @@ export function Collection() {
     </section>
     <div className="page-width listing">
       <nav className="collection-nav" aria-label="Browse collections">
-        {[{ id: '', name: 'All' }, ...collections].map(item => <Link
+        {[{ id: '', name: 'All' }, ...collections.filter(item=>item.id!=='shop-all')].map(item => <Link
           to={{ pathname: collectionUrl(item.id), search: categorySearch }} key={item.id}
           aria-current={(activeCollection?.id ?? '') === item.id ? 'page' : undefined}>{item.name}</Link>)}
       </nav>

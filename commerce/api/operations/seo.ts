@@ -20,7 +20,7 @@ export async function sitemap(db:Database, config:Config) {
       .leftJoin(categories,eq(products.categoryId,categories.id)).where(productVisible).orderBy(products.slug),
     db.select({slug:collections.slug}).from(collections).where(eq(collections.published,true)).orderBy(collections.slug),
   ])
-  const paths=[...routes,...catalog.map(item=>'/product/'+item.slug),...lines.map(item=>'/collections/'+item.slug)]
+  const paths=[...routes,...catalog.map(item=>'/product/'+item.slug),...lines.filter(item=>item.slug!=='shop-all').map(item=>'/collections/'+item.slug)]
   return '<?xml version="1.0" encoding="UTF-8"?><urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">'+
     paths.map(path=>`<url><loc>${html(config.PUBLIC_ORIGIN+path)}</loc></url>`).join('')+'</urlset>'
 }
@@ -28,7 +28,8 @@ export async function sitemap(db:Database, config:Config) {
 export async function seoPage(db:Database,config:Config,url:string) {
   const site=await publicSettings(db,config)
   const original=new URL(url,config.PUBLIC_ORIGIN).pathname
-  const path=original==='/'?'/':original.replace(/\/$/,'')
+  const route=original==='/'?'/':original.replace(/\/$/,'')
+  const path=route==='/collections/shop-all'?'/collections':route
   const match=/^\/(product|collections)\/([a-z0-9-]{1,100})$/.exec(path)
   const canonical=config.PUBLIC_ORIGIN+path
   const name=site.business.name

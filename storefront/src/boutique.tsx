@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useState, type FormEvent, type Re
 import { Link } from 'react-router-dom'
 import type { Fitting, Storefront } from '../api/operations/contracts'
 import { phase1Enabled, phase1Request } from './phase1-api'
+import { money } from './catalog'
 import { useShop } from './shop'
 
 type BoutiqueState = { content?: Storefront; loading: boolean }
@@ -94,8 +95,29 @@ export function ContactLinks({ directions = false }: { directions?: boolean }) {
   </>
 }
 
+export function shippingSummary(site?: Storefront) {
+  const rates = site?.shipping
+  if (!rates) return 'Enter your PIN code at checkout to check delivery coverage and charges.'
+  if (rates.feePaise === 0) return 'Free delivery to eligible PIN codes.'
+  const fee = rates.feePaise === null ? 'Delivery fees vary by PIN code.' : 'Standard delivery is ' + money(rates.feePaise / 100) + '.'
+  return rates.freeAtPaise === null ? fee : fee + ' Free delivery from ' + money(rates.freeAtPaise / 100) + ' after discounts.'
+}
+
+function ReturnWindows({windows}: {windows: NonNullable<Storefront['aftercare']>}) {
+  const windowText = (kind: string, days: number) => days
+    ? 'Request ' + kind + ' within ' + days + (days === 1 ? ' day' : ' days') + ' of delivery.'
+    : 'Online requests for ' + kind + ' are currently unavailable.'
+  return <>
+    <p>{windowText('returns', windows.returnDays)}</p>
+    <p>{windowText('exchanges', windows.exchangeDays)}</p>
+    <p>Check your order for the options available at the time of purchase.</p>
+  </>
+}
+
 export function PolicyPage({ page }: {page:'privacy'|'terms'|'returns'|'contact'}) {
-  const details=useBoutique()?.business
+  const {content,loading}=useBoutiqueState()
+  const details=content?.business
+  if (loading) return <p className="page-width stock-status" role="status">Loading boutique details…</p>
   const title={privacy:'Privacy policy',terms:'Terms and conditions',returns:'Return policy',contact:'Contact the atelier'}[page]
   if (page === 'contact') return <section className="contact-page page-width" aria-labelledby="contact-title">
     <div>
@@ -103,6 +125,11 @@ export function PolicyPage({ page }: {page:'privacy'|'terms'|'returns'|'contact'
       <h1 id="contact-title">{title}</h1>
       {details?.description && <p className="contact-lede">{details.description}</p>}
       <div className="contact-links"><ContactLinks directions /></div>
+      {!details?.email && !details?.phone && !details?.address && <p>Direct contact details are currently unavailable.</p>}
+      <div className="contact-links">
+        <Link className="text-link" to="/delivery">Delivery information</Link>
+        <Link className="text-link" to="/returns">Returns and exchanges</Link>
+      </div>
     </div>
     {(details?.address || details?.hours) && <div className="contact-details">
       {details.address && <div><h2>Address</h2><address>{details.address}</address></div>}
@@ -113,7 +140,8 @@ export function PolicyPage({ page }: {page:'privacy'|'terms'|'returns'|'contact'
   return <section className="page-width order-page narrow policy-page">
     <p className="eyebrow">Client care</p><h1>{title}</h1>
     {!!value&&<p className="boutique-copy">{value}</p>}
-    {!value && <p>Contact the atelier for help with this topic.</p>}
+    {page === 'returns' && content?.aftercare && <ReturnWindows windows={content.aftercare}/>}
+    {!value && !(page === 'returns' && content?.aftercare) && <p>This policy is currently unavailable. Please check again before placing your order.</p>}
     <div className="contact-links"><Link to="/contact" className="text-link">Contact the atelier</Link><ContactLinks /></div>
   </section>
 }

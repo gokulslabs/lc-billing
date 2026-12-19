@@ -145,6 +145,8 @@ it('freezes checkout, invoice and aftercare rules and applies a one-paise discou
   expect(writes.map(response => response.statusCode).sort(), writes.map(response => response.body).join('\n')).toEqual([200, 409])
   expect((await send('/storefront')).json()).toMatchObject({
     business: { description: 'Boutique and bridal tailoring' }, editorial: { headline: 'Winter rehearsal' },
+    shipping: { feePaise: 222, freeAtPaise: changed.policies.checkout!.freeDeliveryAtPaise },
+    aftercare: { returnDays: 0, exchangeDays: changed.policies.delivery.exchangeDays },
   })
   expect((await send('/delivery/serviceability?pin=400001')).json().region.deliveryPaise).toBe(222)
   expect((await transition(ref, 'confirm')).statusCode).toBe(200)

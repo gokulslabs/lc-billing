@@ -9,7 +9,7 @@ import { CampaignHero } from './hero'
 import { Dialog, Photo, ProductCard } from './ui'
 
 function CollectionEditorial() {
-  const { collections, status } = useCatalog()
+  const { collections, products, status } = useCatalog()
   const featured = useBoutique()?.editorial.featuredCollections ?? []
   const curated = featured.flatMap(slug => collections.filter(item => item.id === slug))
   const choices = curated.length ? curated : collections
@@ -42,7 +42,13 @@ function CollectionEditorial() {
     </div>
     <div className="edit-spread" ref={spread}>
       {choices.slice(0, 2).map(choice => {
-        const photo = choice.detail ? { image: choice.detail.image, alt: choice.detail.caption } : (fallback[choice.id] ?? fallback.bespoke)
+        const piece = products.find(product => product.collection === choice.id)
+        const cover = piece?.variants[0]
+        const photo = choice.detail
+          ? { image: choice.detail.image, alt: choice.detail.caption }
+          : cover?.images[0]
+            ? { image: cover.images[0], alt: cover.alt[0] || piece?.name || choice.name }
+            : fallback[choice.id] ?? fallback.bespoke
         return <Link to={collectionUrl(choice.id)} key={choice.id} className="edit-look">
           <figure>
             <div className="edit-look-media">
