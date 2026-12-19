@@ -547,14 +547,19 @@ it('requires exact scans, preserves acquisition cost and the web ledger, restore
   }
   const refunded = await send(finance, 'POST', 'manager', refund)
   expect(refunded.statusCode, refunded.body).toBe(201)
-  expect(
-    (
-      await retail.query(
-        'select 1 from commerce.payment_entries e join commerce.customer_orders o on o.id=e.order_id where o.reference=$1',
-        [ref],
-      )
-    ).rowCount,
-  ).toBe(2)
+  // A lost refund response must not post a second credit or restock another piece.
+  const replay = await send(finance, 'POST', 'manager', refund)
+  expect(replay.statusCode, replay.body).toBe(200)
+  const ledger = await retail.query(
+    `select e.kind, e.amount_paise::int as amount from commerce.payment_entries e
+     join commerce.customer_orders o on o.id=e.order_id where o.reference=$1 order by e.kind`,
+    [ref],
+  )
+  expect(ledger.rows).toEqual([
+    { kind: 'payment', amount: total },
+    { kind: 'refund', amount: refund.amountPaise },
+  ])
+  expect(await balance(item)).toEqual([1, 0, 0])
 })
 
 it('releases a cancelled parcel, handles partial cancellation and reserves an exchange replacement by barcode', async () => {
