@@ -3,7 +3,7 @@ import { createFileRoute, Link } from "@tanstack/react-router";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Archive, KeyRound, Pencil, Plus, Search, ShieldCheck } from "lucide-react";
 import { MODULES } from "@/lib/modules";
-import { DEFAULT_STAFF_MODULES, type MasterOption, type ModuleKey } from "@/lib/staff-access";
+import { DEFAULT_STAFF_MODULES, MODULE_KEYS, type MasterOption, type ModuleKey } from "@/lib/staff-access";
 import { useAuth } from "@/hooks/use-auth";
 import { Switch } from "@/components/ui/switch";
 import { toast } from "sonner";
@@ -519,7 +519,7 @@ function StaffModulesDialog({ employee, onClose }: { employee: Employee | null; 
               <p className="text-sm text-muted-foreground">This master can see and update the status of their assigned tailoring orders only.</p>
             ) : (
               <div className="grid grid-cols-2 gap-3">
-                {MODULES.filter((item) => item.key !== "employees").map((item) => (
+                {MODULES.filter((item) => item.key !== "employees" && MODULE_KEYS.some(key => key === item.key)).map((item) => (
                   <label key={item.key} className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={keys.includes(item.key as ModuleKey)}
                       onChange={(event) => setKeys((previous) => event.target.checked

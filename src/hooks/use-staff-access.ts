@@ -1,3 +1,4 @@
+import { createContext, useContext } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { useAuth } from "@/hooks/use-auth";
 import { apiFetch } from "@/lib/api";
@@ -12,4 +13,13 @@ export function useStaffAccess() {
     staleTime: 30_000,
     retry: false,
   });
+}
+
+// The authenticated layout resolves permissions before mounting a child route.
+export const StaffAccessContext = createContext<StaffAccess | null>(null);
+
+export function useResolvedStaffAccess() {
+  const access = useContext(StaffAccessContext);
+  if (!access) throw new Error("Staff access has not loaded.");
+  return access;
 }

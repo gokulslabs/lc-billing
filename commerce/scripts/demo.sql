@@ -17,6 +17,16 @@ begin
     insert into public.user_roles(user_id,role) values(person,who::public.app_role);
   end loop;
 end $$;
+-- Exercise the restricted tailoring login against both assigned and unrelated work.
+insert into public.staff_module_access(user_id,module_keys,master_id)
+select id,array['stitching'],(select id from public.tailoring_masters where name='Imran')
+from public.employees where email='master@example.test';
+with customer as (
+  insert into public.customers(name,phone) values('Demo tailoring customer','9999991234') returning id
+)
+insert into public.stitching_orders(order_no,customer_id,ordered_on,status,customer_record,master_id,amount)
+select 'DEMO-' || m.name,c.id,current_date,'PENDING',false,m.id,415
+from customer c cross join public.tailoring_masters m where m.name in ('Imran','Adil');
 insert into commerce.categories(slug,name,description,published) values('kurtas','Kurtas','Handcrafted kurtas',true);
 insert into commerce.collections(slug,name,description,published) values('spring','Spring','The spring collection',true);
 insert into public.products(id,code,name,unit,price,group_id) values

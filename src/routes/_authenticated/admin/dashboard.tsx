@@ -16,6 +16,7 @@ import {
 } from "recharts";
 import { ExportExcelButton } from "@/components/app/ExportExcelButton";
 import { Button } from "@/components/ui/button";
+import { useResolvedStaffAccess } from "@/hooks/use-staff-access";
 import { apiFetch } from "@/lib/api";
 import type { DashboardStats } from "@/lib/dashboard";
 import { expensesByCategory, type ExpenseRecord } from "@/lib/expenses";
@@ -95,10 +96,11 @@ function DataState({
   empty,
   children,
 }: {
-  query: { isPending: boolean; isError: boolean };
+  query: { isPending: boolean; isError: boolean; isEnabled: boolean };
   empty?: string | undefined;
   children: ReactNode;
 }) {
+  if (!query.isEnabled) return <p className="text-sm text-muted-foreground">Access restricted.</p>;
   if (query.isPending)
     return (
       <p role="status" className="text-sm text-muted-foreground">
@@ -123,7 +125,7 @@ function Breakdown({
 }: {
   title: string;
   data: ChartValue[];
-  query: { isPending: boolean; isError: boolean };
+  query: { isPending: boolean; isError: boolean; isEnabled: boolean };
   currency?: boolean;
 }) {
   const ranked = data.filter(({ value }) => value > 0).sort((a, b) => b.value - a.value);
@@ -186,6 +188,17 @@ function Breakdown({
 }
 
 function Dashboard() {
+  const access = useResolvedStaffAccess();
+  if (!access.isAdmin && !access.moduleKeys.includes("dashboard")) return null;
+  return <StoreOverview />;
+}
+
+function StoreOverview() {
+  const access = useResolvedStaffAccess();
+  const canSell = access.isAdmin || access.moduleKeys.includes("sales");
+  const canSeeInventory = access.isAdmin || access.moduleKeys.includes("inventory");
+  const canSeeReports = access.isAdmin || access.moduleKeys.includes("reports");
+  const canSeeTailoring = access.isAdmin || access.moduleKeys.includes("stitching");
   const today = shopToday();
   const currentMonth = today.slice(0, 7);
   const [selection, setSelection] = useState(currentMonth);
@@ -200,16 +213,19 @@ function Dashboard() {
       : new Date(Date.UTC(year, month, 0)).toISOString().slice(0, 10);
   const range = `from=${from}&to=${to}`;
   const analytics = useQuery({
+    enabled: canSeeReports,
     queryKey: ["report-analytics", from, to],
     queryFn: () => apiFetch<ReportAnalytics>(`/api/reports/analytics?${range}`),
   });
   const sales = useQuery({
+    enabled: canSeeReports,
     queryKey: ["store-overview", "sales", from, to],
     queryFn: () =>
       // The dashboard only renders five recent bills; keep the response small.
       apiFetch<SalesDetails>(`/api/reports/advanced-analytics?${range}&section=sales&pageSize=5`),
   });
   const tailoring = useQuery({
+    enabled: canSeeReports,
     queryKey: ["store-overview", "tailoring", from, to],
     queryFn: () =>
       apiFetch<{ garments: { garment: string; received: number }[] }>(
@@ -217,10 +233,12 @@ function Dashboard() {
       ),
   });
   const expenses = useQuery({
+    enabled: access.isAdmin || access.moduleKeys.includes("expenses"),
     queryKey: ["store-overview", "expenses", from, to],
     queryFn: () => apiFetch<{ records: ExpenseRecord[] }>(`/api/expenses?${range}`),
   });
   const queue = useQuery({
+    enabled: canSeeTailoring,
     queryKey: ["stitching-board"],
     queryFn: () => apiFetch<Board>("/api/stitching-orders/board"),
   });
@@ -236,7 +254,7 @@ function Dashboard() {
   const period = `${monthNames[month - 1]} ${year}`;
   const expenseGroups = expensesByCategory(expenses.data?.records ?? []);
   const expenseTotal = expenseGroups.reduce((sum, row) => sum + row.value, 0);
-  const netSales = analytics.data?.summary.net_sales;
+  const netSales = canSeeReports ? analytics.data?.summary.net_sales : undefined;
   const salesByDay = new Map(analytics.data?.trend.map(({ date, sales }) => [date, sales]));
   const salesTrend = Array.from({ length: Number(to.slice(8, 10)) }, (_, index) => {
     const day = new Date(Date.UTC(year, month - 1, index + 1));
@@ -247,19 +265,22 @@ function Dashboard() {
     { label: "Net sales", value: netSales, detail: "Billed after discounts", icon: IndianRupee },
     {
       label: "Recorded expenses",
-      value: expenses.data ? expenseTotal : undefined,
+      value: expenses.isEnabled && expenses.data ? expenseTotal : undefined,
       detail: "Cash and GPay / cheque ledger",
       icon: Wallet,
     },
     {
       label: "Sales less expenses",
-      value: netSales != null && expenses.data ? netSales - expenseTotal : undefined,
+      value:
+        netSales != null && expenses.isEnabled && expenses.data
+          ? netSales - expenseTotal
+          : undefined,
       detail: "Net sales minus recorded expenses",
       icon: ChartNoAxesCombined,
     },
     {
       label: "Invoices",
-      value: analytics.data?.summary.bill_count,
+      value: canSeeReports ? analytics.data?.summary.bill_count : undefined,
       detail: "Posted bills in this period",
       icon: Receipt,
       count: true,
@@ -282,11 +303,13 @@ function Dashboard() {
             Sales, expenses, tailoring and stock at a glance.
           </p>
         </div>
-        <Button asChild>
-          <a href="/admin/sales?view=new">
-            <Receipt aria-hidden /> New invoice
-          </a>
-        </Button>
+        {canSell && (
+          <Button asChild>
+            <a href="/admin/sales?view=new">
+              <Receipt aria-hidden /> New invoice
+            </a>
+          </Button>
+        )}
       </header>
 
       <div className="flex flex-wrap items-center gap-2">
@@ -414,7 +437,7 @@ function Dashboard() {
         <Panel
           title="Tailoring queue"
           subtitle="Due in the next 7 days or ready for pickup"
-          action={<PanelLink href="/admin/stitching">View all</PanelLink>}
+          action={canSeeTailoring && <PanelLink href="/admin/stitching">View all</PanelLink>}
         >
           <DataState
             query={queue}
@@ -455,7 +478,7 @@ function Dashboard() {
         <Panel
           title="Recent invoices"
           subtitle={period}
-          action={<PanelLink href="/admin/sales">View all</PanelLink>}
+          action={canSell && <PanelLink href="/admin/sales">View all</PanelLink>}
         >
           <DataState
             query={sales}
@@ -484,8 +507,8 @@ function Dashboard() {
                     <tr key={bill.id}>
                       <th scope="row" className="py-2.5 pr-3 font-medium">
                         <a
-                          href={`/admin/sales?bill=${bill.id}`}
-                          className="text-primary hover:underline"
+                          href={canSell ? `/admin/sales?bill=${bill.id}` : undefined}
+                          className={canSell ? "text-primary hover:underline" : undefined}
                         >
                           {bill.bill_no}
                         </a>
@@ -507,7 +530,7 @@ function Dashboard() {
         <Panel
           title="Low stock"
           subtitle="Current stock · 1–5 pieces per product"
-          action={<PanelLink href="/admin/inventory">Inventory</PanelLink>}
+          action={canSeeInventory && <PanelLink href="/admin/inventory">Inventory</PanelLink>}
         >
           <DataState
             query={stock}
@@ -521,8 +544,16 @@ function Dashboard() {
                 >
                   <span className="min-w-0">
                     <a
-                      className="block truncate font-medium hover:text-primary hover:underline"
-                      href={`/admin/inventory?q=${encodeURIComponent(product.code)}`}
+                      className={
+                        canSeeInventory
+                          ? "block truncate font-medium hover:text-primary hover:underline"
+                          : "block truncate font-medium"
+                      }
+                      href={
+                        canSeeInventory
+                          ? `/admin/inventory?q=${encodeURIComponent(product.code)}`
+                          : undefined
+                      }
                     >
                       {product.name}
                     </a>
@@ -572,14 +603,22 @@ function Dashboard() {
         />
       </div>
       <nav aria-label="Overview reports" className="flex flex-wrap items-center gap-x-5 gap-y-2">
-        <PanelLink href="/admin/sales?view=close">Today’s close</PanelLink>
-        <PanelLink href="/admin/sales?view=due">Unpaid bills</PanelLink>
-        <PanelLink href="/admin/stitching?board=overdue">Overdue tailoring orders</PanelLink>
-        <Button asChild variant="ghost" size="sm">
-          <Link to="/admin/reports/advanced-analytics">
-            Advanced Analytics <ArrowUpRight aria-hidden />
-          </Link>
-        </Button>
+        {canSell && (
+          <>
+            <PanelLink href="/admin/sales?view=close">Today’s close</PanelLink>
+            <PanelLink href="/admin/sales?view=due">Unpaid bills</PanelLink>
+          </>
+        )}
+        {canSeeTailoring && (
+          <PanelLink href="/admin/stitching?board=overdue">Overdue tailoring orders</PanelLink>
+        )}
+        {canSeeReports && (
+          <Button asChild variant="ghost" size="sm">
+            <Link to="/admin/reports/advanced-analytics">
+              Advanced Analytics <ArrowUpRight aria-hidden />
+            </Link>
+          </Button>
+        )}
         <ExportExcelButton
           filename="dashboard"
           load={async () => {

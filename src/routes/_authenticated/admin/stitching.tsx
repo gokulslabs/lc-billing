@@ -12,7 +12,7 @@ import {
 } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { apiFetch } from "@/lib/api";
-import { useStaffAccess } from "@/hooks/use-staff-access";
+import { useResolvedStaffAccess } from "@/hooks/use-staff-access";
 import { useIsAdmin } from "@/hooks/use-is-admin";
 import { useUnsavedWork } from "@/hooks/use-unsaved-work";
 import { unsavedWork } from "@/lib/unsaved";
@@ -83,7 +83,7 @@ export const Route = createFileRoute("/_authenticated/admin/stitching")({
 });
 
 function StitchingPage() {
-  const masterOnly = Boolean(useStaffAccess().data?.masterId);
+  const masterOnly = Boolean(useResolvedStaffAccess().masterId);
   const [orderId, setOrderId] = useState<string | "new" | null>(() =>
     typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("order") : null,
   );
@@ -158,7 +158,7 @@ function StitchingPage() {
 }
 
 function OrderList({ onOpen }: { onOpen: (id: string, readOnly?: boolean) => void }) {
-  const masterOnly = Boolean(useStaffAccess().data?.masterId);
+  const masterOnly = Boolean(useResolvedStaffAccess().masterId);
   const [records, setRecords] = useState(
     () => !masterOnly && new URLSearchParams(window.location.search).get("view") === "records",
   );
@@ -969,7 +969,7 @@ function OrderScreen({
   onCreated: (id: string) => void;
 }) {
   const queryClient = useQueryClient();
-  const masterOnly = Boolean(useStaffAccess().data?.masterId);
+  const masterOnly = Boolean(useResolvedStaffAccess().masterId);
   const products = useQuery({
     queryKey: ["stitching-products"],
     queryFn: () => apiFetch<{ products: StitchingProduct[] }>("/api/stitching-orders/products"),
@@ -1942,7 +1942,7 @@ function TailoringDetail({
   onBack: () => void;
   printCopy: (copy: "customer" | "office") => void;
 }) {
-  const masterOnly = Boolean(useStaffAccess().data?.masterId);
+  const masterOnly = Boolean(useResolvedStaffAccess().masterId);
   const isAdmin = useIsAdmin();
   const [editingMeasurements, setEditingMeasurements] = useState(false);
   const details = [

@@ -22,7 +22,7 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import { useAuth } from "@/hooks/use-auth";
 import { apiFetch } from "@/lib/api";
-import { useStaffAccess } from "@/hooks/use-staff-access";
+import { StaffAccessContext, useStaffAccess } from "@/hooks/use-staff-access";
 import { useIdleLogout } from "@/hooks/use-idle-logout";
 import { clearActivity, idleWarningText } from "@/lib/idle";
 import { MODULE_GROUPS, MODULES, NESTED_MODULES } from "@/lib/modules";
@@ -350,7 +350,9 @@ function AuthenticatedLayout() {
             </DropdownMenu>
           </div>
         </header>
-        <Outlet />
+        <StaffAccessContext.Provider value={staffAccess.data}>
+          <Outlet />
+        </StaffAccessContext.Provider>
         <PhoneBar />
       </SidebarInset>
     </SidebarProvider>
