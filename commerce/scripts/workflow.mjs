@@ -183,7 +183,16 @@ try {
   console.log('Published with uploaded photo and online price')
   assert.equal((await (await preview()).json()).preview.available, 1)
   const shopper = await pageFor(true)
-  assert.equal(await desk.getByRole('link', { name: 'View storefront' }).evaluate((a) => a.origin), shop)
+  assert.equal(
+    await desk.getByRole('link', { name: 'Open online admin panel' }).getAttribute('href'),
+    '/online-store-admin',
+  )
+  await desk.getByRole('link', { name: 'Open online admin panel' }).click()
+  await admin.waitForURL(billing + '/online-store-admin')
+  await desk.getByRole('link', { name: 'Back to Billing' }).waitFor()
+  await desk.getByRole('link', { name: 'Back to Billing' }).click()
+  await admin.waitForURL(billing + '/admin/online-store')
+  await desk.getByText('Confirmed order value', { exact: false }).waitFor()
   await shopper.goto(shop + '/')
   await shopper.locator('.storefront #bespoke-appointment').waitFor({ state: 'attached' })
   const sitemap = await shopper.request.get(shop + '/sitemap.xml')

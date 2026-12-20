@@ -15,6 +15,7 @@ import { Route as AdminLoginRouteImport } from './routes/admin-login'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthenticatedAdminRouteRouteImport } from './routes/_authenticated/admin/route'
+import { Route as AuthenticatedOnlineStoreAdminRouteImport } from './routes/_authenticated/online-store-admin'
 import { Route as StoreIndexRouteImport } from './routes/_store/index'
 import { Route as StoreCartRouteImport } from './routes/_store/cart'
 import { Route as StoreCheckoutRouteImport } from './routes/_store/checkout'
@@ -69,6 +70,12 @@ const AuthenticatedAdminRouteRoute = AuthenticatedAdminRouteRouteImport.update({
   path: '/admin',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedOnlineStoreAdminRoute =
+  AuthenticatedOnlineStoreAdminRouteImport.update({
+    id: '/online-store-admin',
+    path: '/online-store-admin',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const StoreIndexRoute = StoreIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -218,6 +225,7 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
   '/admin': typeof AuthenticatedAdminRouteRouteWithChildren
+  '/online-store-admin': typeof AuthenticatedOnlineStoreAdminRoute
   '/cart': typeof StoreCartRoute
   '/checkout': typeof StoreCheckoutRoute
   '/shop': typeof StoreShopRoute
@@ -248,6 +256,7 @@ export interface FileRoutesByTo {
   '/admin-login': typeof AdminLoginRoute
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/online-store-admin': typeof AuthenticatedOnlineStoreAdminRoute
   '/cart': typeof StoreCartRoute
   '/checkout': typeof StoreCheckoutRoute
   '/shop': typeof StoreShopRoute
@@ -280,6 +289,7 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
   '/_authenticated/admin': typeof AuthenticatedAdminRouteRouteWithChildren
+  '/_authenticated/online-store-admin': typeof AuthenticatedOnlineStoreAdminRoute
   '/_store/cart': typeof StoreCartRoute
   '/_store/checkout': typeof StoreCheckoutRoute
   '/_store/shop': typeof StoreShopRoute
@@ -314,6 +324,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/reset-password'
     | '/admin'
+    | '/online-store-admin'
     | '/cart'
     | '/checkout'
     | '/shop'
@@ -344,6 +355,7 @@ export interface FileRouteTypes {
     | '/admin-login'
     | '/auth'
     | '/reset-password'
+    | '/online-store-admin'
     | '/cart'
     | '/checkout'
     | '/shop'
@@ -375,6 +387,7 @@ export interface FileRouteTypes {
     | '/auth'
     | '/reset-password'
     | '/_authenticated/admin'
+    | '/_authenticated/online-store-admin'
     | '/_store/cart'
     | '/_store/checkout'
     | '/_store/shop'
@@ -452,6 +465,13 @@ declare module '@tanstack/react-router' {
       path: '/admin'
       fullPath: '/admin'
       preLoaderRoute: typeof AuthenticatedAdminRouteRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/online-store-admin': {
+      id: '/_authenticated/online-store-admin'
+      path: '/online-store-admin'
+      fullPath: '/online-store-admin'
+      preLoaderRoute: typeof AuthenticatedOnlineStoreAdminRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_store/': {
@@ -713,10 +733,12 @@ const AuthenticatedAdminRouteRouteWithChildren =
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAdminRouteRoute: typeof AuthenticatedAdminRouteRouteWithChildren
+  AuthenticatedOnlineStoreAdminRoute: typeof AuthenticatedOnlineStoreAdminRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAdminRouteRoute: AuthenticatedAdminRouteRouteWithChildren,
+  AuthenticatedOnlineStoreAdminRoute: AuthenticatedOnlineStoreAdminRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =

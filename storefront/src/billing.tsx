@@ -6,7 +6,7 @@ import { Dashboard } from './staff'
 import css from './styles.css?inline'
 import billing from './billing.css?inline'
 
-function Workspace() {
+function Workspace({ fullPage }: { fullPage: boolean }) {
   const [user, setUser] = useState<StaffUser>()
   const [error, setError] = useState('')
   useEffect(() => {
@@ -44,11 +44,11 @@ function Workspace() {
           {error}
         </p>
       )}
-      {user ? <Dashboard user={user} /> : !error && <p role="status">Checking Billing access…</p>}
+      {user ? <Dashboard user={user} fullPage={fullPage} /> : !error && <p role="status">Checking Billing access…</p>}
     </div>
   )
 }
-export function mount(host: HTMLElement, provider: () => Promise<string>) {
+export function mount(host: HTMLElement, provider: () => Promise<string>, fullPage = false) {
   connectBilling(provider)
   const shadow = host.shadowRoot ?? host.attachShadow({ mode: 'open' })
   const style = document.createElement('style')
@@ -56,7 +56,7 @@ export function mount(host: HTMLElement, provider: () => Promise<string>) {
   const node = document.createElement('div')
   shadow.replaceChildren(style, node)
   const root = createRoot(node)
-  root.render(<Workspace />)
+  root.render(<Workspace fullPage={fullPage} />)
   return () => {
     root.unmount()
     shadow.replaceChildren()

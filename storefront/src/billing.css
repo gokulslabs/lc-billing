@@ -147,6 +147,33 @@
   letter-spacing: -0.03em;
   margin: 0.4rem 0;
 }
+.full-page-desk {
+  display: grid;
+  grid-template-columns: minmax(210px, 245px) minmax(0, 1fr);
+  gap: 2rem;
+  min-height: calc(100vh - 5rem);
+  max-width: none;
+}
+.full-page-desk .admin-sidebar {
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 1rem;
+  border-right: 1px solid var(--border);
+  padding-right: 1rem;
+}
+.full-page-desk .admin-sidebar nav {
+  display: flex;
+  flex-direction: column;
+  overflow: visible;
+}
+.full-page-desk .admin-sidebar nav button { justify-content: flex-start; }
+.full-page-desk .admin-content { padding-top: 0; }
+@media (max-width: 760px) {
+  .full-page-desk { display: block; }
+  .full-page-desk .admin-sidebar { border-right: 0; padding-right: 0; }
+  .full-page-desk .admin-sidebar nav { flex-direction: row; overflow-x: auto; }
+}
 @container (max-width:730px) {
   .admin-content
     :is(.admin-form-grid, .admin-form-grid.triple, .admin-list-row, .admin-media-row, .finance-grid) {

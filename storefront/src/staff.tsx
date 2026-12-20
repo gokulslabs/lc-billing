@@ -15,7 +15,7 @@ import {
   Tags,
 } from 'lucide-react'
 import type { AdminFilter } from '../api/catalog/bulk-contracts'
-import { storefrontOrigin, phase1Request } from './phase1-api'
+import { phase1Request } from './phase1-api'
 import { CustomersDesk, FittingsDesk, GrowthDesk, PromotionsDesk, StoreSettingsDesk } from './admin/boutique'
 import { FinanceDesk } from './admin/finance'
 import { StaffAccess } from './admin/access'
@@ -45,7 +45,7 @@ const tabs = [
   { id: 'audit', name: 'Audit history', icon: ScrollText },
 ] as const
 
-export function Dashboard({ user }: { user: StaffUser }) {
+export function Dashboard({ user, fullPage = false }: { user: StaffUser; fullPage?: boolean }) {
   const access = user.role === 'admin'
   const [panel, setPanel] = useState<(typeof tabs)[number]['id']>(access ? 'overview' : 'inventory')
   const [data, setData] = useState<Catalog>()
@@ -76,7 +76,7 @@ export function Dashboard({ user }: { user: StaffUser }) {
   }, [needsCatalog, generation, catalogSearch, catalogFilter, catalogCursors])
 
   return (
-    <div className="admin-shell">
+    <div className={fullPage ? 'admin-shell full-page-desk' : 'admin-shell'}>
       <aside className="admin-sidebar">
         <div>
           <h1>Online Store</h1>
@@ -98,9 +98,11 @@ export function Dashboard({ user }: { user: StaffUser }) {
               </button>
             ))}
         </nav>
-        <a className="text-link" href={storefrontOrigin} target="_blank" rel="noreferrer">
-          View storefront
-        </a>
+        {fullPage ? (
+          <a className="text-link" href="/admin/online-store">Back to Billing</a>
+        ) : (
+          <a className="text-link" href="/online-store-admin">Open online admin panel</a>
+        )}
       </aside>
       <main className="admin-content">
         {panel === 'overview' && access && <Summary open={setPanel} />}
