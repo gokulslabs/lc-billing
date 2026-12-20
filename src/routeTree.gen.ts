@@ -15,7 +15,9 @@ import { Route as AdminLoginRouteImport } from './routes/admin-login'
 import { Route as AuthRouteImport } from './routes/auth'
 import { Route as ResetPasswordRouteImport } from './routes/reset-password'
 import { Route as AuthenticatedAdminRouteRouteImport } from './routes/_authenticated/admin/route'
+import { Route as AuthenticatedOnlineStoreRouteImport } from './routes/_authenticated/online-store'
 import { Route as AuthenticatedOnlineStoreAdminRouteImport } from './routes/_authenticated/online-store-admin'
+import { Route as AuthenticatedStoreRouteImport } from './routes/_authenticated/store'
 import { Route as StoreIndexRouteImport } from './routes/_store/index'
 import { Route as StoreCartRouteImport } from './routes/_store/cart'
 import { Route as StoreCheckoutRouteImport } from './routes/_store/checkout'
@@ -36,6 +38,7 @@ import { Route as AuthenticatedAdminSalesRouteImport } from './routes/_authentic
 import { Route as AuthenticatedAdminSettingsRouteImport } from './routes/_authenticated/admin/settings'
 import { Route as AuthenticatedAdminStitchingRouteImport } from './routes/_authenticated/admin/stitching'
 import { Route as AuthenticatedAdminStockVerificationRouteImport } from './routes/_authenticated/admin/stock-verification'
+import { Route as AuthenticatedAdminStoreRouteImport } from './routes/_authenticated/admin/store'
 import { Route as AuthenticatedAdminWhatsappRouteImport } from './routes/_authenticated/admin/whatsapp'
 import { Route as StoreShopSlugRouteImport } from './routes/_store/shop_.$slug'
 import { Route as AuthenticatedAdminCustomersIndexRouteImport } from './routes/_authenticated/admin/customers.index'
@@ -70,12 +73,23 @@ const AuthenticatedAdminRouteRoute = AuthenticatedAdminRouteRouteImport.update({
   path: '/admin',
   getParentRoute: () => AuthenticatedRouteRoute,
 } as any)
+const AuthenticatedOnlineStoreRoute =
+  AuthenticatedOnlineStoreRouteImport.update({
+    id: '/online-store',
+    path: '/online-store',
+    getParentRoute: () => AuthenticatedRouteRoute,
+  } as any)
 const AuthenticatedOnlineStoreAdminRoute =
   AuthenticatedOnlineStoreAdminRouteImport.update({
     id: '/online-store-admin',
     path: '/online-store-admin',
     getParentRoute: () => AuthenticatedRouteRoute,
   } as any)
+const AuthenticatedStoreRoute = AuthenticatedStoreRouteImport.update({
+  id: '/store',
+  path: '/store',
+  getParentRoute: () => AuthenticatedRouteRoute,
+} as any)
 const StoreIndexRoute = StoreIndexRouteImport.update({
   id: '/',
   path: '/',
@@ -189,6 +203,11 @@ const AuthenticatedAdminStockVerificationRoute =
     path: '/stock-verification',
     getParentRoute: () => AuthenticatedAdminRouteRoute,
   } as any)
+const AuthenticatedAdminStoreRoute = AuthenticatedAdminStoreRouteImport.update({
+  id: '/store',
+  path: '/store',
+  getParentRoute: () => AuthenticatedAdminRouteRoute,
+} as any)
 const AuthenticatedAdminWhatsappRoute =
   AuthenticatedAdminWhatsappRouteImport.update({
     id: '/whatsapp',
@@ -225,7 +244,9 @@ export interface FileRoutesByFullPath {
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
   '/admin': typeof AuthenticatedAdminRouteRouteWithChildren
+  '/online-store': typeof AuthenticatedOnlineStoreRoute
   '/online-store-admin': typeof AuthenticatedOnlineStoreAdminRoute
+  '/store': typeof AuthenticatedStoreRoute
   '/cart': typeof StoreCartRoute
   '/checkout': typeof StoreCheckoutRoute
   '/shop': typeof StoreShopRoute
@@ -244,6 +265,7 @@ export interface FileRoutesByFullPath {
   '/admin/settings': typeof AuthenticatedAdminSettingsRoute
   '/admin/stitching': typeof AuthenticatedAdminStitchingRoute
   '/admin/stock-verification': typeof AuthenticatedAdminStockVerificationRoute
+  '/admin/store': typeof AuthenticatedAdminStoreRoute
   '/admin/whatsapp': typeof AuthenticatedAdminWhatsappRoute
   '/shop/$slug': typeof StoreShopSlugRoute
   '/admin/': typeof AuthenticatedAdminIndexRoute
@@ -256,7 +278,9 @@ export interface FileRoutesByTo {
   '/admin-login': typeof AdminLoginRoute
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
+  '/online-store': typeof AuthenticatedOnlineStoreRoute
   '/online-store-admin': typeof AuthenticatedOnlineStoreAdminRoute
+  '/store': typeof AuthenticatedStoreRoute
   '/cart': typeof StoreCartRoute
   '/checkout': typeof StoreCheckoutRoute
   '/shop': typeof StoreShopRoute
@@ -274,6 +298,7 @@ export interface FileRoutesByTo {
   '/admin/settings': typeof AuthenticatedAdminSettingsRoute
   '/admin/stitching': typeof AuthenticatedAdminStitchingRoute
   '/admin/stock-verification': typeof AuthenticatedAdminStockVerificationRoute
+  '/admin/store': typeof AuthenticatedAdminStoreRoute
   '/admin/whatsapp': typeof AuthenticatedAdminWhatsappRoute
   '/shop/$slug': typeof StoreShopSlugRoute
   '/admin': typeof AuthenticatedAdminIndexRoute
@@ -289,7 +314,9 @@ export interface FileRoutesById {
   '/auth': typeof AuthRoute
   '/reset-password': typeof ResetPasswordRoute
   '/_authenticated/admin': typeof AuthenticatedAdminRouteRouteWithChildren
+  '/_authenticated/online-store': typeof AuthenticatedOnlineStoreRoute
   '/_authenticated/online-store-admin': typeof AuthenticatedOnlineStoreAdminRoute
+  '/_authenticated/store': typeof AuthenticatedStoreRoute
   '/_store/cart': typeof StoreCartRoute
   '/_store/checkout': typeof StoreCheckoutRoute
   '/_store/shop': typeof StoreShopRoute
@@ -309,6 +336,7 @@ export interface FileRoutesById {
   '/_authenticated/admin/settings': typeof AuthenticatedAdminSettingsRoute
   '/_authenticated/admin/stitching': typeof AuthenticatedAdminStitchingRoute
   '/_authenticated/admin/stock-verification': typeof AuthenticatedAdminStockVerificationRoute
+  '/_authenticated/admin/store': typeof AuthenticatedAdminStoreRoute
   '/_authenticated/admin/whatsapp': typeof AuthenticatedAdminWhatsappRoute
   '/_store/shop_/$slug': typeof StoreShopSlugRoute
   '/_authenticated/admin/': typeof AuthenticatedAdminIndexRoute
@@ -324,7 +352,9 @@ export interface FileRouteTypes {
     | '/auth'
     | '/reset-password'
     | '/admin'
+    | '/online-store'
     | '/online-store-admin'
+    | '/store'
     | '/cart'
     | '/checkout'
     | '/shop'
@@ -343,6 +373,7 @@ export interface FileRouteTypes {
     | '/admin/settings'
     | '/admin/stitching'
     | '/admin/stock-verification'
+    | '/admin/store'
     | '/admin/whatsapp'
     | '/shop/$slug'
     | '/admin/'
@@ -355,7 +386,9 @@ export interface FileRouteTypes {
     | '/admin-login'
     | '/auth'
     | '/reset-password'
+    | '/online-store'
     | '/online-store-admin'
+    | '/store'
     | '/cart'
     | '/checkout'
     | '/shop'
@@ -373,6 +406,7 @@ export interface FileRouteTypes {
     | '/admin/settings'
     | '/admin/stitching'
     | '/admin/stock-verification'
+    | '/admin/store'
     | '/admin/whatsapp'
     | '/shop/$slug'
     | '/admin'
@@ -387,7 +421,9 @@ export interface FileRouteTypes {
     | '/auth'
     | '/reset-password'
     | '/_authenticated/admin'
+    | '/_authenticated/online-store'
     | '/_authenticated/online-store-admin'
+    | '/_authenticated/store'
     | '/_store/cart'
     | '/_store/checkout'
     | '/_store/shop'
@@ -407,6 +443,7 @@ export interface FileRouteTypes {
     | '/_authenticated/admin/settings'
     | '/_authenticated/admin/stitching'
     | '/_authenticated/admin/stock-verification'
+    | '/_authenticated/admin/store'
     | '/_authenticated/admin/whatsapp'
     | '/_store/shop_/$slug'
     | '/_authenticated/admin/'
@@ -467,11 +504,25 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminRouteRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
+    '/_authenticated/online-store': {
+      id: '/_authenticated/online-store'
+      path: '/online-store'
+      fullPath: '/online-store'
+      preLoaderRoute: typeof AuthenticatedOnlineStoreRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
     '/_authenticated/online-store-admin': {
       id: '/_authenticated/online-store-admin'
       path: '/online-store-admin'
       fullPath: '/online-store-admin'
       preLoaderRoute: typeof AuthenticatedOnlineStoreAdminRouteImport
+      parentRoute: typeof AuthenticatedRouteRoute
+    }
+    '/_authenticated/store': {
+      id: '/_authenticated/store'
+      path: '/store'
+      fullPath: '/store'
+      preLoaderRoute: typeof AuthenticatedStoreRouteImport
       parentRoute: typeof AuthenticatedRouteRoute
     }
     '/_store/': {
@@ -614,6 +665,13 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AuthenticatedAdminStockVerificationRouteImport
       parentRoute: typeof AuthenticatedAdminRouteRoute
     }
+    '/_authenticated/admin/store': {
+      id: '/_authenticated/admin/store'
+      path: '/store'
+      fullPath: '/admin/store'
+      preLoaderRoute: typeof AuthenticatedAdminStoreRouteImport
+      parentRoute: typeof AuthenticatedAdminRouteRoute
+    }
     '/_authenticated/admin/whatsapp': {
       id: '/_authenticated/admin/whatsapp'
       path: '/whatsapp'
@@ -700,6 +758,7 @@ interface AuthenticatedAdminRouteRouteChildren {
   AuthenticatedAdminSettingsRoute: typeof AuthenticatedAdminSettingsRoute
   AuthenticatedAdminStitchingRoute: typeof AuthenticatedAdminStitchingRoute
   AuthenticatedAdminStockVerificationRoute: typeof AuthenticatedAdminStockVerificationRoute
+  AuthenticatedAdminStoreRoute: typeof AuthenticatedAdminStoreRoute
   AuthenticatedAdminWhatsappRoute: typeof AuthenticatedAdminWhatsappRoute
   AuthenticatedAdminIndexRoute: typeof AuthenticatedAdminIndexRoute
 }
@@ -722,6 +781,7 @@ const AuthenticatedAdminRouteRouteChildren: AuthenticatedAdminRouteRouteChildren
     AuthenticatedAdminStitchingRoute: AuthenticatedAdminStitchingRoute,
     AuthenticatedAdminStockVerificationRoute:
       AuthenticatedAdminStockVerificationRoute,
+    AuthenticatedAdminStoreRoute: AuthenticatedAdminStoreRoute,
     AuthenticatedAdminWhatsappRoute: AuthenticatedAdminWhatsappRoute,
     AuthenticatedAdminIndexRoute: AuthenticatedAdminIndexRoute,
   }
@@ -733,12 +793,16 @@ const AuthenticatedAdminRouteRouteWithChildren =
 
 interface AuthenticatedRouteRouteChildren {
   AuthenticatedAdminRouteRoute: typeof AuthenticatedAdminRouteRouteWithChildren
+  AuthenticatedOnlineStoreRoute: typeof AuthenticatedOnlineStoreRoute
   AuthenticatedOnlineStoreAdminRoute: typeof AuthenticatedOnlineStoreAdminRoute
+  AuthenticatedStoreRoute: typeof AuthenticatedStoreRoute
 }
 
 const AuthenticatedRouteRouteChildren: AuthenticatedRouteRouteChildren = {
   AuthenticatedAdminRouteRoute: AuthenticatedAdminRouteRouteWithChildren,
+  AuthenticatedOnlineStoreRoute: AuthenticatedOnlineStoreRoute,
   AuthenticatedOnlineStoreAdminRoute: AuthenticatedOnlineStoreAdminRoute,
+  AuthenticatedStoreRoute: AuthenticatedStoreRoute,
 }
 
 const AuthenticatedRouteRouteWithChildren =
