@@ -96,6 +96,16 @@ export default {
       }
     }
     const { hostname, pathname } = url;
+    // Send the bare domain's customer pages to the Silk in Motion storefront.
+    // Staff and API routes remain available on the billing domain.
+    const requestHost = request.headers.get("host")?.toLowerCase().split(":")[0];
+    if (
+      (hostname === "ladiescollection.in" || requestHost === "ladiescollection.in") &&
+      (request.method === "GET" || request.method === "HEAD") &&
+      isStorefrontPath(pathname)
+    ) {
+      return Response.redirect(new URL(pathname + url.search, "https://www.ladiescollection.in"), 302);
+    }
     const path = securityPath(pathname);
     const isApi = path === "/api" || path.startsWith("/api/");
     const isStaffPage = path === "/admin" || path.startsWith("/admin/") || path === "/admin-login";
