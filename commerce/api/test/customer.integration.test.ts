@@ -402,3 +402,35 @@ it('restricts recovery to verified customers, rotates tokens and revokes all ses
     expect((await reset(token)).statusCode).toBe(429)
   } finally { await sandbox.close() }
 })
+
+it('verifies ownership before issuing a one-time password reset', async () => {
+  const local = 'http://127.0.0.1:4891'
+  const email = 'verify-buyer@example.test'
+  let code = '', link = ''
+  const instance = await createApp(db, { ...config, PUBLIC_ORIGIN: local }, {
+    mode: 'test',
+    async verifyAddress(to, value) { expect(to).toBe(email); code = value },
+    async deliver(to, value) { expect(to).toBe(email); link = value },
+  })
+  const post = (path: string, payload: object, cookie = '') => instance.inject({
+    url: prefix + '/customer/' + path, method: 'POST', headers: { origin: local, cookie }, payload,
+  })
+  try {
+    const cookie = cookieFrom(await post('register', { email, password: credentials, fullName: 'Test Buyer' }), 'lc_customer')
+    expect(cookie).toBeTruthy()
+    const verify = (payload: object) => post('email-verification', payload, cookie)
+    expect((await post('email-verification', {})).statusCode).toBe(401)
+    expect((await verify({})).statusCode).toBe(204)
+    expect(code).toMatch(/^[a-f0-9]{12}$/)
+    expect((await verify({})).statusCode).toBe(409)
+    expect((await verify({ code: code === '000000000000' ? '111111111111' : '000000000000' })).statusCode).toBe(400)
+    expect((await verify({ code })).statusCode).toBe(204)
+    expect((await verify({ code })).statusCode).toBe(400)
+    expect((await post('recovery', { email })).statusCode).toBe(202)
+    await expect.poll(() => link).toContain(local + '/account/reset#')
+    const input = { token: new URL(link).hash.slice(1), password: 'new customer password test' }
+    expect((await post('reset', input)).statusCode).toBe(204)
+    expect((await post('reset', input)).statusCode).toBe(400)
+    expect((await post('session', { email, password: input.password })).statusCode).toBe(200)
+  } finally { await instance.close() }
+})

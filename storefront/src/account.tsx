@@ -158,6 +158,45 @@ function AccountSecurity({ onSignedOut }: { onSignedOut: () => void }) {
   </section>
 }
 
+function VerifyEmail({ email }: { email: string }) {
+  const [state, setState] = useState<'hidden' | 'ready' | 'verified'>('hidden')
+  const [busy, setBusy] = useState(false)
+  const [message, setMessage] = useState('')
+  useEffect(() => {
+    const controller = new AbortController()
+    phase1Request<{ enabled: boolean; verified: boolean }>('/customer/email-verification', { signal: controller.signal })
+      .then(result => setState(result.verified ? 'verified' : result.enabled ? 'ready' : 'hidden'))
+      .catch(() => setState('hidden'))
+    return () => controller.abort()
+  }, [])
+  async function submit(code?: string) {
+    setBusy(true)
+    setMessage('')
+    try {
+      await phase1Request('/customer/email-verification', {
+        method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ code }),
+      })
+      if (code) setState('verified')
+      else setMessage('Check your inbox. Your code expires in 15 minutes.')
+    } catch (error) {
+      setMessage(error instanceof ApiError ? error.message : 'Please reconnect and try again.')
+    } finally { setBusy(false) }
+  }
+  if (state === 'hidden') return null
+  if (state === 'verified') return <p role="status">Email verified</p>
+  return <form className="account-form" onSubmit={event => {
+    event.preventDefault()
+    void submit(String(new FormData(event.currentTarget).get('code')).trim().toLowerCase())
+  }}>
+    <h2>Verify your email</h2>
+    <p>Confirm {email} so you can reset your password if you forget it.</p>
+    <button type="button" className="button secondary" disabled={busy} onClick={() => void submit()}>Send verification code</button>
+    <label>12-character code<input name="code" required autoComplete="one-time-code" autoCapitalize="none" pattern="[a-fA-F0-9]{12}" maxLength={12} /></label>
+    {message && <p role="status">{message}</p>}
+    <button className="button primary" disabled={busy}>Verify email</button>
+  </form>
+}
+
 function AccountProfile({ customer }: { customer: Customer }) {
   const { signOut, accountError, updateCustomer } = useShop()
   const [profileMessage, setProfileMessage] = useState('')
@@ -221,6 +260,7 @@ function AccountProfile({ customer }: { customer: Customer }) {
     </section>
     <div className="account-content">
       <section className="account-panel">
+        <VerifyEmail email={customer.email} />
         <h2>Your details</h2>
         <form className="account-form" onSubmit={updateProfile}>
           <label>Full name<input name="fullName" autoComplete="name" minLength={2} maxLength={100} defaultValue={customer.fullName} required /></label>

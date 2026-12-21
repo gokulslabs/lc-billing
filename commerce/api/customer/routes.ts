@@ -64,7 +64,7 @@ export function customerRoutes(app: FastifyInstance, db: Database, config: Confi
     finally { pendingPasswords-- }
   }
 
-  recoveryRoutes(app, db, config, recovery, password, value => checkPassword(() => hashPassword(value)))
+  recoveryRoutes(app, db, config, recovery, password, value => checkPassword(() => hashPassword(value)), requireCustomer)
 
   async function customerFor(request: FastifyRequest, tx: Database | Transaction = db, lock = false) {
     const token = request.cookies[customerCookie]

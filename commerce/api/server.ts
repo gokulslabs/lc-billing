@@ -1,3 +1,4 @@
+import { gmailRecovery } from './customer/gmail.js'
 import { createApp } from './app.js'
 import { pilotUrl } from './billing/database.js'
 import { billingAuth, localAuth } from './billing/session.js'
@@ -23,7 +24,8 @@ const verify = hosted
   ? billingAuth(process.env)
   : localAuth(process.env.LC_PILOT_AUTH_ORIGIN, process.env.LC_PILOT_AUTH_KEY)
 const { db, pool } = hosted ? connectBilling(url, process.env.LC_SUPABASE_CA) : connect(url, true)
-const app = await createApp(db, config, undefined, verify)
+const recovery = hosted ? await gmailRecovery(process.env.LC_GMAIL_APP_PASSWORD) : undefined
+const app = await createApp(db, config, recovery, verify)
 pool.on('error', () => app.log.error('Idle PostgreSQL connection failed'))
 app.addHook('onClose', () => pool.end())
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
