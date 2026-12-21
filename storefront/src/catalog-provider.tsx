@@ -50,7 +50,9 @@ export function CatalogProvider({ children, enabled }: { children: ReactNode; en
     return () => window.removeEventListener('focus', whenStale)
   }, [enabled, refresh])
 
-  return <Context.Provider value={{ ...data, products, status: listing.failed ? 'error' : status, refresh, revision }}>{children}</Context.Provider>
+  const waitingForFeed = phase1Enabled && enabled && feed && !listing.page && !listing.failed
+  const catalogStatus = listing.failed || status === 'error' ? 'error' : waitingForFeed ? 'loading' : status
+  return <Context.Provider value={{ ...data, products, status: catalogStatus, refresh, revision }}>{children}</Context.Provider>
 }
 
 export function useCatalog() {

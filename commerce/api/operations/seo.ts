@@ -26,11 +26,15 @@ export async function sitemap(db:Database, config:Config) {
 }
 
 export async function seoPage(db:Database,config:Config,url:string) {
-  const site=await publicSettings(db,config)
   const original=new URL(url,config.PUBLIC_ORIGIN).pathname
   const route=original==='/'?'/':original.replace(/\/$/,'')
   const path=route==='/collections/shop-all'?'/collections':route
   const match=/^\/(product|collections)\/([a-z0-9-]{1,100})$/.exec(path)
+  const [site, homepageCollections] = await Promise.all([
+    publicSettings(db, config),
+    path === '/' ? db.select({slug: collections.slug, name: collections.name})
+      .from(collections).where(eq(collections.published, true)) : [],
+  ])
   const canonical=config.PUBLIC_ORIGIN+path
   const name=site.business.name
   const showCampaign = site.editorial.sections.includes('campaign')
@@ -73,8 +77,7 @@ export async function seoPage(db:Database,config:Config,url:string) {
       structured.push({'@context':'https://schema.org','@type':'BreadcrumbList',itemListElement:[{'@type':'ListItem',position:1,name,item:config.PUBLIC_ORIGIN+'/'},{'@type':'ListItem',position:2,name:display,item:canonical}]})
     }
   } else if(path==='/') {
-    const choices=await db.select({slug:collections.slug,name:collections.name}).from(collections).where(eq(collections.published,true))
-    body=`<main><h1>${html(homepageHeading)}</h1><p>${html(description)}</p><nav>${choices.map(i=>`<a href="/collections/${html(i.slug)}">${html(i.name)}</a>`).join(' · ')}</nav></main>`
+    body=`<main><h1>${html(homepageHeading)}</h1><p>${html(description)}</p><nav>${homepageCollections.map(i=>`<a href="/collections/${html(i.slug)}">${html(i.name)}</a>`).join(' · ')}</nav></main>`
   } else if (/^\/sample\/(gulabi|zari|mauve|peach|plum)$/.test(path)) {
     title = 'Test preview — ' + name
     body = '<main><h1>Test preview</h1><p>Purchases are unavailable for sample pieces.</p></main>'

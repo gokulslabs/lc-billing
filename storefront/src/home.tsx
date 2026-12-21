@@ -2,7 +2,7 @@ import { useSelected } from './listing'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
-import { ContactLinks, FittingForm, useBoutique } from './boutique'
+import { ContactLinks, FittingForm, useBoutique, useBoutiqueState } from './boutique'
 import { collectionUrl } from './catalog'
 import { useCatalog } from './catalog-provider'
 import { CampaignHero } from './hero'
@@ -106,7 +106,8 @@ function VisitStudio() {
 
 export function Home() {
   const { products: feed, collections, revision, status } = useCatalog()
-  const content = useBoutique()?.editorial
+  const boutique = useBoutiqueState()
+  const content = boutique.content?.editorial
   const selections = [...(content?.featuredProducts ?? []), ...(content?.newArrivals ?? [])]
   const {items: selected} = useSelected(selections,feed,revision)
   const products = selected.length ? selected : feed
@@ -152,12 +153,24 @@ export function Home() {
     bespoke: <Bespoke />,
   }
 
+  // Keep the campaign mounted while the initial section order and catalogue resolve.
+  const [revealed, setRevealed] = useState(false)
+  const waiting = !revealed && (boutique.loading || status === 'loading')
+  useEffect(() => {
+    if (!waiting) return
+    const timeout = window.setTimeout(() => setRevealed(true), 4000)
+    return () => window.clearTimeout(timeout)
+  }, [waiting])
+  useEffect(() => {
+    if (!waiting && !revealed) setRevealed(true)
+  }, [waiting, revealed])
+
+  const visibleSections = waiting ? sections.slice(0, sections[0] === 'campaign' ? 1 : 0) : sections
   return <>
-    {sections.length === 0 ? <section className="page-width page-intro"><h1>Explore the collections</h1><Link className="button primary" to="/collections">Shop occasionwear</Link></section> :
-      <>{!sections.includes('campaign') && <h1 className="sr-only">Explore the collections</h1>}
-        {sections.map(section => <div className="boutique-home-section" key={section}>{blocks[section]}</div>)}</>}
-    <SampleShelf />
-    <VisitStudio />
+    {!waiting && sections.length === 0 && <section className="page-width page-intro"><h1>Explore the collections</h1><Link className="button primary" to="/collections">Shop occasionwear</Link></section>}
+    {sections.length > 0 && !sections.includes('campaign') && <h1 className="sr-only">Explore the collections</h1>}
+    {visibleSections.map(section => <div className="boutique-home-section" key={section}>{blocks[section]}</div>)}
+    {waiting ? <div className="home-loading" aria-hidden="true" /> : <><SampleShelf /><VisitStudio /></>}
   </>
 }
 

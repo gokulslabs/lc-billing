@@ -1,3 +1,4 @@
+import { deliverNext } from '../orders/mail.js'
 import { randomUUID, randomInt } from 'node:crypto'
 import { mkdtemp, rm } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
@@ -244,6 +245,30 @@ afterAll(async () => {
     retail.end(),
     process.env.LC_TEST_MEDIA_PARENT ? undefined : rm(media, { recursive: true, force: true }),
   ])
+})
+
+it('queues committed customer updates once and retries in order after a mail outage', async () => {
+  const item = await shelf()
+  const { place } = await prepare(item)
+  const order = (await place()).json()
+  await place()
+  expect((await transition(order.order.reference, 'confirm')).statusCode).toBe(200)
+  const sent: string[] = []
+  const deliver = () => deliverNext(pool, origin, async (address, subject, body) => {
+    expect(address).toBe('guest@example.test')
+    expect(subject).toContain(order.order.reference)
+    expect(body).not.toContain(order.guestCode)
+    sent.push(body)
+  })
+  await deliverNext(pool, origin, async () => { throw Error('Offline') })
+  expect(await deliver()).toBe(false)
+  await retail.query('update commerce.order_mail set due_at = now() where attempts = 1')
+  await Promise.all([deliver(), deliver()])
+  await deliver()
+  expect(await deliver()).toBe(false)
+  expect(sent).toHaveLength(2)
+  expect(sent[0]).toContain('awaiting confirmation')
+  expect(sent[1]).toContain('has been confirmed')
 })
 
 it('publishes an existing product, edits just the web price, unpublishes and never creates stock', async () => {

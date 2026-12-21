@@ -688,3 +688,5 @@
 .sample-gallery img { display: block; width: 100%; aspect-ratio: .85; object-fit: cover; object-position: center 23%; }
 .sample-card .product-card-media { display: block; }
 .sample-card { min-width: 0; }
+
+.home-loading { min-height: 100svh; }
