@@ -104,13 +104,20 @@ export default {
       (request.method === "GET" || request.method === "HEAD") &&
       isStorefrontPath(pathname)
     ) {
-      return Response.redirect(new URL(pathname + url.search, "https://www.ladiescollection.in"), 302);
+      const destination = new URL("https://www.ladiescollection.in");
+      destination.pathname = pathname;
+      destination.search = url.search;
+      return protectResponse(Response.redirect(destination, 302), false, true, true);
     }
     const path = securityPath(pathname);
     const isApi = path === "/api" || path.startsWith("/api/");
-    const isStaffPage = path === "/admin" || path.startsWith("/admin/") || path === "/admin-login";
+    const isStaffPage =
+      path === "/admin" || path.startsWith("/admin/") || path === "/admin-login" ||
+      path === "/online-store-admin" || path === "/store";
     // The Lovable editor embeds its own preview. Railway serves the live staff app.
-    const isProduction = hostname.endsWith(".up.railway.app");
+    const isProduction =
+      hostname.endsWith(".up.railway.app") ||
+      (url.protocol === "https:" && url.origin === publicOrigin);
     const denyFraming = isStaffPage && isProduction;
     const noStore = isApi || isStaffPage;
 
