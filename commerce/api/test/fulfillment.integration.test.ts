@@ -3,7 +3,7 @@ import { expireOrders } from '../orders/service.js'
 import { resolve } from 'node:path'
 import { eq, sql } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
-import { afterAll, beforeAll, beforeEach, expect, it } from 'vitest'
+import { afterAll, beforeAll, beforeEach, expect, it, vi } from 'vitest'
 import { createApp } from '../app.js'
 import { hashPassword } from '../auth/password.js'
 import { staffUsers } from '../auth/schema.js'
@@ -483,4 +483,34 @@ it('returns rejected quantities to eligibility and keeps a repeated request idem
   const viewer = cookieOf(await send('/staff/session', 'POST', '', { email: 'aftercare-viewer@example.test', password }), 'staff')
   expect((await send(desk(ref), 'GET', viewer)).statusCode).toBe(403)
   expect((await send(`${desk(ref)}/${id}/packing`, 'GET', viewer)).statusCode).toBe(403)
+})
+
+it.each(['return', 'exchange'])('applies a three-day %s window from delivery', async kind => {
+  const settings = (await send('/staff/store-settings', 'GET', admin)).json()
+  Object.assign(settings.policies.delivery, { returnDays: 3, exchangeDays: 3 })
+  const saved = await app.inject({
+    method: 'PUT', url: '/api/v1/staff/store-settings', headers: { origin, cookie: admin }, payload: settings,
+  })
+  expect(saved.statusCode, saved.body).toBe(200)
+  const owner = await shopper('three-day-' + kind)
+  const { order } = await createOrder(owner)
+  const shipmentId = await draft(order.reference, 1)
+  await stage(order.reference, shipmentId, 'dispatch')
+  await stage(order.reference, shipmentId, 'deliver')
+  const path = '/customer/orders/' + order.reference + '/aftercare'
+  const start = Date.now()
+  const clock = vi.spyOn(Date, 'now')
+  try {
+    // Try the expired request first so an accepted request cannot mask the time check.
+    for (const minutes of [4321, 4319]) {
+      clock.mockReturnValue(start + minutes * 60000)
+      const result = await send(path, 'POST', owner, {
+        operationId: randomUUID(), kind, shipmentId, reason: 'Test delivery window', items: [{ skuId, quantity: 1 }],
+      })
+      expect(result.statusCode, result.body).toBe(minutes > 4320 ? 409 : 201)
+      if (minutes > 4320) expect(result.body).toContain('outside the aftercare window')
+    }
+  } finally {
+    clock.mockRestore()
+  }
 })
