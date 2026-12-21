@@ -10,7 +10,7 @@ import { publicSettings } from './settings.js'
 const html = (value:string) => value.replace(/[&<>"']/g,character=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[character]!))
 const jsonLd = (value:unknown) => JSON.stringify(value).replaceAll('<','\\u003c')
 const routes = new Set(['/','/collections','/our-story','/delivery','/privacy','/terms','/returns','/contact'])
-const privateRoute = /^\/(?:staff|account|orders|checkout|wishlist)(?:\/|$)/
+const privateRoute = /^\/(?:staff|account|orders|checkout|wishlist|sample)(?:\/|$)/
 export const blockCrawling = (config:Config) => config.LC_ENABLE_FIXTURES === '1' || process.env.RAILWAY_ENVIRONMENT_NAME === 'staging' || /(?:^|[.-])staging[.-]/i.test(new URL(config.PUBLIC_ORIGIN).hostname)
 const imagePath = (image:string) => image.startsWith('/') ? image : '/images/'+image+'.webp'
 
@@ -75,6 +75,9 @@ export async function seoPage(db:Database,config:Config,url:string) {
   } else if(path==='/') {
     const choices=await db.select({slug:collections.slug,name:collections.name}).from(collections).where(eq(collections.published,true))
     body=`<main><h1>${html(homepageHeading)}</h1><p>${html(description)}</p><nav>${choices.map(i=>`<a href="/collections/${html(i.slug)}">${html(i.name)}</a>`).join(' · ')}</nav></main>`
+  } else if (/^\/sample\/(gulabi|zari|mauve|peach|plum)$/.test(path)) {
+    title = 'Test preview — ' + name
+    body = '<main><h1>Test preview</h1><p>Purchases are unavailable for sample pieces.</p></main>'
   } else if (path === '/our-story') {
     title = 'Inside the atelier — ' + name
     body = `<main><h1>Follow the thread</h1><p>${html(site.business.description || 'The atelier makes Indian occasionwear for weddings, festivals and family celebrations.')}</p><a href="/collections">Explore the collections</a></main>`
@@ -88,7 +91,7 @@ export async function seoPage(db:Database,config:Config,url:string) {
     title = heading + ' — ' + name
     if (copy) description = copy.slice(0, 160)
     body = `<main><h1>${html(heading)}</h1><p>${html(copy || 'Contact the atelier for current information.')}</p></main>`
-  } else if (!privateRoute.test(path)) status=404
+  } else if (path.startsWith('/sample/') || !privateRoute.test(path)) status=404
   if (status===404) {title='Page unavailable — '+name;body='<main><h1>Page unavailable</h1><p><a href="/collections">Browse the collections</a></p></main>'}
   const noIndex=blockCrawling(config) || privateRoute.test(path) || status!==200
   const head=`<title>${html(title)}</title><meta name="description" content="${html(description)}">${!privateRoute.test(path)&&status===200?`<link rel="canonical" href="${html(canonical)}">`:''}
