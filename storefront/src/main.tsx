@@ -14,6 +14,7 @@ import { Footer, Header, ShopOverlay, Delivery } from './storefront'
 import { ShopProvider, useShop } from './shop'
 import { CatalogNotice, CatalogProvider } from './catalog-provider'
 import { phase1Enabled } from './phase1-api'
+import { SamplePage } from './sample-store'
 
 const Account = lazy(async () => ({ default: (await import('./account')).Account }))
 const Checkout = lazy(async () => ({ default: (await import('./checkout')).Checkout }))
@@ -68,6 +69,7 @@ function App() {
       <Suspense fallback={<p role="status" className="account-loading">Loading…</p>}><Routes>
         <Route index element={<Home />} />
         <Route path="/collections/:category?" element={<Collection />} />
+        <Route path="/sample/:id" element={<SamplePage />} />
         <Route path="/product/:id" element={<ProductPage />} />
         <Route path="/wishlist" element={<Wishlist />} />
         <Route path="/account" element={<Account />} />

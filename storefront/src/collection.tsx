@@ -6,6 +6,7 @@ import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
 import { collectionUrl, matchesSearch, matchingColors, sortSizes } from './catalog'
 import { useCatalog } from './catalog-provider'
 import { Dialog, Photo, ProductCard } from './ui'
+import { SampleShelf } from './sample-store'
 
 const priceBands = [
   { value: 'under-10000', name: 'Under ₹10,000', min: 0, max: 10000 },
@@ -221,6 +222,7 @@ export function Collection() {
           {activeFilters > 0 || query ? <button type="button" className="button primary" onClick={() => clear(!activeFilters)}>Clear {activeFilters ? 'filters' : 'search'}</button>
             : category ? <Link to={collectionUrl()} className="button primary">Shop all</Link> : null}
         </div>}
+        {!query && !category && activeFilters === 0 && sort === 'featured' && !loading && !failed && <SampleShelf />}
         {failed && page && <p role="alert">More pieces couldn’t load. Your current selection is still here.</p>}
         {(page?.next || cursor) && <div className="listing-pager">
           {cursor && <button className="text-link" onClick={()=>jump()}>Back to first pieces</button>}

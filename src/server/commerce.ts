@@ -1,7 +1,7 @@
 // Only the integrated build has a private commerce origin. Keep Billing's
 // admin, auth, trial room and other APIs on the existing server.
 const storefrontPage =
-  /^\/(?:collections|product|account|orders|wishlist|checkout|our-story|delivery|privacy|terms|returns|contact|images|assets|templates)(?:\/|$)/;
+  /^\/(?:collections|product|sample|account|orders|wishlist|checkout|our-story|delivery|privacy|terms|returns|contact|images|assets|templates)(?:\/|$)/;
 const shopCookie = /^(?:__Host-)?lc_(?:guest|customer)=/;
 
 // The commerce service only listens on loopback. In a hosted build the public

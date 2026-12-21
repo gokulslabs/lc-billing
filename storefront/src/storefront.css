@@ -683,3 +683,8 @@
   .storefront .order-page .admin-section-title { gap: 5px; }
   .storefront .account-entry .account-auth h1, .storefront .house-story h1, .storefront .contact-page h1 { line-height: .96; }
 }
+
+.sample-gallery { overflow: hidden; background: var(--placeholder); }
+.sample-gallery img { display: block; width: 100%; aspect-ratio: .85; object-fit: cover; object-position: center 23%; }
+.sample-card .product-card-media { display: block; }
+.sample-card { min-width: 0; }

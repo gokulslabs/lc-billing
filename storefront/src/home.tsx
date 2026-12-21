@@ -7,6 +7,7 @@ import { collectionUrl } from './catalog'
 import { useCatalog } from './catalog-provider'
 import { CampaignHero } from './hero'
 import { Dialog, Photo, ProductCard } from './ui'
+import { SampleShelf } from './sample-store'
 
 function CollectionEditorial() {
   const { collections, products, status } = useCatalog()
@@ -155,6 +156,7 @@ export function Home() {
     {sections.length === 0 ? <section className="page-width page-intro"><h1>Explore the collections</h1><Link className="button primary" to="/collections">Shop occasionwear</Link></section> :
       <>{!sections.includes('campaign') && <h1 className="sr-only">Explore the collections</h1>}
         {sections.map(section => <div className="boutique-home-section" key={section}>{blocks[section]}</div>)}</>}
+    <SampleShelf />
     <VisitStudio />
   </>
 }
