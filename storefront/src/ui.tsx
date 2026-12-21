@@ -53,6 +53,8 @@ export function ProductCard({ product, colors = [], eligible, price = product.pr
   const [loadedAlternate, setLoadedAlternate] = useState<string>()
   const variants = eligible ? product.variants.filter(item => eligible.includes(item.color)) : product.variants
   const variant = variants.find(item => colors.includes(item.color)) ?? variants[0] ?? product.variants[0]
+  const stock = product.variants.flatMap(item => item.skus)
+  const soldOut = !stock.some(item => item.available)
   const href = productUrl(product.id, variant.color)
   const detail = variant.images.find((name, index) => index > 0 &&
     (name.endsWith('-detail') || /close[ -]?up|fabric detail|embroidery detail|weave detail/i.test(variant.alt[index] ?? '')))
@@ -68,23 +70,24 @@ export function ProductCard({ product, colors = [], eligible, price = product.pr
         {showAlternate && alternate && alternate !== variant.images[0] && <Photo key={alternate} name={alternate} alt="" className={'hover-photo' + (loadedAlternate === alternate ? ' is-loaded' : '')}
           onLoad={() => setLoadedAlternate(alternate)} responsive />}
       </Link>
+      {soldOut && <span className="card-stock">Sold out</span>}
       <WishButton product={product} />
     </div>
     <div className="product-card-copy">
       <h3><Link to={href}>{product.name}</Link></h3>
-      <p>{product.subtitle}</p>
+      {product.subtitle && product.subtitle !== product.name && <p>{product.subtitle}</p>}
       <div className="product-card-meta">
-        <span className="product-card-price">{money(price)} {variant.skus.some(sku=>sku.regularPaise!==undefined)&&<small className="boutique-sale">Sale</small>}</span>
+        <span className="product-card-price">{stock.some(item => item.pricePaise > price * 100) && 'From '}{money(price)} {variant.skus.some(sku=>sku.regularPaise!==undefined)&&<small className="boutique-sale">Sale</small>}</span>
         {product.variants.length > 1 && <div className="product-card-swatches">
           {product.variants.map(item => <Link key={item.color} to={productUrl(product.id, item.color)}
             className="mini-swatch" title={item.color} aria-label={'View ' + product.name + ' in ' + item.color}
             style={{ backgroundColor: item.hex }} />)}
         </div>}
       </div>
-      <button className="quick-shop-trigger" type="button" onClick={() => setQuickShop(true)}
+      {soldOut ? <Link className="quick-shop-trigger" to={href}>View details</Link> : <button className="quick-shop-trigger" type="button" onClick={() => setQuickShop(true)}
         aria-label={'Quick shop ' + product.name} aria-haspopup="dialog">
         Quick shop <Plus size={15} aria-hidden="true" />
-      </button>
+      </button>}
     </div>
     {quickShop && <QuickShop product={product} initialVariant={variant} close={() => setQuickShop(false)} />}
   </article>

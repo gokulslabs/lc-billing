@@ -1,5 +1,5 @@
 import { createContext, useContext, useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { Link } from 'react-router-dom'
+import { Link, NavLink } from 'react-router-dom'
 import type { Fitting, Storefront } from '../api/operations/contracts'
 import { phase1Enabled, phase1Request } from './phase1-api'
 import { money } from './catalog'
@@ -74,12 +74,13 @@ export function MyFittings() {
     })
     return ()=>controller.abort()
   },[customer])
-  return <div className="page-width order-page narrow"><h1>Your fittings</h1><Link className="text-link" to="/account">Back to account</Link>
-    {accountLoading?<p role="status">Opening your account…</p>:!customer?<Link to="/account/login">Sign in</Link>:error?<p role="alert">{error}</p>:
-      !data?<p role="status">Loading fittings…</p>:!data.length?<p>You have no fitting requests. <Link to="/#bespoke-appointment">Plan a fitting</Link>.</p>:
-      data.map(request=><article className="fulfillment-card" key={request.id}><h2>{request.occasion}</h2><p>{fittingLabels[request.status]}</p>
+  return <div className="page-width order-page narrow"><p className="eyebrow">Made to measure</p><h1>Your fittings</h1><Link className="text-link" to="/account">Back to account</Link>
+    {accountLoading?<p role="status">Opening your account…</p>:!customer?<p><Link className="text-link" to="/account/login">Sign in</Link> to view your appointments and fitting requests.</p>:error?<p role="alert">{error}</p>:
+      !data?<p role="status">Loading fittings…</p>:!data.length?<div className="empty-state"><h2>No fittings yet</h2><p>Start with your occasion and a preferred date. Measurements are optional.</p><Link className="button primary" to="/#bespoke-appointment">Plan a fitting</Link></div>:
+      data.map(request=><article className="fulfillment-card" key={request.id}><h2>{request.occasion}</h2><p className="order-state">{fittingLabels[request.status]}</p>
         <p>Preferred date {request.date}</p>{request.slot&&<p>Appointment {new Date(request.slot).toLocaleString('en-IN',{timeZone:'Asia/Kolkata',dateStyle:'medium',timeStyle:'short'})} IST</p>}
         {request.expectedDate&&<p>Expected completion {request.expectedDate}</p>}<p>{request.requirements}</p></article>)}
+    <Link className="text-link" to="/contact">Ask the atelier about a fitting</Link>
   </div>
 }
 export function ContactLinks({ directions = false }: { directions?: boolean }) {
@@ -114,10 +115,24 @@ function ReturnWindows({windows}: {windows: NonNullable<Storefront['aftercare']>
   </>
 }
 
+export function CareNav() {
+  return <nav className="care-nav" aria-label="Client care">
+    {phase1Enabled && <NavLink to="/orders/guest">Track an order</NavLink>}
+    <NavLink to="/delivery">Delivery</NavLink>
+    <NavLink to="/returns">Returns</NavLink>
+    <NavLink to="/contact">Contact</NavLink>
+    <NavLink to="/privacy">Privacy</NavLink>
+    <NavLink to="/terms">Terms</NavLink>
+  </nav>
+}
+
 export function PolicyPage({ page }: {page:'privacy'|'terms'|'returns'|'contact'}) {
   const {content,loading}=useBoutiqueState()
   const details=content?.business
   if (loading) return <p className="page-width stock-status" role="status">Loading boutique details…</p>
+  if (phase1Enabled && !content) return <div className="page-width account-loading" role="alert">
+    <h1>Boutique details unavailable</h1><button className="button secondary" onClick={() => window.location.reload()}>Try again</button>
+  </div>
   const title={privacy:'Privacy policy',terms:'Terms and conditions',returns:'Return policy',contact:'Contact the atelier'}[page]
   if (page === 'contact') return <section className="contact-page page-width" aria-labelledby="contact-title">
     <div>
@@ -126,19 +141,20 @@ export function PolicyPage({ page }: {page:'privacy'|'terms'|'returns'|'contact'
       {details?.description && <p className="contact-lede">{details.description}</p>}
       <div className="contact-links"><ContactLinks directions /></div>
       {!details?.email && !details?.phone && !details?.address && <p>Direct contact details are currently unavailable.</p>}
-      <div className="contact-links">
-        <Link className="text-link" to="/delivery">Delivery information</Link>
-        <Link className="text-link" to="/returns">Returns and exchanges</Link>
-      </div>
+      <CareNav />
     </div>
-    {(details?.address || details?.hours) && <div className="contact-details">
+    <div className="contact-atlas">
+      <img alt="Wine silk at the atelier" src="/images/silk-weave-sm.webp" />
+      {(details?.address || details?.hours) && <div className="contact-details">
       {details.address && <div><h2>Address</h2><address>{details.address}</address></div>}
       {details.hours && <div><h2>Opening hours</h2><p className="boutique-copy">{details.hours}</p></div>}
-    </div>}
+      </div>}
+    </div>
   </section>
   const value = details?.[page]
   return <section className="page-width order-page narrow policy-page">
     <p className="eyebrow">Client care</p><h1>{title}</h1>
+    <CareNav />
     {!!value&&<p className="boutique-copy">{value}</p>}
     {page === 'returns' && content?.aftercare && <ReturnWindows windows={content.aftercare}/>}
     {!value && !(page === 'returns' && content?.aftercare) && <p>This policy is currently unavailable. Please check again before placing your order.</p>}

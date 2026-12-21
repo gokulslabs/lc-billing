@@ -144,7 +144,7 @@ export function Collection() {
         </div>
       </fieldset>}
       {categoryColors.length > 0 && <fieldset>
-        <legend>Color</legend>
+        <legend>Colour</legend>
         <div className="filter-choices">
           {categoryColors.map(color => <label key={color.color} className="check-option">
             <input type="checkbox" checked={colors.includes(color.color)} onChange={() => toggle('color', color.color)} />
@@ -169,7 +169,8 @@ export function Collection() {
       <div className="collection-masthead-copy">
         {detail && <Link className="eyebrow" to={collectionUrl()}>The Collections</Link>}
         <h1 id="collection-title">{title}</h1>
-        <p>{query ? 'Results for “' + query + '”' : activeCollection?.description ?? 'Sarees, lehengas, suits and bespoke occasionwear.'}</p>
+        {query ? <p>Results for “{query}” <button className="text-link" onClick={() => clear(true)}>Clear search</button></p>
+          : activeCollection?.description && <p>{activeCollection.description}</p>}
         {!query && activeCollection?.id === 'bespoke' && <Link className="text-link fitting-link" to="/#bespoke-appointment">Plan a fitting</Link>}
       </div>
       {banner && <figure className="collection-detail">
@@ -183,7 +184,7 @@ export function Collection() {
           to={{ pathname: collectionUrl(item.id), search: categorySearch }} key={item.id}
           aria-current={(activeCollection?.id ?? '') === item.id ? 'page' : undefined}>{item.name}</Link>)}
       </nav>
-      <div className="listing-toolbar">
+      <div className="listing-toolbar" aria-label="Product filters and sorting">
         <p className="results-count" role="status">{loading ? 'Loading…' : failed && !page ? 'Unavailable' : (cursor ? 'Showing ' : '') + countLabel}</p>
         <button type="button" className="button secondary listing-filter" onClick={() => setOpen(true)}
           disabled={!collectionProducts.length && !activeFilters}>
@@ -199,8 +200,8 @@ export function Collection() {
       </div>
       <section aria-label="Products">
         {activeFilters > 0 && <div className="filter-chips">
-          {available && <button onClick={()=>toggle('available','1')}>In stock only<X size={13} /></button>}
-          {categoryFilters.map(id => <button key={id} type="button" onClick={() => toggle('category', id)}>{categories.find(entry => entry.id === id)?.name}<X size={13} /></button>)}
+          {available && <button aria-label="Remove in stock filter" onClick={()=>toggle('available','1')}>In stock only<X size={13} /></button>}
+          {categoryFilters.map(id => <button key={id} type="button" onClick={() => toggle('category', id)}><span className="sr-only">Remove category filter </span>{categories.find(entry => entry.id === id)?.name ?? id}<X size={13} /></button>)}
           {sizes.map(size => <button key={size} type="button" onClick={() => toggle('size', size)} aria-label={'Remove size filter ' + size}>{size}<X size={13} /></button>)}
           {colors.map(color => <button key={color} type="button" onClick={() => toggle('color', color)} aria-label={'Remove color filter ' + color}>{color}<X size={13} /></button>)}
           {prices.map(price => {
@@ -216,9 +217,9 @@ export function Collection() {
           {filtered.map(({ product, qualifying, minPrice }, index) => <ProductCard key={product.id} product={product} colors={displayColors} eligible={qualifying.map(sku => sku.color)} price={minPrice / 100} eager={index === 0} />)}
         </div> : <div className="empty-state">
           <h2>No pieces found</h2>
-          <p>{activeFilters ? 'Try a different combination of filters.' : 'Try another search or browse the full collection.'}</p>
+          <p>{activeFilters ? 'Try a different combination of filters.' : query ? 'Try a different search or browse all products.' : 'Check back for new arrivals.'}</p>
           {activeFilters > 0 || query ? <button type="button" className="button primary" onClick={() => clear(!activeFilters)}>Clear {activeFilters ? 'filters' : 'search'}</button>
-            : <Link to={collectionUrl()} className="button primary">View all collections</Link>}
+            : category ? <Link to={collectionUrl()} className="button primary">Shop all</Link> : null}
         </div>}
         {failed && page && <p role="alert">More pieces couldn’t load. Your current selection is still here.</p>}
         {(page?.next || cursor) && <div className="listing-pager">
@@ -241,9 +242,14 @@ export function Collection() {
 }
 
 export function NotFound() {
-  return <div className="empty-state not-found">
-    <h1>Page not found</h1>
-    <p>Browse the collection to find your next piece.</p>
-    <Link to={collectionUrl()} className="button primary">Shop the collection</Link>
-  </div>
+  return <section className="page-width house-story not-found">
+    <div className="house-story-copy">
+      <p className="eyebrow">404 · Ladies Collections</p>
+      <h1>Page <em>not found</em></h1>
+      <p>This link may have changed or the piece may no longer be listed.</p>
+      <Link to={collectionUrl()} className="button primary">Shop the collection</Link>
+      <Link className="text-link" to="/contact">Contact the atelier</Link>
+    </div>
+    <figure className="house-story-photo"><Photo name="silk-weave" alt="Hands smoothing burgundy silk" responsive eager /></figure>
+  </section>
 }

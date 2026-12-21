@@ -19,16 +19,20 @@ export function Wishlist() {
   const saved = wishlist.flatMap(id => products.find(product => product.id === id) ?? [])
   return <>
     <section className="page-intro collection-intro">
-      <h1>Your Wishlist</h1><p>Pieces you’ve saved for another look.</p>
+      <h1>Your <em>wishlist</em></h1>
+      <Link className="text-link" to="/collections">Continue shopping</Link>
     </section>
     {accountError && <p className="stock-status page-width" role="alert">{accountError}</p>}
-    {saved.length ? <section className="wishlist-page page-width" aria-label="Saved pieces">
-      <p className="results-count" role="status">{saved.length} saved {saved.length === 1 ? 'piece' : 'pieces'}</p>
-      <div className="product-grid home-products grid grid-cols-2 lg:grid-cols-4">
-        {saved.map(product => <ProductCard product={product} key={product.id} />)}
-      </div>
-    </section> : <EmptyState icon={<Heart size={30} strokeWidth={1.2} />} title="Your wishlist is empty"
-      description="Tap the heart on a piece you love to save it here." />}
+    <section className="wishlist-page page-width" aria-label="Saved pieces">
+      {saved.length < wishlist.length && <p className="order-notice" role="status">Some saved pieces are no longer listed.</p>}
+      {saved.length ? <>
+        <p className="results-count" role="status">{saved.length} saved {saved.length === 1 ? 'piece' : 'pieces'}</p>
+        <div className="product-grid home-products grid grid-cols-2 lg:grid-cols-4">
+          {saved.map(product => <ProductCard product={product} key={product.id} />)}
+        </div>
+      </> : <EmptyState icon={<Heart size={30} strokeWidth={1.2} />} title={wishlist.length ? 'No listed pieces' : 'Your wishlist is empty'}
+        description="Tap the heart on a piece you love to save it here." />}
+    </section>
   </>
 }
 

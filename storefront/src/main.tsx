@@ -46,11 +46,22 @@ function App() {
   }, [openOverlay, pathname, hash])
 
   useEffect(() => {
-    const title = document.querySelector('main h1')?.textContent
-    if (title) document.title = title.replace(/\s+/g, ' ').trim() + ' — ' + brand
+    const element = main.current
+    if (!element) return
+    const syncTitle = () => {
+      const title = element.querySelector('h1')?.textContent?.replace(/\s+/g, ' ').trim()
+      const next = title ? title + ' — ' + brand : brand
+      if (document.title !== next) document.title = next
+    }
+    syncTitle()
+    // Lazy routes and product data can supply a heading after navigation.
+    const observer = new MutationObserver(syncTitle)
+    observer.observe(element, { childList: true, subtree: true, characterData: true })
+    return () => observer.disconnect()
   }, [pathname, search, brand])
 
   return <div className="storefront">
+    {import.meta.env.VITE_SAMPLE_PREVIEW === '1' && <p className="sample-banner">Local preview · Sample products and orders</p>}
     <Header />
     <main ref={main} id="main" tabIndex={-1}>
       <CatalogNotice />

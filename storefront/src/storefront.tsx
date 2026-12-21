@@ -1,8 +1,8 @@
 import { useListing } from './listing'
-import { ContactLinks, shippingSummary, useBoutique } from './boutique'
+import { CareNav, ContactLinks, shippingSummary, useBoutique } from './boutique'
 import { useState, useEffect, type FormEvent } from 'react'
-import { ArrowRight, ArrowUpRight, Heart, Menu, Minus, Plus, Ruler, Search, ShoppingBag, Truck, UserRound, X } from 'lucide-react'
-import { Link, NavLink, useLocation, useNavigate } from 'react-router-dom'
+import { ArrowRight, ArrowUpRight, ChevronDown, Heart, Menu, Minus, Plus, Ruler, Search, ShoppingBag, Truck, UserRound, X } from 'lucide-react'
+import { Link, useLocation, useNavigate } from 'react-router-dom'
 import { collectionUrl, matchesSearch, matchingColors, money, priceFor, productUrl, skuFor } from './catalog'
 import { bagCount, deliveryThreshold, linePrice, lineKey, shipping, standardDeliveryFee, subtotal, useShop } from './shop'
 import { useCatalog } from './catalog-provider'
@@ -12,17 +12,20 @@ import { phase1Enabled } from './phase1-api'
 function useNavigation() {
   const { collections } = useCatalog()
   return [
-  { name: 'The Edit', to: collectionUrl() + '?sort=new' },
-  ...collections.map(item => ({ name: item.name, to: collectionUrl(item.id) })),
+    { name: 'New arrivals', to: collectionUrl() + '?sort=new' },
+    { name: 'Shop all', to: collectionUrl() },
+    ...collections.filter(item => item.id !== 'shop-all').map(item => ({ name: item.name, to: collectionUrl(item.id) })),
   ]
 }
 
 export function Header() {
   const navigation = useNavigation()
-  const { bag, openOverlay } = useShop()
+  const { bag, wishlist, openOverlay } = useShop()
   const count = bagCount(bag)
   const { pathname, search } = useLocation()
   const site=useBoutique()
+  const [groupsOpen, setGroupsOpen] = useState(false)
+  useEffect(() => setGroupsOpen(false), [pathname, search])
   const newArrivals = pathname === collectionUrl() && new URLSearchParams(search).get('sort') === 'new'
 
   return <header className="site-header">
@@ -35,15 +38,30 @@ export function Header() {
     {site?.editorial.announcement && <p className="boutique-announcement">{site.editorial.announcement}</p>}
     <div className="navbar page-width">
       <button type="button" className="icon-button mobile-menu" aria-label="Open menu" onClick={() => openOverlay('menu')}><Menu size={22} /></button>
-      <Wordmark />
+      <button className="icon-button small-search" type="button" aria-label="Search" onClick={() => openOverlay('search')}><Search size={20} /></button>
       <nav aria-label="Main navigation">
+        <Link to={navigation[1].to} aria-current={pathname === collectionUrl() && !newArrivals ? 'page' : undefined}>Shop all</Link>
+        {navigation.length > 2 && <div className="nav-collections" onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setGroupsOpen(false)
+        }} onKeyDown={event => {
+          if (event.key === 'Escape') {
+            setGroupsOpen(false)
+            event.currentTarget.querySelector('button')?.focus()
+          }
+        }}>
+          <button type="button" aria-expanded={groupsOpen} onClick={() => setGroupsOpen(!groupsOpen)}>Collections <ChevronDown size={14} /></button>
+          {groupsOpen && <div className="nav-options">
+            {navigation.slice(2).map(item => <Link key={item.to} to={item.to} onClick={() => setGroupsOpen(false)}
+              aria-current={pathname === item.to ? 'page' : undefined}>{item.name}<ArrowUpRight size={15} /></Link>)}
+          </div>}
+        </div>}
         <Link to={navigation[0].to} aria-current={newArrivals ? 'page' : undefined}>{navigation[0].name}</Link>
-        {navigation.slice(1).map(item => <NavLink key={item.name} to={item.to} end>{item.name}</NavLink>)}
-        <NavLink className="house-nav-link" to="/our-story">The House</NavLink>
       </nav>
+      <Wordmark />
       <div className="header-actions flex items-center">
+        <Link className="house-nav-link" to="/our-story">Our story</Link>
         <button type="button" className="icon-button search-trigger" aria-label="Search" onClick={() => openOverlay('search')}><Search size={20} /></button>
-        <Link className="icon-button header-wish" to="/wishlist" aria-label="Wishlist"><Heart size={21} /></Link>
+        <Link className="icon-button header-wish" to="/wishlist" aria-label="Wishlist"><Heart size={21} fill={wishlist.length ? "currentColor" : "none"} /></Link>
         <Link className="icon-button account-trigger" to="/account" aria-label="Client account"><UserRound size={20} /></Link>
         <button type="button" className="icon-button bag-trigger" aria-label={'Shopping bag, ' + count + (count === 1 ? ' item' : ' items')}
           onClick={() => openOverlay('bag')}><ShoppingBag size={21} />{count > 0 && <span className="bag-count">{count}</span>}</button>
@@ -86,11 +104,11 @@ export function Footer() {
         <div className="footer-links"><h2>Client Care</h2>
           <Link to="/delivery">Delivery information</Link>
           <Link to="/wishlist">Your wishlist</Link>
+          {phase1Enabled && <Link to="/orders/guest">Find a guest order</Link>}
           <Link to="/contact">Contact</Link><Link to="/returns">Return policy</Link>
           <ContactLinks directions />
           <Link to="/privacy">Privacy</Link><Link to="/terms">Terms</Link>
           {business?.instagram&&<a href={business.instagram}>Instagram</a>}{business?.facebook&&<a href={business.facebook}>Facebook</a>}
-          {phase1Enabled && <Link to="/orders/guest">Find a guest order</Link>}
         </div>
       </div>
       <Wordmark large />
@@ -140,7 +158,7 @@ function SearchDialog() {
             <Photo name={variant.images[0]} alt="" responsive="64px" />
             <span><strong>{item.name}</strong><small>{money(priceFor(variant, ''))}</small></span><ArrowUpRight size={16} aria-hidden="true" />
           </Link>
-        }) : <p>Try a fabric, a color or a collection name.</p>}
+        }) : <><p>Try a fabric, colour or collection name.</p><Link to="/collections" onClick={close}>Shop all <ArrowRight size={16} /></Link></>}
         {!!matches.length && <button className="text-link search-all" type="button" onClick={() => { close(); navigate(collectionUrl() + '?' + new URLSearchParams({ q: term })) }}>View all results <ArrowRight size={15} aria-hidden="true" /></button>}
         </>}
       </div> : <div className="search-tags">
@@ -159,10 +177,10 @@ function MenuDrawer() {
   return <Dialog title="Menu" close={close} drawer className="menu-drawer">
     <div className="dialog-scroll menu-content">
       <nav aria-label="Mobile navigation" className="menu-links">
-        <Link to="/collections" onClick={close}>All Collections <ArrowUpRight size={19} aria-hidden="true" /></Link>
         {navigation.map(item => <Link key={item.name} to={item.to} onClick={close}>{item.name}<ArrowUpRight size={19} aria-hidden="true" /></Link>)}
       </nav>
       <nav aria-label="The house and client care" className="menu-utility">
+        {phase1Enabled && <Link to="/orders/guest" onClick={close}>Track guest order</Link>}
         <Link to="/our-story" onClick={close}>Our story</Link>
         <Link to="/wishlist" onClick={close}>Wishlist</Link>
         <Link to="/account" onClick={close}>Client account</Link>
@@ -190,7 +208,7 @@ function BagDrawer() {
   const remaining = Math.max(0, deliveryThreshold - amount)
   const close = () => openOverlay(null)
 
-  return <Dialog title={'Shopping Bag' + (count ? ' (' + count + ')' : '')} close={close} drawer>
+  return <Dialog title={'Shopping Bag' + (count ? ' (' + count + ')' : '')} close={close} drawer className="bag-drawer">
     {accountError && <p className="stock-status" role="alert">{accountError}</p>}
     {unavailable > 0 && status === 'ready' && <p className="stock-status" role="status">Some pieces in your bag are unavailable.</p>}
     {shoppingBusy && <p className="stock-status" role="status" aria-live="polite">Updating your bag…</p>}
@@ -215,8 +233,8 @@ function BagDrawer() {
               {canVisit ? <Link to={productUrl(line.productId, line.color)} onClick={close}>{name}</Link> : <strong>{name}</strong>}
               <p>{line.color && line.size && line.color + ' · ' + line.size + ' · '}{availability === 'archived' ? 'No longer listed' : availability === 'unavailable' ? 'Unavailable' : availability === 'out_of_stock' ? 'Out of stock' : 'In stock'}</p>
               {availability === 'available' && line.available !== undefined && line.quantity > line.available && <p className="stock-status" role="status">Only {line.available} {line.available === 1 ? 'piece is' : 'pieces are'} available. Reduce the quantity to continue.</p>}
-              {line.priceChanged && <p className="stock-status" role="status">Price updated to today’s price.</p>}
-              <span>{money(linePrice(product, line))}</span>
+              {line.priceChanged && <p className="stock-status" role="status">Price changed{line.priceAtAddPaise != null && <> from {money(line.priceAtAddPaise / 100)}</>}{line.pricePaise != null && <> to {money(line.pricePaise / 100)} each</>}.</p>}
+              <span>{money(linePrice(product, line))}{line.quantity > 1 && line.pricePaise != null && <small> · {money(line.pricePaise / 100)} each</small>}</span>
               <div className="quantity" role="group" aria-label={'Quantity for ' + name + ', ' + line.color + ', ' + line.size}>
                 <button type="button" disabled={line.quantity === 1 || shoppingBusy} aria-label={'Decrease quantity of ' + name} onClick={() => changeQuantity(line, line.quantity - 1)}><Minus size={14} /></button>
                 <span aria-live="polite">{line.quantity}</span>
@@ -229,7 +247,9 @@ function BagDrawer() {
       </div>
       <div className="dialog-actions bag-actions">
         {phase1Enabled ? <dl className="totals"><div className="total"><dt>Pieces subtotal</dt><dd>{money(amount)}</dd></div></dl> : <OrderTotals amount={amount} />}
-        <Link to="/checkout" className="button primary" onClick={close}>{phase1Enabled ? 'Checkout' : 'Demo Checkout'}</Link>
+        <p className="bag-note">Review delivery and the final total at checkout.</p>
+        <Link to="/checkout" className="button primary" onClick={close}>{phase1Enabled ? 'Checkout' : 'Demo Checkout'} <ArrowRight size={17} aria-hidden="true" /></Link>
+        <button type="button" className="text-link" onClick={close}>Continue shopping</button>
       </div>
     </> : shoppingBusy ? <div className="empty-state drawer-empty" role="status"><ShoppingBag size={34} strokeWidth={1.1} /><h3>One moment</h3><p>Checking this size and saving it to your bag.</p></div> : <div className="empty-state drawer-empty">
       <ShoppingBag size={34} strokeWidth={1.1} />
@@ -252,10 +272,10 @@ export function Delivery() {
   const site = useBoutique()
   const policy = site?.business.delivery
   return <>
-    <section className="page-intro collection-intro">
-      <h1>Delivery information</h1><p>Delivery timelines and shipping within India.</p>
-    </section>
-    <section className="delivery-info page-width narrow">
+    <section className="page-width order-page narrow policy-page">
+      <p className="eyebrow">Client care</p><h1>Delivery information</h1>
+      <CareNav />
+      <div className="delivery-info" aria-label="Shipping and dispatch">
       {!phase1Enabled && <><h2>Dispatch times</h2>
       <p>Sarees and suits dispatch in 3–5 business days. Lehengas dispatch in 7–10 business days. For made-to-measure pieces, allow 4–6 weeks after measurements are confirmed.</p></>}
       <h2>Shipping</h2>
@@ -268,7 +288,8 @@ export function Delivery() {
       <p>Delivery within India costs {money(standardDeliveryFee)} and is complimentary on orders of {money(deliveryThreshold)} or more. The bag shows the shipping charge before checkout.</p>
       <h2>Demo orders</h2>
       <p>Orders placed through the demo checkout are simulations. They do not arrange delivery or take payment.</p></>}
-      <div className="flex flex-wrap gap-x-4 gap-y-2"><ContactLinks /></div>
+      </div>
+      <div className="contact-links"><Link to="/contact">Contact the atelier</Link><ContactLinks /></div>
       <Link className="text-link" to={collectionUrl()}>Browse the collections</Link>
     </section>
   </>

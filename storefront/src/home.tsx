@@ -12,7 +12,7 @@ function CollectionEditorial() {
   const { collections, products, status } = useCatalog()
   const featured = useBoutique()?.editorial.featuredCollections ?? []
   const curated = featured.flatMap(slug => collections.filter(item => item.id === slug))
-  const choices = curated.length ? curated : collections
+  const choices = (curated.length ? curated : collections).filter(item => item.id !== 'shop-all')
   const spread = useRef<HTMLDivElement>(null)
   const hasChoices = choices.length > 0
 
@@ -35,33 +35,33 @@ function CollectionEditorial() {
     bespoke: { image: 'silk-fitting', alt: 'Campaign portrait of an ivory lehenga in a stone atelier' },
   }
 
+  if (!hasChoices && status !== 'loading') return null
   return <section className="collection-editorial page-width" aria-labelledby="collections-title">
     <div className="edit-heading">
-      <div><p className="eyebrow">The collections</p><h2 id="collections-title">Drape, cut <em>&amp; craft.</em></h2></div>
-      <p>From the fluid fall of a saree to the structure of an embroidered lehenga. Find the silhouette that feels like you.</p>
+      <h2 id="collections-title">Shop by <em>collection</em></h2>
+      <Link className="text-link" to={collectionUrl()}>Shop all <ArrowUpRight size={15} /></Link>
     </div>
     <div className="edit-spread" ref={spread}>
-      {choices.slice(0, 2).map(choice => {
+      {choices.slice(0, 4).map(choice => {
         const piece = products.find(product => product.collection === choice.id)
         const cover = piece?.variants[0]
         const photo = choice.detail
           ? { image: choice.detail.image, alt: choice.detail.caption }
-          : cover?.images[0]
+          : fallback[choice.id] ?? (cover?.images[0]
             ? { image: cover.images[0], alt: cover.alt[0] || piece?.name || choice.name }
-            : fallback[choice.id] ?? fallback.bespoke
+            : fallback.bespoke)
         return <Link to={collectionUrl(choice.id)} key={choice.id} className="edit-look">
           <figure>
             <div className="edit-look-media">
-              <Photo name={photo.image} alt={photo.alt} responsive="(max-width: 700px) 68vw, 38vw" />
+              <Photo name={photo.image} alt={photo.alt} responsive="(max-width: 700px) 48vw, 25vw" />
             </div>
             <figcaption>{choice.name}<ArrowUpRight size={18} aria-hidden="true" /></figcaption>
           </figure>
         </Link>
       })}
-      <nav className="edit-index" aria-label="Shop by silhouette">
-        {choices.map(item => <Link key={item.id} to={collectionUrl(item.id)}>{item.name}<ArrowUpRight size={15} aria-hidden="true" /></Link>)}
-        <Link to={collectionUrl()}>View all collections<ArrowUpRight size={15} aria-hidden="true" /></Link>
-      </nav>
+      {choices.length > 4 && <nav className="edit-index" aria-label="Shop by silhouette">
+        {choices.slice(4).map(item => <Link key={item.id} to={collectionUrl(item.id)}>{item.name}<ArrowUpRight size={15} aria-hidden="true" /></Link>)}
+      </nav>}
       {status === 'loading' && <div className="edit-skeleton" aria-hidden="true" />}
     </div>
   </section>
@@ -102,7 +102,7 @@ function VisitStudio() {
 }
 
 export function Home() {
-  const { products: feed, collections, revision } = useCatalog()
+  const { products: feed, collections, revision, status } = useCatalog()
   const content = useBoutique()?.editorial
   const selections = [...(content?.featuredProducts ?? []), ...(content?.newArrivals ?? [])]
   const {items: selected} = useSelected(selections,feed,revision)
@@ -117,9 +117,9 @@ export function Home() {
   const blocks: Record<string, ReactNode> = {
     campaign: <CampaignHero />,
     collections: <CollectionEditorial />,
-    arrivals: <section className="arrivals page-width" aria-labelledby="arrivals-title">
+    arrivals: newEdit.length > 0 ? <section className="arrivals page-width" aria-labelledby="arrivals-title">
       <div className="section-heading">
-        <div><p className="eyebrow">From the collection</p><h2 id="arrivals-title">The <em>new edit.</em></h2></div>
+        <h2 id="arrivals-title">New <em>arrivals</em></h2>
         <Link className="text-link" to={collectionUrl() + '?sort=new'}>View all arrivals <ArrowUpRight size={15} aria-hidden="true" /></Link>
       </div>
       <div className="product-grid home-products lookbook-grid">
@@ -129,7 +129,7 @@ export function Home() {
         <h3>Selected by the atelier</h3>
         <div className="product-grid home-products lookbook-grid">{extra.map(product => <ProductCard key={product.id} product={product} />)}</div>
       </div>}
-    </section>,
+    </section> : status === 'ready' ? null : <p className="page-width account-loading" role="status">{status === 'loading' ? 'Loading new arrivals…' : 'New arrivals are temporarily unavailable.'}</p>,
     promotion: promotion && <section className="boutique-promotion page-width">
       {promotion.image && <Photo name={promotion.image.image} alt={promotion.image.alt} responsive="(max-width: 700px) 100vw, 50vw" />}
       <div><h2>{promotion.headline}</h2><p className="boutique-copy">{promotion.copy}</p>
@@ -165,11 +165,10 @@ export function Story() {
         <p className="eyebrow">The house</p>
         <h1>A sense <em>of occasion.</em></h1>
         <p>{business?.description || 'We make Indian occasionwear for the weddings, festivals and family evenings that stay with you.'}</p>
-        <Link to="/contact" className="text-link">Visit the atelier <ArrowUpRight size={15} aria-hidden="true" /></Link>
+        <Link to="/collections" className="button primary">Shop the collection <ArrowUpRight size={15} /></Link> <Link to="/contact" className="text-link">Visit the atelier <ArrowUpRight size={15} aria-hidden="true" /></Link>
       </div>
       <figure className="house-story-photo">
         <Photo name="silk-drape" alt="Campaign portrait of a silk saree under a stone arch" responsive="(max-width: 700px) 100vw, 47vw" eager />
-        <figcaption>Campaign photography</figcaption>
       </figure>
     </section>
     <section className="story-chapter page-width">

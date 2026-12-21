@@ -124,7 +124,7 @@ export function CustomerFulfillment({ reference, code, onChange }: { reference: 
     : shipment?.lines.filter(item => item.returnable > 0).map(item => ({ ...item, quantity: item.returnable }))
   const eligible = (parcel: FulfillmentView['shipments'][number], days: number) => !!days && parcel.status === 'delivered' &&
     !!parcel.deliveredAt && Date.now() - new Date(parcel.deliveredAt).getTime() <= days * 86400000 && parcel.lines.some(line => line.returnable > 0)
-  return <section className="fulfillment-panel" aria-label="Delivery and aftercare">
+  return <section id="parcel-updates" tabIndex={-1} className="fulfillment-panel" aria-label="Delivery and aftercare">
     <div className="admin-section-title"><h2>Delivery &amp; aftercare</h2><button type="button" className="text-link" disabled={client.busy} onClick={client.refresh}>Refresh tracking</button></div>
     {(validation || client.error) && <p className="order-notice" role="alert">{validation || client.error}</p>}
     {client.notice && <p role="status">{client.notice}</p>}
@@ -140,8 +140,9 @@ export function CustomerFulfillment({ reference, code, onChange }: { reference: 
         disabled={!!client.pending} onClick={() => setChoice('cancellation')}>Request cancellation</button>}
       {rows?.length ? <form className="account-form fulfillment-card" onSubmit={submit} key={choice}>
         <fieldset disabled={client.busy || !!client.pending} className="finance-fields"><legend>{requestLabels[choice.split(':')[0] as RequestCommand['kind']]} request</legend>
+          <p className="account-help">Enter a quantity for each piece you want to include. Leave the others at zero.</p>
           <QuantityFields rows={rows} /><label>Reason<textarea required minLength={3} maxLength={300} name="reason" rows={2} /></label>
-          <div className="admin-actions"><button className="button primary" type="submit">Send request</button>
+          <div className="admin-actions"><button className="button primary" type="submit">{client.busy ? 'Sending…' : 'Send request'}</button>
             <button className="text-link" type="button" onClick={() => setChoice('')}>Close form</button></div>
         </fieldset>
       </form> : null}

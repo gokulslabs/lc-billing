@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { ArrowRight, LogOut, UserRound } from 'lucide-react'
+import { ArrowRight, Eye, EyeOff, LogOut, UserRound } from 'lucide-react'
 import { useBoutiqueState } from './boutique'
 import { ApiError, phase1Enabled, phase1Request } from './phase1-api'
 import { useShop, type Customer } from './shop'
@@ -19,7 +19,6 @@ function AccountEntry({ children }: { children: ReactNode }) {
     <section className="account-auth">{children}</section>
     <figure className="account-entry-photo">
       <Photo name="silk-rose" alt="Campaign portrait of a rose saree in a stone atelier" responsive="(max-width: 700px) 100vw, 40vw" />
-      <figcaption>Campaign photography</figcaption>
     </figure>
   </div>
 }
@@ -27,6 +26,7 @@ function AccountEntry({ children }: { children: ReactNode }) {
 function AccountAuth({ register, registrationEnabled }: { register: boolean; registrationEnabled: boolean }) {
   const { authenticate, accountError, accountLoading } = useShop()
   const navigate = useNavigate()
+  const [reveal, setReveal] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
@@ -41,20 +41,24 @@ function AccountAuth({ register, registrationEnabled }: { register: boolean; reg
   }
   return <AccountEntry>
     <p className="eyebrow">Ladies Collections · Client account</p>
-    <h1>{register ? 'A place for your pieces.' : 'Welcome back.'}</h1>
-    <p className="account-lede">{register ? 'Save your favourite pieces and keep your details close.' : 'Sign in to find your saved pieces and delivery details.'}</p>
+    <h1>{register ? 'Create an account' : 'Sign in'}</h1>
+    <p className="account-lede">{register ? 'Save your favourite pieces and delivery details.' : 'Find your saved pieces, delivery details and orders.'}</p>
     <form className="account-form" onSubmit={submit}>
       {register && <label>Full name<input name="fullName" autoComplete="name" minLength={2} maxLength={100} required /></label>}
       <label>Email address<input name="email" type="email" autoComplete="email" maxLength={254} required /></label>
       {register && <label>Phone number <span className="form-optional">Optional</span><input name="phone" type="tel" autoComplete="tel" maxLength={24} /></label>}
-      <label>Password<input name="password" type="password" autoComplete={register ? 'new-password' : 'current-password'} minLength={register ? 12 : 1} maxLength={128} required /></label>
+      <div className="password-field"><label>Password<input name="password" type={reveal ? 'text' : 'password'} autoComplete={register ? 'new-password' : 'current-password'} minLength={register ? 12 : 1} maxLength={128} required /></label>
+        <button type="button" className="icon-button" aria-label={reveal ? 'Hide password' : 'Show password'} onClick={() => setReveal(!reveal)}>
+          {reveal ? <EyeOff size={18} /> : <Eye size={18} />}
+        </button>
+      </div>
       {register ? <p className="account-help">Use at least 12 characters.</p>
         : <Link className="text-link" to="/account/forgot">Forgot password?</Link>}
       {accountError && <p className="form-error" role="alert">{accountError}</p>}
       <button className="button primary" disabled={accountLoading || submitting} type="submit">{register ? 'Create account' : 'Sign in'} <ArrowRight size={16} /></button>
     </form>
     {registrationEnabled && <p className="account-switch">{register ? 'Already have an account?' : 'New to the house?'} <Link to={register ? '/account/login' : '/account/register'}>{register ? 'Sign in' : 'Create an account'}</Link></p>}
-    <p className="account-demo-note">Manage saved pieces, delivery details and orders in your account.</p>
+    {phase1Enabled && <Link className="text-link guest-lookup" to="/orders/guest">Track a guest order <ArrowRight size={15} /></Link>}
   </AccountEntry>
 }
 
@@ -209,9 +213,10 @@ function AccountProfile({ customer }: { customer: Customer }) {
 
   return <div className="customer-account page-width">
     <section className="account-heading">
-      <p className="eyebrow">Client account</p><h1>Your account.</h1>
+      <p className="eyebrow">Client account</p><h1>Your <em>account</em></h1>
       <p>Welcome, {customer.fullName.split(' ')[0]}.</p>
       <div className="admin-actions"><Link className="text-link" to="/account/orders">Your orders</Link><Link className="text-link" to="/account/fittings">Your fittings</Link>
+      <Link className="text-link" to="/wishlist">Wishlist</Link>
       <button className="text-link" type="button" onClick={() => void signOut()}><LogOut size={15} /> Sign out</button></div>
     </section>
     <div className="account-content">
@@ -227,6 +232,7 @@ function AccountProfile({ customer }: { customer: Customer }) {
       </section>
       <section className="account-panel address-panel">
         <h2>Delivery addresses <span>{addresses.length}/8</span></h2>
+        {!addresses.length && <p className="account-help">Save an address here to use it at checkout.</p>}
         {addresses.length > 0 && <div className="saved-addresses">{addresses.map(item => <article key={item.id}>
           <div><strong>{item.recipientName}</strong>{item.isDefault && <small className="default-address">Default</small>}<p>{item.addressLine1}{item.addressLine2 ? ', ' + item.addressLine2 : ''}<br />{item.city}, {item.state} {item.pinCode}<br />{item.phone}</p></div>
           <button type="button" className="text-link" disabled={saving} onClick={() => void removeAddress(item.id)}>Remove</button>

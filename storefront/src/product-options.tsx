@@ -16,7 +16,8 @@ export function useProductSize(variant: Variant) {
   function validateSize() {
     if (size) return true
     setSizeError(true)
-    firstSize.current?.focus()
+    firstSize.current?.focus({ preventScroll: true })
+    firstSize.current?.scrollIntoView({ block: 'center' })
     return false
   }
 
@@ -35,8 +36,8 @@ export function ProductOptions({ product, variant, selection, onColor, onSizeGui
 
   return <>
     <fieldset className="swatches product-field">
-      <legend>Color <span>{variant.color}</span></legend>
-      <div className="flex gap-2.5">
+      <legend>Colour <span>{variant.color}</span></legend>
+      <div className="flex flex-wrap gap-2.5">
         {product.variants.map(option => <button type="button" className="swatch" key={option.color}
           title={option.color} aria-label={option.color} aria-pressed={variant.color === option.color}
           onClick={() => onColor(option.color)}><span style={{ backgroundColor: option.hex }} /></button>)}
@@ -46,10 +47,14 @@ export function ProductOptions({ product, variant, selection, onColor, onSizeGui
       <legend>Size</legend>
       {onSizeGuide && <button type="button" className="text-link size-guide-link" onClick={onSizeGuide}>Size guide</button>}
       <div className="flex flex-wrap gap-2">
-        {sizes.map((item, index) => <button key={item} ref={index === 0 ? firstSize : undefined}
+        {sizes.map((item, index) => {
+          const soldOut = !variant.skus.some(sku => sku.size === item && sku.available)
+          return <button key={item} ref={index === 0 ? firstSize : undefined}
           type="button" className="size-button" aria-pressed={size === item}
+          data-sold-out={soldOut || undefined}
           aria-describedby={sizeError ? errorId : undefined}
-          onClick={() => selectSize(item)}>{item}</button>)}
+          onClick={() => selectSize(item)}>{item}{soldOut && <span className="sr-only"> · Out of stock</span>}</button>
+        })}
       </div>
       {sizeError && <p role="alert" className="form-error" id={errorId}>Choose a size to add this piece to your bag.</p>}
     </fieldset>

@@ -102,6 +102,7 @@ function ProductDetails({ product }: { product: Product }) {
             </button>)}
           </div>
           <div className="gallery-main">
+            <WishButton product={product} className="gallery-wish" />
             <button type="button" className="gallery-open"
               onPointerDown={event => {
                 didSwipe.current = false
@@ -123,26 +124,30 @@ function ProductDetails({ product }: { product: Product }) {
           </div>
           <div className="gallery-caption" aria-live="polite">
             <span>{variant.color}</span>
-            <span>{imageIndex + 1} of {variant.images.length}</span>
+            <div className="photo-step">
+              {variant.images.length > 1 && <button className="icon-button" type="button" aria-label="Previous photo" onClick={() => cycleImage(-1)}><ChevronLeft size={17} /></button>}
+              <span>{imageIndex + 1} of {variant.images.length}</span>
+              {variant.images.length > 1 && <button className="icon-button" type="button" aria-label="Next photo" onClick={() => cycleImage(1)}><ChevronRight size={17} /></button>}
+            </div>
           </div>
         </div>
         <div className="product-info">
           <Link className="eyebrow product-category" to={groupUrl}>{groupName}</Link>
           <h1>{product.name}</h1>
-          <p className="product-subtitle">{product.subtitle}</p>
+          {product.subtitle && product.subtitle !== product.name && <p className="product-subtitle">{product.subtitle}</p>}
           <div className="product-price">{money(price)} {sku?.regularPaise!==undefined&&<><del>{money(sku.regularPaise/100)}</del> <small className="boutique-sale">Sale</small></>} <span>Inclusive of taxes</span></div>
-          <p className="product-description">{product.description}</p>
           <ProductOptions product={product} variant={variant} selection={selection}
-            onSizeGuide={() => setDialog('size')} onColor={color => {
+            onSizeGuide={product.sizeGuide || product.sizeChart.length ? () => setDialog('size') : undefined} onColor={color => {
               setActiveImage(0)
               setParams({ color }, { replace: true, preventScrollReset: true })
             }} />
-          {phase1Enabled && <p className="stock-status" role="status">{stockMessage}</p>}
+          {phase1Enabled && <p className="stock-status" data-stock={addDisabled ? 'out' : size ? 'in' : 'choose'} role="status">{stockMessage}</p>}
           <div className="add-row">
             <button type="button" className="button primary" disabled={addDisabled} onClick={add}>Add to Bag</button>
             <WishButton product={product} className="product-wish" />
           </div>
-          <p className="dispatch"><Truck size={17} /> {product.dispatch.split('. ')[0]}</p>
+          {product.dispatch && <p className="dispatch"><Truck size={17} /> {product.dispatch.split('. ')[0]}</p>}
+          <p className="product-description">{product.description}</p>
           <div className="product-accordions">
             <details>
               <summary>Fabric &amp; care <ChevronDown size={17} /></summary>
@@ -160,6 +165,13 @@ function ProductDetails({ product }: { product: Product }) {
           </div>
         </div>
       </div>
+      <div className="sticky-add">
+        <div className="sticky-add-price">
+          <span>{money(price)}</span>
+          {size && <small>{product.sizes.length === 1 ? size : 'Size ' + size}</small>}
+        </div>
+        <button type="button" className="button primary" disabled={addDisabled} onClick={add}>Add to Bag</button>
+      </div>
     </div>
     {!!related.length && <section className="related page-width" aria-labelledby="related-title">
       <div className="section-heading"><h2 id="related-title">You may also like</h2>
@@ -168,13 +180,6 @@ function ProductDetails({ product }: { product: Product }) {
         {related.map(item => <ProductCard product={item} key={item.id} />)}
       </div>
     </section>}
-    <div className="sticky-add">
-      <div className="sticky-add-price">
-        <span>{money(price)}</span>
-        {size && <small>{product.sizes.length === 1 ? size : 'Size ' + size}</small>}
-      </div>
-      <button type="button" className="button primary" disabled={addDisabled} onClick={add}>Add to Bag</button>
-    </div>
     {dialog === 'size' && <SizeGuide product={product} close={() => setDialog(null)} />}
     {dialog === 'gallery' && <Dialog title="Product gallery" close={() => setDialog(null)} className="gallery-dialog">
       <div className={'zoom-stage' + (zoom ? ' zoomed' : '')} tabIndex={zoom ? 0 : undefined} aria-label={zoom ? 'Scrollable zoomed image' : undefined}>
@@ -216,8 +221,8 @@ export function ProductPage() {
     window.addEventListener('focus', read)
     return () => { controller.abort(); window.removeEventListener('focus', read) }
   }, [id, attempt])
-  if (phase1Enabled && id && result?.id !== id) return <p className="page-width stock-status" role="status">Loading this piece…</p>
-  if (phase1Enabled && result?.failed) return <p className="page-width stock-status" role="status">This piece is temporarily unavailable.
+  if (phase1Enabled && id && result?.id !== id) return <p className="page-width account-loading" role="status">Loading this piece…</p>
+  if (phase1Enabled && result?.failed) return <p className="page-width account-loading" role="alert">This piece is temporarily unavailable.
     <button type="button" className="text-link" onClick={() => { setResult(undefined); retry(value => value + 1) }}>Try again</button></p>
   const product = phase1Enabled ? result?.product : products.find(item => item.id === id)
   return product ? <ProductDetails key={product.id} product={product} /> : <NotFound />

@@ -57,7 +57,7 @@ export function CampaignHero() {
     }
   }, [campaign?.image])
 
-  return <section className="campaign" aria-labelledby="home-title">
+  return <section className={campaign || mobile ? "campaign" : "campaign campaign-immersive"} aria-labelledby="home-title">
     <div className="campaign-spread">
       <div className="campaign-words">
         <p className="eyebrow campaign-label">Indian occasionwear</p>
@@ -67,12 +67,14 @@ export function CampaignHero() {
         <div className="campaign-action">
           <p>{editorial?.subtitle || 'Occasionwear in silk, organza and fine embroidery.'}</p>
           <Link className="button primary campaign-button" to={collectionUrl()}>
-            Shop the edit <ArrowUpRight size={16} aria-hidden="true" />
+            Shop all <ArrowUpRight size={16} aria-hidden="true" />
           </Link>
+          <Link className="campaign-secondary text-link" to="/collections?sort=new">New arrivals</Link>
         </div>
       </div>
       <figure className="campaign-plate" ref={media}>
         <picture>
+          {!campaign && !mobile && <source media="(min-width: 701px)" srcSet="/images/motion-md.webp 1320w, /images/motion.webp 1774w" sizes="100vw" />}
           {mobile && <source media="(max-width: 700px)" srcSet={imagePath(mobile.image)} />}
           {!campaign && !mobile && <source media="(max-width: 450px)" srcSet="/images/motion-phone.webp" />}
           <img ref={image} src={imagePath(campaign?.image ?? 'motion-phone-lg')}

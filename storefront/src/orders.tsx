@@ -1,5 +1,7 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Link, useLocation, useNavigate, useParams } from 'react-router-dom'
+import { Check, Copy, PackageOpen, ArrowRight } from 'lucide-react'
+import { Photo, EmptyState } from './ui'
 import { ContactLinks } from './boutique'
 import { CustomerFulfillment } from './fulfillment'
 import type { OrderDetail, OrderSummary, QuoteView } from '../api/orders/contracts'
@@ -101,26 +103,53 @@ export function OrderDetails({ order, staff = false }: { order: OrderDetail | St
   </div>
 }
 
+function OrderHeading({ reference }: { reference: string }) {
+  return <h1 className="order-reference">Order <span>{reference}</span></h1>
+}
+
+function OrderShortcuts({ invoice }: { invoice: boolean }) {
+  function jump(id: string) {
+    // Don't replace the private guest code in the URL fragment.
+    const destination = id === 'invoice-download'
+      ? document.querySelector<HTMLButtonElement>('.order-invoice button')
+      : document.getElementById(id)
+    destination?.focus({ preventScroll: true })
+    destination?.scrollIntoView({ block: 'start' })
+  }
+  return <nav className="order-shortcuts" aria-label="Order actions">
+    <button className="text-link" onClick={() => jump('parcel-updates')}>Delivery &amp; aftercare</button>
+    {invoice && <button className="text-link" onClick={() => jump('invoice-download')}>Invoice</button>}
+  </nav>
+}
+
 function GuestAccess({ submission }: { submission: Submission }) {
   const [message, setMessage] = useState('')
+  async function copy(value: string, success: string) {
+    try {
+      await navigator.clipboard.writeText(value)
+      setMessage(success)
+    } catch {
+      setMessage('Copy the reference and guest access code manually, or bookmark this page.')
+    }
+  }
   if (!submission.guestCode) return <Link className="button secondary" to={'/account/orders/' + submission.order.reference}>View in your orders</Link>
   const link = receiptPath(submission.order.reference, submission.guestCode)
   return <section className="order-access">
-    <h2>Keep your order link</h2>
-    <p>Save this link or keep the reference and access code. Anyone with the code can view your order.</p>
-    <label>Guest access code<input readOnly value={submission.guestCode} onFocus={event => event.currentTarget.select()} /></label>
+    <h2>Track this order</h2>
+    <p>Save your private link or keep the reference and access code together. Anyone with the link can see your order.</p>
     <div className="admin-actions">
-      <button className="button secondary" type="button" onClick={() => {
-        void navigator.clipboard.writeText(location.origin + link)
-          .then(() => setMessage('Order link copied.')).catch(() => setMessage('Select and copy the access code above.'))
-      }}>Copy private order link</button>
+      <button className="button primary" type="button" onClick={() => void copy(location.origin + link, 'Order link copied.')}>
+        <Copy size={16} /> Copy private order link
+      </button>
+      <button className="text-link" type="button" onClick={() => void copy(submission.order.reference, 'Reference copied.')}>Copy reference</button>
     </div>
+    <label>Guest access code<input readOnly value={submission.guestCode} onFocus={event => event.currentTarget.select()} /></label>
     {message && <p role="status">{message}</p>}
   </section>
 }
 
 export function LiveCheckout() {
-  const { customer, bag, accountLoading, openOverlay, reloadBag } = useShop()
+  const { customer, bag, accountLoading, openOverlay, overlay, reloadBag } = useShop()
   const navigate = useNavigate()
   const [enabled, setEnabled] = useState<boolean>()
   const [codEnabled, setCodEnabled] = useState(false)
@@ -133,6 +162,10 @@ export function LiveCheckout() {
   const resolvedService = service?.pin === pin ? service : undefined
   const offersCod = codEnabled && (resolvedService?.cod ?? true)
   const [quote, setQuote] = useState<QuoteView>()
+  useEffect(() => {
+    if (overlay === 'bag') setQuote(undefined)
+  }, [overlay])
+  const summaryHeading = useRef<HTMLHeadingElement>(null)
   const [received, setReceived] = useState<Submission>()
   const [recover, setRecover] = useState(pendingQuote)
   const [canRetry,setCanRetry] = useState(false)
@@ -141,6 +174,10 @@ export function LiveCheckout() {
   const [busy, setBusy] = useState(false)
   const [expired, setExpired] = useState(false)
   const [problem, setProblem] = useState('')
+  const alert = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    if (problem && !busy) alert.current?.focus()
+  }, [problem, busy])
   const [addressError, setAddressError] = useState('')
   useEffect(() => {
     const controller = new AbortController()
@@ -169,6 +206,8 @@ export function LiveCheckout() {
   }, [pin])
   useEffect(() => {
     if (!quote) return
+    summaryHeading.current?.focus({ preventScroll: true })
+    summaryHeading.current?.closest('section')?.scrollIntoView({ block: 'start' })
     const remaining = new Date(quote.expiresAt).getTime() - Date.now()
     setExpired(remaining <= 0)
     const timer = window.setTimeout(() => setExpired(true), Math.max(0, remaining))
@@ -302,8 +341,8 @@ export function LiveCheckout() {
     <h1>Thank you.</h1>
     <p>Order reference <strong>{received.order.reference}</strong></p>
     <p>{received.order.status === 'pending_confirmation' ? 'The atelier can confirm your order while the stock is held.' : statusLabel[received.order.status]} No payment was collected at checkout.</p>
-    <OrderDetails order={received.order} />
     <GuestAccess submission={received} />
+    <OrderDetails order={received.order} />
     <div className="flex flex-wrap gap-x-4 gap-y-2"><ContactLinks /></div>
   </div>
   if (accountLoading || enabled === undefined) return <p className="account-loading" role="status">Opening checkout…</p>
@@ -314,48 +353,70 @@ export function LiveCheckout() {
   </div>
 
   return <div className="checkout-page page-width">
-    <section className="page-intro narrow"><h1>Checkout</h1>
-      {customer ? <p>Shopping as {customer.email}</p> : <p>Check out as a guest or <Link className="text-link" to="/account/login">sign in</Link>.</p>}
+    <section className="page-intro narrow">
+      <p className="eyebrow">{customer ? 'Your account' : 'Guest checkout'}</p>
+      <h1>Checkout</h1>
+      {customer ? <p>Shopping as {customer.email}</p> : <p>No account needed. <Link className="text-link" to="/account/login">Sign in</Link> for saved addresses.</p>}
     </section>
-    {problem && <p className="order-notice" role="alert">{problem}</p>}
+    {problem && <p className="order-notice" ref={alert} tabIndex={-1} role="alert">{problem}</p>}
     {!bag.length && !quote ? <div className="empty-state narrow"><h2>Your bag is empty</h2>
       <Link className="button primary" to="/collections">Continue shopping</Link></div> : <div className="checkout-layout grid lg:grid-cols-2">
       <form className="checkout-form" onSubmit={review} onChange={() => { if (quote) setQuote(undefined) }}>
-        <h2>Delivery details</h2>
-        {addressError && <p role="status">{addressError}</p>}
-        {!customer && <label>Email address<input name="email" type="email" autoComplete="email" maxLength={254} required /></label>}
-        {!!addresses.length && <label>Delivery address<select value={selected} onChange={event => setSelected(event.target.value)}>
-          {addresses.map(item => <option key={item.id} value={item.id}>{item.addressLine1}, {item.city}{item.isDefault ? ' (default)' : ''}</option>)}
-          <option value="">Use a different address</option>
-        </select></label>}
-        {selected ? <AddressText address={addresses.find(item => item.id === selected)!} /> : <>
-          <label>Recipient<input name="recipientName" minLength={2} maxLength={100} autoComplete="shipping name" defaultValue={customer?.fullName} required /></label>
-          <label>Delivery phone<input name="phone" type="tel" minLength={8} maxLength={24} autoComplete="shipping tel" defaultValue={customer?.phone} required /></label>
-          <label>Address line 1<input name="addressLine1" minLength={3} maxLength={200} autoComplete="shipping address-line1" required /></label>
-          <label>Address line 2 <small>Optional</small><input name="addressLine2" maxLength={200} autoComplete="shipping address-line2" /></label>
-          <div className="address-grid">
-            <label>City<input name="city" minLength={2} maxLength={100} autoComplete="shipping address-level2" required /></label>
-            <label>State or union territory<input name="state" minLength={2} maxLength={100} autoComplete="shipping address-level1" required /></label>
+        {!customer && <fieldset className="checkout-section">
+          <legend>Contact</legend>
+          <div className="checkout-fields">
+            <label>Email address<input name="email" type="email" autoComplete="email" maxLength={254} required /></label>
           </div>
-          <label>PIN code<input name="pinCode" value={typedPin} onChange={event => setTypedPin(event.target.value)} maxLength={6} inputMode="numeric" pattern="[1-9][0-9]{5}" autoComplete="shipping postal-code" required /></label>
-          <p>Delivery within India</p>
-        </>}
-        {resolvedService?.region && <p role="status">Delivery region · {resolvedService.region.name}</p>}
-        {resolvedService && !resolvedService.serviceable && <p className="order-notice" role="status">Delivery is unavailable for this PIN code.</p>}
-        <label>Promotion code <small>Optional</small><input name="coupon" maxLength={32} autoComplete="off" /></label>
-        <label>Payment method{offersCod ? <select value={paymentMethod} disabled={busy} onChange={event => {
-          setPaymentMethod(event.target.value === 'cod' ? 'cod' : 'manual')
-        }}><option value="manual">Arrange with the atelier</option><option value="cod">Cash on delivery</option></select>
-          : <span>Arrange with the atelier</span>}</label>
-        <button className="button secondary" type="submit" disabled={busy}>{quote ? 'Refresh quote' : 'Review order'}</button>
+        </fieldset>}
+        <fieldset className="checkout-section">
+          <legend>Delivery details</legend>
+          <div className="checkout-fields">
+            {addressError && <p role="status">{addressError}</p>}
+            {!!addresses.length && <label>Delivery address<select value={selected} onChange={event => setSelected(event.target.value)}>
+              {addresses.map(item => <option key={item.id} value={item.id}>{item.addressLine1}, {item.city}{item.isDefault ? ' (default)' : ''}</option>)}
+              <option value="">Use a different address</option>
+            </select></label>}
+            {selected ? <AddressText address={addresses.find(item => item.id === selected)!} /> : <>
+              <div className="address-grid">
+                <label>Recipient<input name="recipientName" minLength={2} maxLength={100} autoComplete="shipping name" defaultValue={customer?.fullName} required /></label>
+                <label>Delivery phone<input name="phone" type="tel" minLength={8} maxLength={24} autoComplete="shipping tel" defaultValue={customer?.phone} required /></label>
+              </div>
+              <label>Address line 1<input name="addressLine1" minLength={3} maxLength={200} autoComplete="shipping address-line1" required /></label>
+              <label>Address line 2 <small>Optional</small><input name="addressLine2" maxLength={200} autoComplete="shipping address-line2" /></label>
+              <div className="address-grid">
+                <label>City<input name="city" minLength={2} maxLength={100} autoComplete="shipping address-level2" required /></label>
+                <label>State or union territory<input name="state" minLength={2} maxLength={100} autoComplete="shipping address-level1" required /></label>
+              </div>
+              <label>PIN code<input name="pinCode" value={typedPin} onChange={event => setTypedPin(event.target.value)} maxLength={6} inputMode="numeric" pattern="[1-9][0-9]{5}" autoComplete="shipping postal-code" required /></label>
+            </>}
+            {resolvedService?.region && <p role="status">Delivery region · {resolvedService.region.name}</p>}
+            {resolvedService && !resolvedService.serviceable && <p className="order-notice" role="status">Delivery is unavailable for this PIN code.</p>}
+          </div>
+        </fieldset>
+        <fieldset className="checkout-section">
+          <legend>Payment</legend>
+          <div className="checkout-fields">
+            <label>Payment method{offersCod ? <select value={paymentMethod} disabled={busy} onChange={event => {
+              setPaymentMethod(event.target.value === 'cod' ? 'cod' : 'manual')
+            }}><option value="manual">Arrange with the atelier</option><option value="cod">Cash on delivery</option></select>
+              : <span className="checkout-payment-value">Arrange with the atelier</span>}</label>
+            <p className="account-help">{offersCod && paymentMethod === 'cod' ? 'Pay when your parcel arrives.' : 'Arrange payment directly with the atelier.'} You won’t be charged at checkout.</p>
+            <details className="checkout-promotion">
+              <summary>Add a promotion code</summary>
+              <label>Promotion code<input name="coupon" maxLength={32} autoComplete="off" /></label>
+            </details>
+          </div>
+        </fieldset>
+        <button className="button primary" type="submit" disabled={busy}>{busy && !quote ? 'Checking your bag…' : quote ? 'Refresh quote' : 'Review order'} <ArrowRight size={17} /></button>
       </form>
       <section className="checkout-summary" aria-labelledby="phase4-summary">
-        <div className="summary-heading"><h2 id="phase4-summary">Order summary</h2>
+        <div className="summary-heading"><h2 id="phase4-summary" ref={summaryHeading} tabIndex={-1}>Order summary</h2>
           <button className="text-link" type="button" disabled={busy} onClick={() => openOverlay('bag')}>Edit bag</button></div>
         {quote ? <>
+          <div className="review-address"><strong>Deliver to</strong><AddressText address={quote.snapshot.address} /></div>
           <OrderLines snapshot={quote.snapshot} />
           <OrderAmounts totals={quote.snapshot.totals} />
-          <p className="checkout-demo-note">Payment method: {paymentMethodLabel[quote.snapshot.paymentMethod ?? 'manual']}</p>
+          <p className="checkout-demo-note">{paymentMethodLabel[quote.snapshot.paymentMethod ?? 'manual']}</p>
           {expired ? <p className="order-notice" role="status">Your quote expired. Refresh it to review current prices and stock.</p>
             : <p className="checkout-demo-note">Quote valid until {dateLabel(quote.expiresAt)}. Stock is held after you send the request.</p>}
           <button className="button primary" type="button" disabled={busy || expired} onClick={() => void place(quote.id)}>
@@ -364,9 +425,11 @@ export function LiveCheckout() {
           <p className="checkout-demo-note">The atelier must confirm your order. No payment is collected here.</p>
         </> : <>
           <ul className="order-lines">{bag.map(line => <li key={line.skuId}>
+            {line.image && <Photo name={line.image} alt="" thumbnail />}
             <div><strong>{line.productName}</strong><small>{line.color} · {line.size} · Qty {line.quantity}</small></div>
             <span>{inr((line.pricePaise ?? 0) * line.quantity)}</span>
           </li>)}</ul>
+          <dl className="totals"><div className="total"><dt>Pieces subtotal</dt><dd>{inr(bag.reduce((sum, item) => sum + (item.pricePaise ?? 0) * item.quantity, 0))}</dd></div></dl>
           <p>Review your order to confirm current prices, delivery and tax.</p>
         </>}
       </section>
@@ -403,11 +466,12 @@ export function CustomerOrders() {
     finally { setLoadingMore(false) }
   }
   return <div className="page-width order-page narrow">
-    <h1>{reference ? 'Order ' + reference : 'Your orders'}</h1>
+    <p className="eyebrow">Client account</p>
+    {reference ? <OrderHeading reference={reference} /> : <h1>Your orders</h1>}
     {reference ? <Link className="text-link" to="/account/orders">All orders</Link> : <Link className="text-link" to="/account">Back to account</Link>}
     {accountLoading ? <p role="status">Opening your orders…</p> : !customer ? <p><Link to="/account/login" className="text-link">Sign in</Link> to see orders linked to your account.</p> : <>
       {problem && <p className="order-notice" role="alert">{problem}</p>}
-      {order && <><OrderDetails order={order} />
+      {order && <><OrderShortcuts invoice={!!order.invoiceNumber} /><OrderDetails order={order} />
         <CustomerFulfillment reference={order.reference} onChange={async () => {
           setOrder(await phase1Request<OrderDetail>('/customer/orders/' + order.reference))
         }} />
@@ -415,7 +479,7 @@ export function CustomerOrders() {
       {page && (page.items.length ? <ul className="order-list">{page.items.map(item => <li key={item.reference}>
         <Link to={'/account/orders/' + item.reference}><strong>{item.reference}</strong><span>{statusLabel[item.status]} · {inr(item.totals.totalPaise)}</span></Link>
         <small>{dateLabel(item.createdAt)} · Payment {paymentLabel[item.paymentState]}</small>
-      </li>)}</ul> : <p>Orders placed while signed in will appear here.</p>)}
+      </li>)}</ul> : <EmptyState icon={<PackageOpen />} title="No orders yet" description="Orders placed while signed in will appear here." />)}
       {page?.next && <button className="button secondary" type="button" disabled={loadingMore} onClick={() => void more(page.next!)}>Load more orders</button>}
       {!page && !order && !problem && <p role="status">Loading your orders…</p>}
     </>}
@@ -454,24 +518,27 @@ export function GuestOrder() {
     finally { setBusy(false) }
   }
   return <div className="page-width order-page narrow">
-    <h1>{order ? 'Order ' + order.reference : 'Find a guest order'}</h1>
+    {order && state?.orderReceived ? <p className="receipt-mark eyebrow" role="status"><Check size={19} /> Order request received.</p> : <p className="eyebrow">Guest orders</p>}
+    {order ? <OrderHeading reference={order.reference} /> : <h1>Find a guest order</h1>}
     {order ? <>
-      {state?.orderReceived && <p className="eyebrow" role="status">Order request received.</p>}
+      {state?.orderReceived && order.status === 'pending_confirmation' && <p>The atelier still needs to confirm your order. No payment was taken at checkout.</p>}
+      {hash && <OrderShortcuts invoice={!!order.invoiceNumber} />}
+      {hash && <GuestAccess submission={{ order, guestCode: hash.slice(1) }} />}
       <OrderDetails order={order} />
       {hash && <CustomerFulfillment reference={order.reference} code={hash.slice(1)} onChange={async () => {
         setOrder(await phase1Request<OrderDetail>('/orders/guest', jsonPost({ reference: order.reference, code: hash.slice(1) })))
       }} />}
       {hash && order.invoiceNumber && <InvoiceDownload number={order.invoiceNumber} sample={order.invoiceSample} path="/orders/guest/invoice"
         init={jsonPost({ reference: order.reference, code: hash.slice(1) })} />}
-      {hash && <GuestAccess submission={{ order, guestCode: hash.slice(1) }} />}
     </> : <>
       <p>Enter the reference and private access code shown when you placed your order.</p>
-      <form className="account-form" onSubmit={lookup}>
+      <form className="account-form order-lookup" onSubmit={lookup}>
         <label>Order reference<input name="reference" defaultValue={fromLink} autoComplete="off" required maxLength={19} /></label>
         <label>Private access code<input name="code" type="password" autoComplete="off" required minLength={43} maxLength={43} /></label>
         {problem && <p className="order-notice" role="alert">{problem}</p>}
         <button className="button primary" disabled={busy} type="submit">{busy ? 'Opening order…' : 'Find order'}</button>
       </form>
     </>}
+    <Link className="text-link" to="/contact">Need help? Contact the atelier</Link>
   </div>
 }
