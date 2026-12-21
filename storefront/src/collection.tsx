@@ -214,7 +214,7 @@ export function Collection() {
           {Array.from({length:8},(_,i)=><div key={i} className="listing-placeholder"><div className="product-card-media" /></div>)}
         </div> : failed && !page ? <p role="alert">We couldn’t load these pieces. <button className="text-link" onClick={retry}>Try again</button></p>
         : filtered.length ? <div className={'product-grid listing-grid' + (filtered.length < 3 ? ' listing-grid-curated' : '')}>
-          {filtered.map(({ product, qualifying, minPrice }, index) => <ProductCard key={product.id} product={product} colors={displayColors} eligible={qualifying.map(sku => sku.color)} price={minPrice / 100} eager={index === 0} />)}
+          {filtered.map(({ product, qualifying }, index) => <ProductCard key={product.id + history.search} product={product} colors={displayColors} eligible={qualifying} eager={index === 0} />)}
         </div> : <div className="empty-state">
           <h2>No pieces found</h2>
           <p>{activeFilters ? 'Try a different combination of filters.' : query ? 'Try a different search or browse all products.' : 'Check back for new arrivals.'}</p>

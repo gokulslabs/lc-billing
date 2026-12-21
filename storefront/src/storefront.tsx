@@ -11,11 +11,12 @@ import { phase1Enabled } from './phase1-api'
 
 function useNavigation() {
   const { collections } = useCatalog()
-  return [
+  const links: { name: string; to: string; image?: string }[] = [
     { name: 'New arrivals', to: collectionUrl() + '?sort=new' },
     { name: 'Shop all', to: collectionUrl() },
-    ...collections.filter(item => item.id !== 'shop-all').map(item => ({ name: item.name, to: collectionUrl(item.id) })),
+    ...collections.filter(item => item.id !== 'shop-all').map(item => ({ name: item.name, to: collectionUrl(item.id), image: item.detail?.image })),
   ]
+  return links
 }
 
 export function Header() {
@@ -52,7 +53,10 @@ export function Header() {
           <button type="button" aria-expanded={groupsOpen} onClick={() => setGroupsOpen(!groupsOpen)}>Collections <ChevronDown size={14} /></button>
           {groupsOpen && <div className="nav-options">
             {navigation.slice(2).map(item => <Link key={item.to} to={item.to} onClick={() => setGroupsOpen(false)}
-              aria-current={pathname === item.to ? 'page' : undefined}>{item.name}<ArrowUpRight size={15} /></Link>)}
+              aria-current={pathname === item.to ? 'page' : undefined}>
+                {item.image && <Photo name={item.image} alt="" thumbnail />}
+                <span>{item.name}</span><ArrowUpRight size={15} aria-hidden="true" />
+              </Link>)}
           </div>}
         </div>}
         <Link to={navigation[0].to} aria-current={newArrivals ? 'page' : undefined}>{navigation[0].name}</Link>
@@ -177,7 +181,10 @@ function MenuDrawer() {
   return <Dialog title="Menu" close={close} drawer className="menu-drawer">
     <div className="dialog-scroll menu-content">
       <nav aria-label="Mobile navigation" className="menu-links">
-        {navigation.map(item => <Link key={item.name} to={item.to} onClick={close}>{item.name}<ArrowUpRight size={19} aria-hidden="true" /></Link>)}
+        {navigation.map(item => <Link key={item.to} to={item.to} onClick={close}>
+          {item.image && <Photo name={item.image} alt="" thumbnail />}
+          <span>{item.name}</span><ArrowUpRight size={19} aria-hidden="true" />
+        </Link>)}
       </nav>
       <nav aria-label="The house and client care" className="menu-utility">
         {phase1Enabled && <Link to="/orders/guest" onClick={close}>Track guest order</Link>}

@@ -8,6 +8,29 @@ async function fits(page: Page) {
 for (const width of [320, 1440]) {
   test.describe('Client journey at ' + width + 'px', () => {
     test.use({ viewport: { width, height: width === 320 ? 640 : 960 } })
+    test('browse by garment and preview a colour before quick shop', async ({ page }) => {
+      await page.goto('/')
+      await expect(page.locator('.edit-look[href="/collections/sarees"] img')).toHaveAttribute('src', /silk-drape/)
+      await page.getByRole('button', { name: width === 320 ? 'Open menu' : 'Collections', exact: true }).click()
+      const menu = page.locator(width === 320 ? '.menu-links' : '.nav-options')
+      const sarees = menu.getByRole('link', { name: 'Sarees' })
+      await expect(sarees.locator('img')).toHaveAttribute('src', /wine-detail/)
+      await expect(menu.getByRole('link', { name: 'Bespoke' })).toBeInViewport()
+      expect(await menu.evaluate(el => el.scrollWidth - el.clientWidth)).toBeLessThanOrEqual(0)
+      await sarees.click()
+      const card = page.locator('.product-card').filter({ hasText: 'Gulabi Organza Saree' })
+      const swatch = card.getByRole('button', { name: 'Lavender' })
+      await swatch.click()
+      await expect(swatch).toHaveAttribute('aria-pressed', 'true')
+      await expect(page).toHaveURL(/collections\/sarees$/)
+      await expect(card.locator('.product-card-media img').first()).toHaveAttribute('src', /lavender/)
+      await expect(card.locator('h3 a')).toHaveAttribute('href', /color=Lavender/)
+      await fits(page)
+      await card.getByRole('button', { name: /Quick shop/ }).click()
+      await expect(page.locator('.quick-shop-body img').first()).toHaveAttribute('alt', /Lavender/)
+      await fits(page)
+    })
+
     test('catalogue loading, failure, retry, filters and empty search', async ({ page }) => {
       let release!: () => void
       const pending = new Promise<void>(resolve => { release = resolve })

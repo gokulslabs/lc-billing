@@ -65,7 +65,7 @@ export function CampaignHero() {
           {editorial?.headline || <>Silk in{' '}<br /><em>Motion.</em></>}
         </h1>
         <div className="campaign-action">
-          <p>{editorial?.subtitle || 'Occasionwear in silk, organza and fine embroidery.'}</p>
+          <p>{editorial?.subtitle || 'Silk, organza and fine embroidery for weddings and celebrations.'}</p>
           <Link className="button primary campaign-button" to={collectionUrl()}>
             Shop all <ArrowUpRight size={16} aria-hidden="true" />
           </Link>

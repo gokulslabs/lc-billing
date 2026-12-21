@@ -45,15 +45,21 @@ export function WishButton({ product, className = '' }: { product: Product; clas
   </button>
 }
 
-export function ProductCard({ product, colors = [], eligible, price = product.price, eager = false }: {
-  product: Product; colors?: string[]; eligible?: string[]; price?: number; eager?: boolean
+export function ProductCard({ product, colors = [], eligible, eager = false }: {
+  product: Product; colors?: string[]; eligible?: Variant['skus']; eager?: boolean
 }) {
   const [quickShop, setQuickShop] = useState(false)
   const [showAlternate, setShowAlternate] = useState(false)
   const [loadedAlternate, setLoadedAlternate] = useState<string>()
-  const variants = eligible ? product.variants.filter(item => eligible.includes(item.color)) : product.variants
-  const variant = variants.find(item => colors.includes(item.color)) ?? variants[0] ?? product.variants[0]
-  const stock = product.variants.flatMap(item => item.skus)
+  const [picked, setPicked] = useState<string>()
+  const matches = eligible ?? product.variants.flatMap(item => item.skus)
+  const variants = product.variants.filter(item => matches.some(sku => sku.color === item.color))
+  const selected = variants.find(item => item.color === picked)
+  const variant = selected ?? variants.find(item => colors.includes(item.color))
+    ?? variants.find(item => matches.some(sku => sku.color === item.color && sku.available)) ?? variants[0] ?? product.variants[0]
+  // Keep listing prices comparable until the shopper previews a specific colour.
+  const stock = selected ? matches.filter(sku => sku.color === selected.color) : matches
+  const pricePaise = Math.min(...stock.map(sku => sku.pricePaise))
   const soldOut = !stock.some(item => item.available)
   const href = productUrl(product.id, variant.color)
   const detail = variant.images.find((name, index) => index > 0 &&
@@ -77,11 +83,16 @@ export function ProductCard({ product, colors = [], eligible, price = product.pr
       <h3><Link to={href}>{product.name}</Link></h3>
       {product.subtitle && product.subtitle !== product.name && <p>{product.subtitle}</p>}
       <div className="product-card-meta">
-        <span className="product-card-price">{stock.some(item => item.pricePaise > price * 100) && 'From '}{money(price)} {variant.skus.some(sku=>sku.regularPaise!==undefined)&&<small className="boutique-sale">Sale</small>}</span>
-        {product.variants.length > 1 && <div className="product-card-swatches">
-          {product.variants.map(item => <Link key={item.color} to={productUrl(product.id, item.color)}
-            className="mini-swatch" title={item.color} aria-label={'View ' + product.name + ' in ' + item.color}
-            style={{ backgroundColor: item.hex }} />)}
+        <span className="product-card-price" aria-live="polite">
+          {stock.some(item => item.pricePaise > pricePaise) && 'From '}{money(pricePaise / 100)}
+          {stock.some(sku => sku.pricePaise === pricePaise && sku.regularPaise !== undefined) && <small className="boutique-sale">Sale</small>}
+        </span>
+        {variants.length > 1 && <div className="product-card-swatches" role="group" aria-label="Preview colour">
+          {variants.map(item => <button key={item.color} type="button" className="mini-swatch"
+            title={item.color} aria-label={item.color} aria-pressed={item.color === variant.color}
+            onClick={() => { setPicked(item.color); setShowAlternate(false) }}>
+            <span style={{ backgroundColor: item.hex }} />
+          </button>)}
         </div>}
       </div>
       {soldOut ? <Link className="quick-shop-trigger" to={href}>View details</Link> : <button className="quick-shop-trigger" type="button" onClick={() => setQuickShop(true)}

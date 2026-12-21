@@ -28,11 +28,11 @@ function CollectionEditorial() {
     return () => observer.disconnect()
   }, [hasChoices])
 
-  const fallback: Record<string, { image: string; alt: string }> = {
-    sarees: { image: 'silk-drape', alt: 'Campaign portrait of a model wearing a black cherry silk saree' },
-    lehengas: { image: 'silk-cut', alt: 'Campaign portrait of a model wearing a sage lehenga' },
-    suits: { image: 'silk-plum', alt: 'Campaign portrait of a model wearing a plum Anarkali' },
-    bespoke: { image: 'silk-fitting', alt: 'Campaign portrait of an ivory lehenga in a stone atelier' },
+  const portraits: Record<string, { image: string; alt: string; detail: string }> = {
+    sarees: { image: 'silk-drape', detail: 'wine-detail', alt: 'Campaign portrait of a model wearing a black cherry silk saree' },
+    lehengas: { image: 'silk-cut', detail: 'sage-detail', alt: 'Campaign portrait of a model wearing a sage lehenga' },
+    suits: { image: 'silk-plum', detail: 'plum-detail', alt: 'Campaign portrait of a model wearing a plum Anarkali' },
+    bespoke: { image: 'silk-fitting', detail: 'mulberry-detail', alt: 'Campaign portrait of an ivory lehenga in a stone atelier' },
   }
 
   if (!hasChoices && status !== 'loading') return null
@@ -45,17 +45,19 @@ function CollectionEditorial() {
       {choices.slice(0, 4).map(choice => {
         const piece = products.find(product => product.collection === choice.id)
         const cover = piece?.variants[0]
-        const photo = choice.detail
+        // The built-in fabric studies stay in navigation and the collection header.
+        const portrait = portraits[choice.id]
+        const photo = choice.detail && choice.detail.image !== portrait?.detail
           ? { image: choice.detail.image, alt: choice.detail.caption }
-          : fallback[choice.id] ?? (cover?.images[0]
+          : portrait ?? (cover?.images[0]
             ? { image: cover.images[0], alt: cover.alt[0] || piece?.name || choice.name }
-            : fallback.bespoke)
+            : portraits.bespoke)
         return <Link to={collectionUrl(choice.id)} key={choice.id} className="edit-look">
           <figure>
             <div className="edit-look-media">
               <Photo name={photo.image} alt={photo.alt} responsive="(max-width: 700px) 48vw, 25vw" />
             </div>
-            <figcaption>{choice.name}<ArrowUpRight size={18} aria-hidden="true" /></figcaption>
+            <figcaption><span>{choice.name}</span><ArrowUpRight size={18} aria-hidden="true" /></figcaption>
           </figure>
         </Link>
       })}
