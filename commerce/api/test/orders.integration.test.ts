@@ -13,6 +13,8 @@ import { connect } from '../db/index.js'
 import { seedFullCatalogue } from '../db/seed-full.js'
 import { stockBalances, stockLocations } from '../inventory/schema.js'
 import { orderEvents, orders, quotes } from '../orders/schema.js'
+import { cartReminders } from '../orders/schema.js'
+import { deliverCartReminder } from '../orders/cart-mail.js'
 import { expireOrders, transition } from '../orders/service.js'
 import type { OrderDetail, QuoteView } from '../orders/contracts.js'
 
@@ -76,7 +78,7 @@ beforeAll(async () => {
 })
 beforeEach(async () => {
   clientSequence++
-  await db.execute(sql`truncate catalog_bulk_batches, operations_audit, bespoke_fittings, shop_settings, promotions, fulfillment_events, aftercare_stock, aftercare_cases, shipment_stock, order_shipments, payment_entries, order_invoices, order_events, order_stock, customer_orders, checkout_quotes, customer_wishlist, guest_wishlist,
+  await db.execute(sql`truncate catalog_bulk_batches, operations_audit, bespoke_fittings, shop_settings, promotions, fulfillment_events, aftercare_stock, aftercare_cases, shipment_stock, order_shipments, payment_entries, order_invoices, order_events, order_stock, customer_orders, cart_reminders, checkout_quotes, customer_wishlist, guest_wishlist,
     shop_cart_lines, shop_carts, customer_addresses, customer_sessions, guest_shopping_sessions, customer_users,
     catalog_audit, media_assets, categories, stock_movements, stock_balances, stock_locations, staff_challenges, staff_factors, staff_sessions, staff_users, skus, products, collections`)
   await seedFullCatalogue(db)
@@ -96,6 +98,30 @@ beforeEach(async () => {
   }
 }, 25000)
 afterAll(async () => { await app.close(); await pool.end() })
+
+it('sends one opted-in cart reminder and cancels it when checkout completes or consent is removed', async () => {
+  const shopper = await guest()
+  await quote(shopper, { ...quoteBody, cartReminder: true })
+  expect(await db.select().from(cartReminders)).toHaveLength(1)
+  await pool.query("update cart_reminders set due_at = now() - interval '1 minute'")
+  const sent: string[] = []
+  const sendMail = async (email: string, _subject: string, body: string) => { sent.push(email); expect(body).toContain('/checkout') }
+  expect(await deliverCartReminder(pool, origin, sendMail)).toBe(true)
+  expect(await deliverCartReminder(pool, origin, sendMail)).toBe(false)
+  expect(sent).toEqual(['guest@example.test'])
+  await quote(shopper, { ...quoteBody, cartReminder: true })
+  expect((await db.select().from(cartReminders))[0].sentAt).not.toBeNull()
+
+  const optedOut = await guest()
+  await quote(optedOut, { ...quoteBody, cartReminder: true })
+  await quote(optedOut, quoteBody)
+  expect(await db.select().from(cartReminders)).toHaveLength(1)
+
+  const ordered = await guest()
+  const priced = await quote(ordered, { ...quoteBody, cartReminder: true })
+  expect((await place(ordered, priced.id)).statusCode).toBe(201)
+  expect(await db.select().from(cartReminders)).toHaveLength(1)
+})
 
 it('revalidates last-unit contention across guests and permits only one order', async () => {
   await db.update(stockBalances).set({ onHand: 1 }).where(balanceWhere())

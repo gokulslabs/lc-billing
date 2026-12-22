@@ -21,7 +21,7 @@ export const destination = z.union([
   z.strictObject({ addressId: uuid }),
   z.strictObject({ address: deliveryAddress }),
 ])
-export const quoteInput = z.strictObject({ destination, email: z.email().max(254).optional(), paymentMethod: paymentMethod.optional(), code: z.string().regex(/^[A-Z0-9][A-Z0-9-]{2,31}$/).optional() })
+export const quoteInput = z.strictObject({ destination, email: z.email().max(254).optional(), paymentMethod: paymentMethod.optional(), code: z.string().regex(/^[A-Z0-9][A-Z0-9-]{2,31}$/).optional(), cartReminder: z.boolean().optional() })
 const paise = z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER)
 const line = z.object({
   skuId: uuid, code: z.string(), slug: z.string(), collection: z.string().optional(), name: z.string(), color: z.string(),

@@ -12,7 +12,7 @@ import { currentSettings } from '../operations/settings.js'
 import type { Settings } from '../operations/contracts.js'
 import { financeForOrders } from '../finance/service.js'
 import { guestLookup, guestReceiptCode, verifyGuestReceipt } from './guest.js'
-import { orders, quotes, type Status } from './schema.js'
+import { cartReminders, orders, quotes, type Status } from './schema.js'
 import { createOrder, detail, expireOrders, lockOrderWrites, newest, readOrderDetail, readSnapshot, stockPlan, summary, transition } from './service.js'
 
 const submit = z.strictObject({ quoteId: uuid })
@@ -75,6 +75,15 @@ export function orderRoutes(app: FastifyInstance, db: Database, config: Config,
       const [created] = await tx.insert(quotes).values({
         cartId: cart.id, destination, snapshot, expiresAt: new Date(Date.now() + rules.quoteSeconds * 1000),
       }).returning()
+      if (request.body.cartReminder === true) {
+        await tx.insert(cartReminders).values({ cartId: cart.id, email: snapshot.email,
+          dueAt: new Date(Date.now() + 4 * 60 * 60 * 1000) })
+          .onConflictDoUpdate({ target: cartReminders.cartId, set: {
+            email: snapshot.email, dueAt: new Date(Date.now() + 4 * 60 * 60 * 1000), createdAt: new Date(), attempts: 0,
+          }, setWhere: isNull(cartReminders.sentAt) })
+      } else {
+        await tx.delete(cartReminders).where(and(eq(cartReminders.cartId, cart.id), isNull(cartReminders.sentAt)))
+      }
       return { id: created.id, snapshot, expiresAt: created.expiresAt.toISOString() }
     })
     return reply.code(201).send(quote)
@@ -138,6 +147,7 @@ export function orderRoutes(app: FastifyInstance, db: Database, config: Config,
       }
       if (quote.expiresAt.getTime() <= Date.now()) throw new HttpError(409, 'QUOTE_EXPIRED', 'This quote expired. Review an updated quote.')
       const order = await createOrder(tx, quote, owner, snapshot, allocation, rules.reservationSeconds)
+      await tx.delete(cartReminders).where(eq(cartReminders.cartId, cart.id))
       return { replay: false, order: await detail(tx, order), guestCode: owner.customerId ? null : guestCode(order.reference) }
     })
     return reply.code(result.replay ? 200 : 201).send({ order: result.order, guestCode: result.guestCode })

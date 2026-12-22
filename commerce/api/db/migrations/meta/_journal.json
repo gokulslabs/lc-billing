@@ -92,6 +92,13 @@
       "when": 1797569240642,
       "tag": "0012_bulk_onboarding",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1797900000000,
+      "tag": "0013_cart_reminders",
+      "breakpoints": true
     }
   ]
 }

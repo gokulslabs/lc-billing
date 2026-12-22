@@ -1,4 +1,5 @@
 import { startOrderMail } from './orders/mail.js'
+import { startCartMail } from './orders/cart-mail.js'
 import { gmailRecovery } from './customer/gmail.js'
 import { createApp } from './app.js'
 import { pilotUrl } from './billing/database.js'
@@ -29,8 +30,10 @@ const recovery = hosted ? await gmailRecovery(process.env.LC_GMAIL_APP_PASSWORD)
 const app = await createApp(db, config, recovery, verify)
 pool.on('error', () => app.log.error('Idle PostgreSQL connection failed'))
 let stopMail: (() => Promise<void>) | undefined
+let stopCartMail: (() => Promise<void>) | undefined
 app.addHook('onClose', async () => {
   await stopMail?.()
+  await stopCartMail?.()
   await pool.end()
 })
 for (const signal of ['SIGTERM', 'SIGINT'] as const) {
@@ -45,7 +48,10 @@ for (const signal of ['SIGTERM', 'SIGINT'] as const) {
 try {
   await pool.query('select 1 from commerce.reconciliation limit 0')
   await app.listen({ host: '127.0.0.1', port: config.PORT })
-  if (recovery) stopMail = startOrderMail(pool, config.PUBLIC_ORIGIN, recovery.sendOrder)
+  if (recovery) {
+    stopMail = startOrderMail(pool, config.PUBLIC_ORIGIN, recovery.sendOrder)
+    stopCartMail = startCartMail(pool, config.PUBLIC_ORIGIN, recovery.sendOrder)
+  }
 } catch (error) {
   app.log.error({ kind: error instanceof Error ? error.name : 'UnknownError' }, 'API startup failed')
   await app.close()

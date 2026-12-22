@@ -6,6 +6,7 @@ const target = mail ? 'pilot/011_order_mail.sql' : 'pilot/010_listing.sql'
 const files = []
 for await (const file of migrationFiles()) {
   if (!/^[a-z0-9_/]+\.sql$/.test(file.key)) throw Error('Unexpected migration name')
+  if (file.key === 'api/db/migrations/0013_cart_reminders.sql') continue
   files.push(file)
   if (file.key === target) break
 }

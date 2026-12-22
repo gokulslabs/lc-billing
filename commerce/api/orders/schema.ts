@@ -2,6 +2,7 @@ import { sql } from 'drizzle-orm'
 import { check, foreignKey, index, integer, jsonb, pgTable, primaryKey, text, timestamp, uuid } from 'drizzle-orm/pg-core'
 import { staffUsers } from '../auth/schema.js'
 import { customers } from '../customer/schema.js'
+import { carts } from '../customer/schema.js'
 import { stockBalances } from '../inventory/schema.js'
 import type { Destination, Snapshot } from './contracts.js'
 
@@ -15,6 +16,15 @@ export const quotes = pgTable('checkout_quotes', {
   destination: jsonb().$type<Destination>().notNull(),
   expiresAt: date('expires_at').notNull(),
 }, t => [index().on(t.expiresAt)])
+
+export const cartReminders = pgTable('cart_reminders', {
+  cartId: uuid('cart_id').primaryKey().references(() => carts.id, { onDelete: 'cascade' }),
+  email: text().notNull(),
+  createdAt: date('created_at').notNull().defaultNow(),
+  dueAt: date('due_at').notNull(),
+  attempts: integer().notNull().default(0),
+  sentAt: date('sent_at'),
+}, t => [index('cart_reminders_pending').on(t.dueAt)])
 
 export const orders = pgTable('customer_orders', {
   id: uuid().primaryKey().defaultRandom(),

@@ -106,7 +106,7 @@ export async function createApp(db: Database, config: Config, recovery?: Recover
         if (verify) await db.execute(sql`select r.physical, c.state, s.barcode, p.listing_id
           from reconciliation r, claims c, shelf s, billing_catalog p limit 0`)
         else await db.execute(sql`select s.token_hash,s.mfa_verified,f.secret from staff_sessions s,staff_factors f limit 0`)
-        await db.execute(sql`select cu.closed_at, oi.prefix, ac.exchange_credited, b.on_hand, m.id, c.token_hash, l.cart_id, w.product_id from customer_users cu, stock_balances b, stock_movements m, catalog_audit a, media_assets fa, customer_sessions c, shop_cart_lines l, customer_wishlist w, checkout_quotes q, customer_orders o, order_stock os, order_events oe, payment_ledger pl, order_invoices oi, order_shipments sh, aftercare_cases ac, fulfillment_events fe, shop_settings st, promotions pr, bespoke_fittings bf limit 0`)
+        await db.execute(sql`select cu.closed_at, oi.prefix, ac.exchange_credited, b.on_hand, m.id, c.token_hash, l.cart_id, w.product_id, cr.due_at from customer_users cu, stock_balances b, stock_movements m, catalog_audit a, media_assets fa, customer_sessions c, shop_cart_lines l, customer_wishlist w, checkout_quotes q, cart_reminders cr, customer_orders o, order_stock os, order_events oe, payment_ledger pl, order_invoices oi, order_shipments sh, aftercare_cases ac, fulfillment_events fe, shop_settings st, promotions pr, bespoke_fittings bf limit 0`)
       } catch {
         request.log.warn('Database readiness check failed')
         throw new HttpError(503, 'DATABASE_UNAVAILABLE', 'Service is not ready')

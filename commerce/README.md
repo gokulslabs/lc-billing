@@ -33,6 +33,12 @@ Select matching barcodes now, or create a draft without stock and upload photos.
 
 For a database already on commerce 009, run `npm run build && node scripts/listing-upgrade.mjs > /tmp/lc-listing-upgrade.sql` from the commerce directory to **generate** the transactional SQL. Apply the reviewed upgrade before deploying the new API. It validates the previous checksums and records 010. The prior application can run with the additive schema if an application rollback is needed. Keep the Billing sidebar setting unchanged.
 
+## Abandoned bag reminder
+
+Checkout offers an unchecked opt-in for one email reminder. A successful quote schedules it four hours later. A new quote without consent cancels it, and placing an order removes it. The mail worker checks that the bag still contains items and that no later order was placed. The link returns the shopper to checkout on the same device; stock and prices are checked again there. Sent reminder records are removed after 30 days and stale unsent records after 24 hours.
+
+For an existing commerce installation, apply `011_order_mail` first if needed. Then generate the checked additive upgrade with `npm run build && node scripts/cart-upgrade.mjs > /tmp/lc-cart-upgrade.sql` and apply it before deploying the new API. Sending requires the verified Gmail SMTP setting `LC_GMAIL_APP_PASSWORD`; without it, checkout continues normally but reminders are queued without delivery.
+
 ## API sequence
 
 The API contract is served under `/api/v1/openapi.json`. The main sequence is as follows.

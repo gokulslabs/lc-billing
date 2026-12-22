@@ -227,7 +227,7 @@ export function LiveCheckout() {
     setQuote(undefined)
     try {
       setQuote(await checkoutRequest<QuoteView>('/checkout/quotes',
-        { destination, ...(value('coupon') ? {code:value('coupon').toUpperCase()} : {}), paymentMethod: offersCod ? paymentMethod : 'manual', ...(customer ? {} : { email: value('email') }) }))
+        { destination, ...(value('coupon') ? {code:value('coupon').toUpperCase()} : {}), paymentMethod: offersCod ? paymentMethod : 'manual', ...(customer ? {} : { email: value('email') }), cartReminder: fields.has('cartReminder') }))
     } catch (error) {
       setProblem(error instanceof ApiError ? error.message : 'We couldn’t review your bag. Reconnect and try again.')
     } finally { setBusy(false) }
@@ -407,6 +407,7 @@ export function LiveCheckout() {
             </details>
           </div>
         </fieldset>
+        <label className="account-checkbox"><input name="cartReminder" type="checkbox" /> Email me one reminder if I leave this bag without ordering.</label>
         <button className="button primary" type="submit" disabled={busy}>{busy && !quote ? 'Checking your bag…' : quote ? 'Refresh quote' : 'Review order'} <ArrowRight size={17} /></button>
       </form>
       <section className="checkout-summary" aria-labelledby="phase4-summary">
