@@ -18,7 +18,7 @@ async function readTaxonomies(signal: AbortSignal) {
   const [collections, categories] = await Promise.all([
     readTaxonomy('/collections'), readTaxonomy('/categories'),
   ])
-  return { collections, categories }
+  return { collections, categories: categories.filter(item => item.name.toLowerCase() !== 'uncategorized') }
 }
 
 export function CatalogProvider({ children, enabled }: { children: ReactNode; enabled: boolean }) {

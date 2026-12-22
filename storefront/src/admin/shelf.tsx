@@ -19,7 +19,7 @@ type Retail = {
 }
 type Page<T> = { items: T[]; next: string | null }
 type Issue = { id: string; name: string; code: string; inventory_no: string; reason: string }
-type BillingGroup = { id: string; name: string }
+type BillingGroup = { id: string; name: string; code: string }
 
 function ManualProduct({ cancel, edit }: { cancel: () => void; edit: (p: AdminProduct) => void }) {
   const [groups, setGroups] = useState<BillingGroup[]>([])
@@ -41,8 +41,22 @@ function ManualProduct({ cancel, edit }: { cancel: () => void; edit: (p: AdminPr
     try {
       let product = created
       if (!product) {
+        let groupId = String(form.get('group') || '')
+        if (!groupId) {
+          let general = groups.find(group => group.name.toLowerCase() === 'uncategorized')
+          if (!general) {
+            const codes = new Set(groups.map(group => group.code.toUpperCase()))
+            let code = 'UNC'
+            for (let i = 2; codes.has(code); i++) code = 'UNC' + i
+            general = (await billingRequest<{ group: BillingGroup }>('/api/product-groups', send({
+              name: 'Uncategorized', code, discountPercent: 0,
+            }, 'POST'))).group
+            setGroups(previous => [...previous, general!])
+          }
+          groupId = general.id
+        }
         const result = await billingRequest<{ product: { id: string; code: string } }>('/api/products', send({
-          groupId: form.get('group'), name: form.get('name'), code: '', unit: 'NO',
+          groupId, name: form.get('name'), code: '', unit: 'NO',
           size: form.get('size'), price: Number(form.get('price')),
         }, 'POST'))
         product = result.product
@@ -63,7 +77,7 @@ function ManualProduct({ cancel, edit }: { cancel: () => void; edit: (p: AdminPr
     {created && <p role="status">Billing product {created.code} was created. Retry to create its online draft.</p>}
     <fieldset disabled={busy || !!created} className="admin-form-grid">
       <label>Product name<input name="name" required maxLength={120} /></label>
-      <label>Category<select name="group" required defaultValue=""><option value="">Choose category</option>
+      <label>Category (optional)<select name="group" defaultValue=""><option value="">All products</option>
         {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>
       <label>Price (₹)<input name="price" type="number" min="0.01" max="9999999" step="0.01" required /></label>
       <label>Size (optional)<input name="size" maxLength={40} /></label>

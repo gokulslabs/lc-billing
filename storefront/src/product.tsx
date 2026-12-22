@@ -45,10 +45,10 @@ function ProductDetails({ product }: { product: Product }) {
   const { addToBag } = useShop()
   const general = product.collection === 'shop-all'
   const groupName = general
-    ? categories.find(item => item.id === product.category)?.name ?? product.category
+    ? categories.find(item => item.id === product.category)?.name ?? 'Shop all'
     : collections.find(item => item.id === product.collection)?.name ?? product.collection
   const groupUrl = general
-    ? collectionUrl() + '?' + new URLSearchParams({category: product.category})
+    ? categories.some(item => item.id === product.category) ? collectionUrl() + '?' + new URLSearchParams({category: product.category}) : collectionUrl()
     : collectionUrl(product.collection)
   const manual=boutique?.editorial.related.find(row=>row.product===product.id)?.items ?? []
   const {items: selected} = useSelected(manual,[],revision)
