@@ -49,7 +49,12 @@ function App() {
   useEffect(() => {
     const element = main.current
     if (!element) return
+    const homeTitle = document.getElementById('root')?.dataset.homeTitle
     const syncTitle = () => {
+      if (pathname === '/' && homeTitle) {
+        document.title = homeTitle
+        return
+      }
       const title = element.querySelector('h1')?.textContent?.replace(/\s+/g, ' ').trim()
       const next = title ? title + ' — ' + brand : brand
       if (document.title !== next) document.title = next

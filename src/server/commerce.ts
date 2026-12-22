@@ -17,7 +17,11 @@ export function acceptsStoreOrigin(url: URL) {
 
 export function isStorefrontPath(path: string) {
   return (
-    path === "/" || path === "/sitemap.xml" || path === "/favicon.svg" || storefrontPage.test(path)
+    path === "/" ||
+    path === "/robots.txt" ||
+    path === "/sitemap.xml" ||
+    path === "/favicon.svg" ||
+    storefrontPage.test(path)
   );
 }
 

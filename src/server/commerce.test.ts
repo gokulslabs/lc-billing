@@ -16,7 +16,7 @@ afterEach(() => {
 it("routes shopper pages only on the integrated site", () => {
   expect(acceptsStoreOrigin(new URL(origin))).toBe(true);
   expect(acceptsStoreOrigin(new URL("https://different.example.test"))).toBe(false);
-  for (const path of ["/", "/collections/rose", "/product/kurta", "/sample/gulabi", "/orders/123", "/sitemap.xml"])
+  for (const path of ["/", "/collections/rose", "/product/kurta", "/sample/gulabi", "/orders/123", "/robots.txt", "/sitemap.xml"])
     expect(isStorefrontPath(path)).toBe(true);
   for (const path of ["/admin-login", "/admin/online-store", "/api/invoices", "/trial-room"])
     expect(isStorefrontPath(path)).toBe(false);

@@ -13,6 +13,38 @@ const routes = new Set(['/','/collections','/our-story','/delivery','/privacy','
 const privateRoute = /^\/(?:staff|account|orders|checkout|wishlist|sample)(?:\/|$)/
 export const blockCrawling = (config:Config) => config.LC_ENABLE_FIXTURES === '1' || process.env.RAILWAY_ENVIRONMENT_NAME === 'staging' || /(?:^|[.-])staging[.-]/i.test(new URL(config.PUBLIC_ORIGIN).hostname)
 const imagePath = (image:string) => image.startsWith('/') ? image : '/images/'+image+'.webp'
+const weekdays = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday']
+
+function postalAddress(address: string) {
+  const street = address.trim().replace(/\s*\n\s*/g, ', ')
+  const match = /^(.+),\s*([^,]+),\s*([^,]+?)\s+(\d{6}),\s*India$/i.exec(street)
+  const type = { '@type': 'PostalAddress' }
+  if (!match) return { ...type, streetAddress: street }
+  const [, streetAddress, addressLocality, addressRegion, postalCode] = match
+  return { ...type, streetAddress, addressLocality: addressLocality.trim(), addressRegion: addressRegion.trim(), postalCode, addressCountry: 'IN' }
+}
+
+function openingHoursSpecification(hours: string) {
+  const entries = []
+  for (const line of hours.trim().split('\n')) {
+    if (!line.trim()) continue
+    const match = /^([a-z]+)(?: to ([a-z]+))?,\s*(\d{1,2})(?::([0-5]\d))?\s*(am|pm)\s+to\s+(\d{1,2})(?::([0-5]\d))?\s*(am|pm)(?:\s+IST)?$/i.exec(line.trim())
+    if (!match) return []
+    const [, first, last, openHour, openMinute, openPeriod, closeHour, closeMinute, closePeriod] = match
+    const start = weekdays.findIndex(day => day.toLowerCase() === first.toLowerCase())
+    const end = last ? weekdays.findIndex(day => day.toLowerCase() === last.toLowerCase()) : start
+    if (start < 0 || end < start || [openHour, closeHour].some(hour => Number(hour) < 1 || Number(hour) > 12)) return []
+    const time = (hour: string, minute: string | undefined, period: string) =>
+      String(Number(hour) % 12 + (period.toLowerCase() === 'pm' ? 12 : 0)).padStart(2, '0') + ':' + (minute ?? '00')
+    entries.push({
+      '@type': 'OpeningHoursSpecification',
+      dayOfWeek: weekdays.slice(start, end + 1),
+      opens: time(openHour, openMinute, openPeriod),
+      closes: time(closeHour, closeMinute, closePeriod),
+    })
+  }
+  return entries
+}
 
 export async function sitemap(db:Database, config:Config) {
   const [catalog, lines]=await Promise.all([
@@ -32,19 +64,40 @@ export async function seoPage(db:Database,config:Config,url:string) {
   const path=route==='/collections/shop-all'?'/collections':route
   const match=/^\/(product|collections)\/([a-z0-9-]{1,100})$/.exec(path)
   const canonical=config.PUBLIC_ORIGIN+path
-  const name=site.business.name
+  const { business } = site
+  const name = business.name
+  const address = business.address ? postalAddress(business.address) : undefined
+  const locality = address && 'addressLocality' in address ? address.addressLocality : undefined
+  const hours = address ? openingHoursSpecification(business.hours) : []
+  const homeUrl = config.PUBLIC_ORIGIN + '/'
+  const homeTitle = locality ? `${name} | Boutique in ${locality}` : name
   const showCampaign = site.editorial.sections.includes('campaign')
   const homepageHeading = showCampaign ? site.editorial.headline || 'Silk in Motion' : 'Explore the collections'
-  let title = path === '/' ? homepageHeading + ' — ' + name : name
-  let description = site.business.description || (showCampaign && site.editorial.subtitle) || 'Indian couture and occasionwear. Discover sarees, lehengas, suits and bespoke pieces.'
+  let title = path === '/' ? homeTitle : name
+  let description = business.description?.trim().split(/\n\s*\n/, 1)[0] || (showCampaign && site.editorial.subtitle) || 'Indian couture and occasionwear. Discover sarees, lehengas, suits and bespoke pieces.'
   let cover = showCampaign && site.editorial.campaign ? config.PUBLIC_ORIGIN + imagePath(site.editorial.campaign.image) : config.PUBLIC_ORIGIN + '/images/motion.webp'
-  const organisation={'@context':'https://schema.org','@type':site.business.address?'ClothingStore':'Organization',name,url:config.PUBLIC_ORIGIN,
-    ...(site.business.description ? {description:site.business.description} : {}),
-    ...(site.business.address ? {address:site.business.address.replace(/\s*\n\s*/g, ', '), currenciesAccepted:'INR'} : {}),
-    ...(site.business.logo ? { logo:config.PUBLIC_ORIGIN+imagePath(site.business.logo.image)}:{}),
-    ...(site.business.email?{ email:site.business.email }:{}),...(site.business.phone?{telephone:site.business.phone}:{}),
-    sameAs:[site.business.instagram,site.business.facebook].filter(Boolean)}
-  const structured:object[]=[organisation]
+  const organisation = {
+    '@context': 'https://schema.org',
+    '@type': address ? 'ClothingStore' : 'Organization',
+    '@id': homeUrl + '#boutique',
+    name,
+    url: homeUrl,
+    description,
+    ...(address ? { address, currenciesAccepted: 'INR' } : {}),
+    ...(hours.length ? { openingHoursSpecification: hours } : {}),
+    ...(business.logo ? { logo: config.PUBLIC_ORIGIN + imagePath(business.logo.image) } : {}),
+    ...(business.email ? { email: business.email } : {}),
+    ...(business.phone ? { telephone: business.phone } : {}),
+    sameAs: [business.instagram, business.facebook].filter(Boolean),
+  }
+  const structured: object[] = [organisation]
+  if (path === '/') structured.push({
+    '@context': 'https://schema.org',
+    '@type': 'WebSite',
+    name,
+    url: homeUrl,
+    publisher: { '@id': organisation['@id'] },
+  })
   let body=''
   let status=200
   if (match?.[1]==='product') {
@@ -74,7 +127,12 @@ export async function seoPage(db:Database,config:Config,url:string) {
     }
   } else if(path==='/') {
     const choices=await db.select({slug:collections.slug,name:collections.name}).from(collections).where(eq(collections.published,true))
-    body=`<main><h1>${html(homepageHeading)}</h1><p>${html(description)}</p><nav>${choices.map(i=>`<a href="/collections/${html(i.slug)}">${html(i.name)}</a>`).join(' · ')}</nav></main>`
+    const collectionLinks = choices.filter(choice => choice.slug !== 'shop-all')
+      .map(choice => `<a href="/collections/${html(choice.slug)}">${html(choice.name)}</a>`)
+    const visit = business.address
+      ? `<section><h2>${html(locality ? `Visit the boutique in ${locality}` : 'Visit the boutique')}</h2><address>${html(business.address)}</address><p>${html(business.hours)}</p><a href="/contact">Contact &amp; opening hours</a></section>`
+      : ''
+    body = `<main><h1>${html(homepageHeading)}</h1><p>${html(description)}</p><nav>${['<a href="/collections">Shop all</a>', ...collectionLinks].join(' · ')}</nav>${visit}</main>`
   } else if (/^\/sample\/(gulabi|zari|mauve|peach|plum)$/.test(path)) {
     title = 'Test preview — ' + name
     body = '<main><h1>Test preview</h1><p>Purchases are unavailable for sample pieces.</p></main>'
@@ -106,5 +164,5 @@ export async function seoPage(db:Database,config:Config,url:string) {
     ? '<link rel="preload" as="image" href="/images/motion-phone.webp" media="(max-width: 450px)" fetchpriority="high">' +
       '<link rel="preload" as="image" imagesrcset="/images/motion-phone.webp 720w, /images/motion-phone-lg.webp 941w" imagesizes="(max-width: 700px) 100vw, 56vw" media="(min-width: 451px)" fetchpriority="high">'
     : ''
-  return {status,noIndex,content:template.replace('<link rel="icon"', preload+'<link rel="icon"').replace('</head>',()=>head+'</head>').replace('<div id="root"></div>',()=>`<div id="root">${body}</div>`)}
+  return {status,noIndex,content:template.replace('<link rel="icon"', preload+'<link rel="icon"').replace('</head>',()=>head+'</head>').replace('<div id="root"></div>',()=>`<div id="root" data-home-title="${html(homeTitle)}">${body}</div>`)}
 }

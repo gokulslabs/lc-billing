@@ -60,7 +60,10 @@ function protectResponse(
   headers.set("X-Content-Type-Options", "nosniff");
   headers.set("Referrer-Policy", "strict-origin-when-cross-origin");
   if (isProduction) headers.set("Strict-Transport-Security", "max-age=31536000");
-  if (noStore) headers.set("Cache-Control", "private, no-store");
+  if (noStore) {
+    headers.set("Cache-Control", "private, no-store");
+    headers.set("X-Robots-Tag", "noindex");
+  }
   if (denyFraming) {
     headers.append("Content-Security-Policy", "frame-ancestors 'none'");
     headers.set("X-Frame-Options", "DENY");
@@ -104,7 +107,7 @@ export default {
       (request.method === "GET" || request.method === "HEAD") &&
       isStorefrontPath(pathname)
     ) {
-      return Response.redirect(new URL(pathname + url.search, "https://www.ladiescollection.in"), 302);
+      return Response.redirect(new URL(pathname + url.search, "https://www.ladiescollection.in"), 301);
     }
     const path = securityPath(pathname);
     const isApi = path === "/api" || path.startsWith("/api/");
@@ -120,6 +123,8 @@ export default {
         process.env["LC_STOREFRONT_BUNDLE"] === "1" &&
         !process.env["LC_COMMERCE_ORIGIN"] &&
         isStorefrontPath(pathname) &&
+        pathname !== "/robots.txt" &&
+        pathname !== "/sitemap.xml" &&
         !/^\/(assets|images|templates)(?:\/|$)/.test(pathname) &&
         request.method === "GET"
       ) {

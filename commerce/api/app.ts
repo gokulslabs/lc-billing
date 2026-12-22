@@ -132,7 +132,7 @@ export async function createApp(db: Database, config: Config, recovery?: Recover
   if (config.SERVE_STOREFRONT === '1') {
     await app.register(staticFiles, { root: resolve('dist'), wildcard: false, preCompressed: true, index: false, schemaHide: true })
     app.get('/robots.txt', { schema: { hide: true } }, async (_request,reply) => reply.type('text/plain').send(blockCrawling(config)
-      ? 'User-agent: *\nDisallow: /\n' : 'User-agent: *\nDisallow: /staff\nDisallow: /account\nDisallow: /orders\nDisallow: /checkout\nDisallow: /wishlist\nSitemap: '+config.PUBLIC_ORIGIN+'/sitemap.xml\n'))
+      ? 'User-agent: *\nDisallow: /\n' : 'User-agent: *\nAllow: /\nSitemap: '+config.PUBLIC_ORIGIN+'/sitemap.xml\n'))
     app.get('/sitemap.xml', { schema: { hide: true } }, async (_request,reply) => reply.type('application/xml').send(await sitemap(db,config)))
     app.get('/*', { schema: { hide: true } }, async (request, reply) => {
       const path = request.url.split('?')[0]
