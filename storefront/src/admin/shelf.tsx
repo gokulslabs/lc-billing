@@ -226,6 +226,9 @@ export function SelectBilling({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState('')
   const [labels, setLabels] = useState<string[]>([])
+  useEffect(() => {
+    if (pieces.data) setLabels(pieces.data.items.map(piece => piece.inventory_no))
+  }, [pieces.data])
   async function create(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (!product || busy) return
@@ -287,7 +290,7 @@ export function SelectBilling({
               }}
             />
           </label>
-          <p>Choose a whole-unit product. You can prepare photos and details before stock is ready.</p>
+          <p>Choose an existing Billing product. Its eligible inventory numbers will be selected automatically. Add photos and publish in the product editor.</p>
           {data?.items.map((row) => (
             <button
               className="admin-list-row"
@@ -367,10 +370,14 @@ export function SelectBilling({
               </select>
             </label>
           </div>
-          <h3>Choose pieces now or later</h3>
+          <h3>Existing Billing stock</h3>
           <p>
-            Select matching printed labels for one colour and size. Leave unchecked for a photo-only draft.
+            Eligible inventory numbers are selected automatically. Keep only pieces of the same colour and size for this variant. You can add other variants later.
           </p>
+          {pieces.data && <div className="admin-actions">
+            <button type="button" className="text-link" onClick={() => setLabels(pieces.data!.items.map(piece => piece.inventory_no))}>Select all shown</button>
+            <button type="button" className="text-link" onClick={() => setLabels([])}>Clear selection</button>
+          </div>}
           <div className="admin-actions">
             {pieces.data?.items.map(({ inventory_no: no }) => (
               <label className="admin-check" key={no}>
