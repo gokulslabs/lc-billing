@@ -33,20 +33,22 @@ export function historicalPaidIds(): Promise<Set<string>> {
         auditClient
           .from("shop_audit")
           .select("action, record_id, detail")
-        .in("action", [...correctionActions, "historical_paid_reopened"])
+          .in("action", [...correctionActions, "historical_paid_reopened"])
+          .order("at")
           .order("id")
           .range(from, to),
     );
     if (!result || result.truncated) throw new Error("Could not read historical bill corrections.");
     const ids = new Set<string>();
     for (const row of result.rows) {
+      if (row.action === "historical_paid_reopened" && row.record_id) {
+        ids.delete(row.record_id);
+        continue;
+      }
       if (!correctionActions.includes(row.action)) continue;
       const detail = detailSchema.safeParse(row.detail);
       if (!detail.success) throw new Error("Invalid historical bill correction.");
       for (const id of detail.data.invoice_ids) ids.add(id);
-    }
-    for (const row of result.rows) {
-      if (row.action === "historical_paid_reopened" && row.record_id) ids.delete(row.record_id);
     }
     return ids;
   })();

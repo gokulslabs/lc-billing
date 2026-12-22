@@ -9,7 +9,7 @@ vi.mock("@/integrations/supabase/client.server", () => ({
       select: () => ({
         in: () => ({
           order: () => ({
-            range: async () => ({ data: audit.rows, error: null }),
+            order: () => ({ range: async () => ({ data: audit.rows, error: null }) }),
           }),
         }),
       }),
@@ -30,14 +30,23 @@ beforeEach(() => {
 describe("historical correction audit", () => {
   it("includes only explicitly corrected bills and removes reopened bills", async () => {
     audit.rows = [
-      { action: "historical_paid_reopened", record_id: first, detail: { reason: "Confirmed due" } },
       {
         action: "historical_open_to_paid_status_correction",
         record_id: null,
         detail: { invoice_ids: [first, second] },
       },
+      { action: "historical_paid_reopened", record_id: first, detail: { reason: "Confirmed due" } },
     ];
     expect([...(await historicalPaidIds())]).toEqual([second]);
+  });
+
+  it("allows a reopened bill to be corrected again", async () => {
+    audit.rows = [
+      { action: "historical_paid_status_correction", record_id: null, detail: { invoice_ids: [first] } },
+      { action: "historical_paid_reopened", record_id: first, detail: { reason: "Confirmed due" } },
+      { action: "historical_paid_status_correction", record_id: null, detail: { invoice_ids: [first] } },
+    ];
+    expect([...(await historicalPaidIds())]).toEqual([first]);
   });
 
   it("fails closed on a malformed correction record", async () => {
