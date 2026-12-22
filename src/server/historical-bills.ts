@@ -7,6 +7,7 @@ import { readAll, readIn } from "@/server/read-all";
 // A paid status alone is insufficient evidence for a historical correction.
 const auditClient = supabaseAdmin as unknown as SupabaseClient;
 const correctionAction = "historical_open_to_paid_status_correction";
+const correctionActions = [correctionAction, "historical_paid_status_correction"];
 const detailSchema = z.object({ invoice_ids: z.array(z.string().uuid()) });
 let idsCache: { until: number; value: Promise<Set<string>> } | undefined;
 let balancesCache: { until: number; value: Promise<HistoricalBalance[]> } | undefined;
@@ -32,14 +33,14 @@ export function historicalPaidIds(): Promise<Set<string>> {
         auditClient
           .from("shop_audit")
           .select("action, record_id, detail")
-          .in("action", [correctionAction, "historical_paid_reopened"])
+        .in("action", [...correctionActions, "historical_paid_reopened"])
           .order("id")
           .range(from, to),
     );
     if (!result || result.truncated) throw new Error("Could not read historical bill corrections.");
     const ids = new Set<string>();
     for (const row of result.rows) {
-      if (row.action !== correctionAction) continue;
+      if (!correctionActions.includes(row.action)) continue;
       const detail = detailSchema.safeParse(row.detail);
       if (!detail.success) throw new Error("Invalid historical bill correction.");
       for (const id of detail.data.invoice_ids) ids.add(id);

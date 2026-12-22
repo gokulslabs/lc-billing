@@ -46,4 +46,12 @@ describe("historical correction audit", () => {
     ];
     await expect(historicalPaidIds()).rejects.toThrow("Invalid historical bill correction");
   });
+
+  it("accepts explicitly corrected partially paid bills", async () => {
+    audit.rows = [{
+      action: "historical_paid_status_correction", record_id: null,
+      detail: { invoice_ids: [first], previous_status: "partial" },
+    }];
+    expect([...(await historicalPaidIds())]).toEqual([first]);
+  });
 });
