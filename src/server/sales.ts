@@ -50,6 +50,14 @@ import { denyUnlessAdmin, requireShop } from "@/server/guard";
 import { missingOperation, requestHash } from "@/server/idempotency";
 import { readAll, readIn } from "@/server/read-all";
 import { inventoryNumberLikePattern } from "@/server/inventory-number";
+import {
+  correctDailyDue,
+  historicalBalances,
+  historicalPaidIds,
+  invalidateHistoricalBalances,
+  recordHistoricalReopen,
+  recordHistoricalReopened,
+} from "@/server/historical-bills";
 
 type Env = { Variables: { userId: string } };
 
@@ -137,6 +145,47 @@ type ProductInfo = {
 
 const sales = new Hono<Env>();
 sales.use("*", requireShop);
+sales.use("/:id/*", async (c, next) => {
+  const id = c.req.param("id");
+  if (c.req.method !== "POST" || !z.string().uuid().safeParse(id).success ||
+      c.req.path.endsWith("/historical-paid/reopen")) return next();
+  if ((await historicalPaidIds()).has(id)) {
+    const invoice = await findInvoice(id);
+    if (invoice?.status === "paid")
+      return c.json({ error: "Reopen this historical correction before editing the bill." }, 409);
+  }
+  return next();
+});
+
+sales.post("/:id/historical-paid/reopen", async (c) => {
+  const denied = await denyUnlessAdmin(c, "Only an admin can reopen a historical paid correction.");
+  if (denied) return denied;
+  const parsed = z.object({ reason: z.string().trim().min(1).max(300) }).safeParse(await readJson(c));
+  if (!parsed.success) return c.json({ error: "Enter a reason for reopening the bill." }, 400);
+  const id = c.req.param("id");
+  if (!z.string().uuid().safeParse(id).success || !(await historicalPaidIds()).has(id))
+    return c.json({ error: "Historical correction not found." }, 404);
+  const detail = await loadDetail(id);
+  if ("error" in detail) return c.json({ error: detail.error }, detail.status);
+  if (!detail.invoice.historicallyPaid)
+    return c.json({ error: "This bill is no longer marked historically paid." }, 409);
+  const { total, collected, returnCredit, historicalPaidAmount = 0 } = detail.invoice;
+  if (total > 0 && historicalPaidAmount <= 0)
+    return c.json({ error: "The recorded payments already settle this bill." }, 409);
+  await recordHistoricalReopen(id, c.get("userId"), parsed.data.reason);
+  const { data, error } = await supabaseAdmin.from("invoices")
+    .update({ status: collected + returnCredit > 0 ? "partial" : "open" })
+    .eq("id", id).eq("status", "paid").select("id").maybeSingle();
+  if (error) return c.json({ error: "Could not reopen the bill." }, 500);
+  if (!data) return c.json({ error: "The bill changed. Reload and try again." }, 409);
+  const recorded = await recordHistoricalReopened(id, c.get("userId"), parsed.data.reason);
+  invalidateHistoricalBalances();
+  if (!recorded)
+    return c.json({ error: "The bill was reopened, but the final audit entry failed. Ask an admin to review it." }, 500);
+  const updated = await loadDetail(id);
+  if ("error" in updated) return c.json({ saved: true });
+  return c.json({ invoice: updated.invoice });
+});
 
 sales.get("/lookup", async (c) => {
   const billNo = c.req.query("billNo")?.trim() ?? "";
@@ -340,7 +389,7 @@ sales.get("/close", async (c) => {
     p_modes: PAYMENT_MODES.filter(isCollection),
   });
   if (error || !data) return c.json({ error: "Could not close the day." }, 500);
-  return c.json(data);
+  return c.json(correctDailyDue(data as Record<string, unknown>, date, await historicalBalances(), true));
 });
 
 sales.get("/", async (c) => {
@@ -947,13 +996,14 @@ async function summarize(
   rows: InvoiceRow[],
 ): Promise<{ invoices: InvoiceSummary[] } | { error: string }> {
   if (rows.length === 0) return { invoices: [] };
-  const [amounts, names] = await Promise.all([
+  const [amounts, names, historical] = await Promise.all([
     readIn(
       rows.map((row) => row.id),
       (ids, start, end) =>
         supabaseAdmin.rpc("shop_bill_breakdown", { p_ids: ids }).range(start, end),
     ),
     customerNames(rows.map((row) => row.customer_id)),
+    rows.some((row) => row.status === "paid") ? historicalPaidIds() : Promise.resolve(new Set<string>()),
   ]);
   if (!amounts || !names) return { error: "Could not total the bills." };
   const totals = new Map(amounts.map((row) => [row.invoice_id, row]));
@@ -967,6 +1017,7 @@ async function summarize(
         Number(money?.collected ?? 0),
         Number(money?.gross ?? 0),
         Number(money?.return_credit ?? 0),
+        historical.has(row.id),
       );
     }),
   };
@@ -1113,7 +1164,8 @@ async function loadDetail(
   const gross = round2(mapped.reduce((sum, line) => sum + lineAmount(line.quantity, line.rate), 0));
   return {
     invoice: {
-      ...toSummary(invoice, customer.data?.name ?? "", total, collected, gross, returnCredit),
+      ...toSummary(invoice, customer.data?.name ?? "", total, collected, gross, returnCredit,
+        invoice.status === "paid" && (await historicalPaidIds()).has(invoice.id)),
       customerPhone: customer.data?.phone ?? "",
       lines: mapped,
       payments: paymentRows,
@@ -1272,6 +1324,7 @@ function toSummary(
   collected: number,
   gross = total,
   returnCredit = 0,
+  historicalPaid = false,
 ): InvoiceSummary {
   const net = round2(total);
   const full = round2(gross);
@@ -1281,7 +1334,7 @@ function toSummary(
     customerId: row.customer_id,
     customerName,
     billedOn: row.billed_on,
-    ...billSettlement(net, round2(collected), round2(returnCredit), row.status),
+    ...billSettlement(net, round2(collected), round2(returnCredit), row.status, historicalPaid),
     remarks: row.remarks,
     gross: full,
     discount: round2(full - net),

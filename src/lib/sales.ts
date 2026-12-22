@@ -60,16 +60,19 @@ export function billSettlement(
   collected: number,
   returnCredit: number,
   stored: string,
+  historicalPaid = false,
 ) {
   const settled = Math.round(collected * 100) + Math.round(returnCredit * 100);
   const remaining = Math.round(total * 100) - settled;
+  const corrected = historicalPaid && stored === "paid";
   return {
     collected,
     returnCredit,
-    balance: Math.max(0, remaining) / 100,
+    balance: corrected ? 0 : Math.max(0, remaining) / 100,
+    ...(corrected ? { historicallyPaid: true, historicalPaidAmount: Math.max(0, remaining) / 100 } : {}),
     // A legacy negative bill is an anomaly, not proof of a refund obligation.
     refundDue: total >= 0 && stored !== "cancelled" ? Math.max(0, -remaining) / 100 : 0,
-    status: paymentStatus(total, settled / 100, stored),
+    status: corrected ? ("paid" as const) : paymentStatus(total, settled / 100, stored),
   };
 }
 
@@ -115,6 +118,8 @@ export type InvoiceSummary = {
   total: number;
   collected: number;
   returnCredit: number;
+  historicallyPaid?: boolean;
+  historicalPaidAmount?: number;
   refundDue: number;
   balance: number;
 };

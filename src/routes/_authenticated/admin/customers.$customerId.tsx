@@ -117,6 +117,7 @@ function CustomerHistoryPage() {
                         "Net",
                         "Collected",
                         "Return credit",
+                        "Historical paid correction",
                         "Balance",
                         "Refund or credit due",
                         "Status",
@@ -127,6 +128,7 @@ function CustomerHistoryPage() {
                         bill.total,
                         bill.collected,
                         bill.returnCredit,
+                        bill.historicalPaidAmount ?? 0,
                         bill.balance,
                         bill.refundDue,
                         billStatusLabel(bill.status),
@@ -340,6 +342,9 @@ function CustomerHistoryPage() {
                     {formatRupees(bill.balance)}
                     {bill.returnCredit > 0
                       ? ` · Return credit ${formatRupees(bill.returnCredit)}`
+                      : ""}
+                    {bill.historicallyPaid
+                      ? ` · Historical paid correction ${formatRupees(bill.historicalPaidAmount ?? 0)}`
                       : ""}
                     {bill.refundDue > 0
                       ? ` · Refund or credit due ${formatRupees(bill.refundDue)}`

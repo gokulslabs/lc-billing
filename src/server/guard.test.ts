@@ -32,6 +32,11 @@ const { from, rpc, setRoleRows } = vi.hoisted(() => {
 vi.mock("@/integrations/supabase/client.server", () => ({
   supabaseAdmin: { from, rpc },
 }));
+vi.mock("./historical-bills", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./historical-bills")>()),
+  historicalBalances: vi.fn(async () => []),
+  historicalPaidIds: vi.fn(async () => new Set<string>()),
+}));
 
 import { denyUnlessAdmin, requireShop } from "./guard";
 import { customerRoutes } from "./customers";

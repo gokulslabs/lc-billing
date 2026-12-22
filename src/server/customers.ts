@@ -17,6 +17,7 @@ import { cleanMeasurements } from "@/lib/stitching";
 import { pageRange, readPage } from "@/lib/paging";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
 import { readAll, readIn } from "@/server/read-all";
+import { historicalPaidIds } from "@/server/historical-bills";
 
 import { tailoringRecordsAvailable } from "@/server/stitching";
 
@@ -201,6 +202,8 @@ async function customerActivity(
       : [],
   ]);
   if (!bills || !orders) return null;
+  const historical = bills.some((bill) => bill.status === "paid")
+    ? await historicalPaidIds() : new Set<string>();
   const amounts = await readIn<{
     invoice_id: string;
     net: number | string;
@@ -241,7 +244,8 @@ async function customerActivity(
     const amount = totals.get(bill.id);
     const net = Number(amount?.net ?? 0);
     const credit = Number(amount?.return_credit ?? 0);
-    const balance = Math.round((net - Number(amount?.collected ?? 0) - credit) * 100) / 100;
+    const balance = billSettlement(net, Number(amount?.collected ?? 0), credit, bill.status,
+      historical.has(bill.id)).balance;
     if (includeBilled) {
       entry.billed += Math.round(net * 100);
       entry.recordedReturns += Math.round(credit * 100);
@@ -731,6 +735,8 @@ async function billDetails(rows: BillRow[]): Promise<Map<string, CustomerBill> |
     ),
   ]);
   if (!lines || !payments) return null;
+  const historical = [...bills.values()].some((bill) => bill.status === "paid")
+    ? await historicalPaidIds() : new Set<string>();
   const names = await productNames(lines.map((row) => row.product_id));
   if (!names) return null;
   for (const line of lines) {
@@ -753,7 +759,7 @@ async function billDetails(rows: BillRow[]): Promise<Map<string, CustomerBill> |
   }
   for (const bill of bills.values()) {
     const { collected, returnCredit } = paymentTotals(bill.payments);
-    Object.assign(bill, billSettlement(bill.total, collected, returnCredit, bill.status));
+    Object.assign(bill, billSettlement(bill.total, collected, returnCredit, bill.status, historical.has(bill.id)));
   }
   return bills;
 }

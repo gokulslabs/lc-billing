@@ -161,6 +161,25 @@ describe("paymentStatus", () => {
   });
 });
 
+describe("historical paid corrections", () => {
+  it("settles only an explicitly corrected paid bill without inventing collections", () => {
+    expect(billSettlement(1000, 200, 50, "paid", true)).toEqual({
+      collected: 200, returnCredit: 50, balance: 0, refundDue: 0, status: "paid",
+      historicallyPaid: true, historicalPaidAmount: 750,
+    });
+    expect(billSettlement(1000, 200, 50, "paid").status).toBe("partial");
+    expect(billSettlement(1000, 200, 50, "open", true)).toMatchObject({
+      balance: 750, status: "partial",
+    });
+    expect(billSettlement(0, 0, 0, "paid", true)).toMatchObject({
+      balance: 0, status: "paid", historicalPaidAmount: 0,
+    });
+    expect(billSettlement(100, 150, 0, "paid", true)).toMatchObject({
+      balance: 0, refundDue: 50, collected: 150,
+    });
+  });
+});
+
 describe("collectionProblem", () => {
   it("rejects a collection above the balance", () => {
     expect(collectionProblem(100, 100.01)).toBe("Amount is more than the balance.");

@@ -42,6 +42,8 @@ export type CustomerBill = {
   total: number;
   collected: number;
   returnCredit: number;
+  historicallyPaid?: boolean;
+  historicalPaidAmount?: number;
   refundDue: number;
   balance: number;
   lines: CustomerBillLine[];

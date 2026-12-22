@@ -6,6 +6,7 @@ import type { ReportAnalytics } from "@/lib/report-analytics";
 import { isCollection, NEW_COUNTER_FROM, shopToday } from "@/lib/sales";
 import { denyUnlessAdmin, requireShop } from "@/server/guard";
 import { PAGE_SIZE as DATABASE_PAGE_SIZE, readAll, readIn } from "@/server/read-all";
+import { correctAdvancedReport, historicalBalances } from "@/server/historical-bills";
 
 type Env = { Variables: { userId: string } };
 
@@ -112,7 +113,10 @@ reports.get("/advanced-analytics", async (c) => {
     p_search: search,
   });
   if (error || !data) return c.json({ error: "Could not load advanced analytics." }, 500);
-  return c.json(data as unknown as Record<string, unknown>);
+  const result = data as unknown as Record<string, unknown>;
+  if (["overview", "customers", "sales"].includes(section))
+    correctAdvancedReport(result, section, range.to, await historicalBalances());
+  return c.json(result);
 });
 
 reports.get("/invoices", async (c) => {

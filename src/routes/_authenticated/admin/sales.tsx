@@ -5,6 +5,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { Eye, MessageSquare, Pencil, Plus, Printer, RotateCcw, XCircle } from "lucide-react";
 import { toast } from "sonner";
 import { apiFetch } from "@/lib/api";
+import { useIsAdmin } from "@/hooks/use-is-admin";
 import { completeOperation, operationId } from "@/lib/operation-id";
 import { isUnrecordedName, type Customer } from "@/lib/customers";
 import { formatRupees } from "@/lib/products";
@@ -264,6 +265,7 @@ function SalesHome({
         "Net",
         "Collected",
         "Return credit",
+        "Historical paid correction",
         "Balance",
         "Refund or credit due",
         "Status",
@@ -277,6 +279,7 @@ function SalesHome({
         bill.total,
         bill.collected,
         bill.returnCredit,
+        bill.historicalPaidAmount ?? 0,
         bill.balance,
         bill.refundDue,
         billStatusLabel(bill.status),
@@ -897,6 +900,7 @@ function BillScreen({
   onBack: () => void;
 }) {
   const queryClient = useQueryClient();
+  const isAdmin = useIsAdmin();
   const [editConfirmed, setEditConfirmed] = useState(false);
   const [receiptOpen, setReceiptOpen] = useState(action === "receipt");
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -914,11 +918,11 @@ function BillScreen({
   });
   const invoice = bill.data?.invoice;
   const requiresEditConfirmation = Boolean(
-    action === "edit" && invoice && !newEntry && invoice.status !== "draft" && !editConfirmed,
+    action === "edit" && invoice && !invoice.historicallyPaid && !newEntry && invoice.status !== "draft" && !editConfirmed,
   );
-  const editable = action === "edit" && !requiresEditConfirmation;
-  const canReturn = (editable || action === "return") && invoice?.status !== "cancelled";
-  const canCancel = (editable || action === "cancel") && invoice?.status !== "cancelled";
+  const editable = action === "edit" && !requiresEditConfirmation && !invoice?.historicallyPaid;
+  const canReturn = (editable || action === "return") && invoice?.status !== "cancelled" && !invoice?.historicallyPaid;
+  const canCancel = (editable || action === "cancel") && invoice?.status !== "cancelled" && !invoice?.historicallyPaid;
   const loadedId = invoice?.id;
   useEffect(() => {
     if (!loadedId) return;
@@ -1117,6 +1121,7 @@ function BillScreen({
             {editable &&
             invoice &&
             invoice.status !== "cancelled" &&
+            !invoice.historicallyPaid &&
             !invoice.lines.some((line) => line.stitchingOrderId) ? (
               <ChangeBillCustomer invoice={invoice} onSaved={refresh} />
             ) : null}
@@ -1133,7 +1138,7 @@ function BillScreen({
             <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-semibold">Invoice summary</h2>
               <div className="flex flex-wrap gap-2">
-                {!editable && invoice.status !== "cancelled" ? (
+                {!editable && invoice.status !== "cancelled" && !invoice.historicallyPaid ? (
                   <Button type="button" variant="outline" onClick={onEdit}>
                     <Pencil aria-hidden /> Edit invoice
                   </Button>
@@ -1173,6 +1178,7 @@ function BillScreen({
                 },
                 { label: "Invoice total", value: invoice.total },
                 { label: "Collected", value: invoice.collected },
+                ...(invoice.historicallyPaid ? [{ label: "Historical paid correction", value: invoice.historicalPaidAmount ?? 0 }] : []),
                 ...(invoice.returnCredit > 0
                   ? [{ label: "Return credit", value: invoice.returnCredit }]
                   : []),
@@ -1220,6 +1226,12 @@ function BillScreen({
           {invoice.remarks}
         </p>
       ) : null}
+      {invoice?.historicallyPaid ? (
+        <section className="space-y-3 rounded-xl border bg-card p-4">
+          <p className="text-sm">This bill was marked paid as a historical correction. Payment details remain unchanged.</p>
+          {isAdmin ? <ReopenHistoricalBill invoice={invoice} onSaved={refresh} /> : null}
+        </section>
+      ) : null}
       {editable && invoice && invoice.status !== "cancelled" ? (
         <div className={newEntry ? invoiceWorkspace : undefined}>
           <div className="min-w-0 space-y-4">
@@ -1251,9 +1263,13 @@ function BillScreen({
                   <dd className="font-semibold">{formatRupees(invoice.total)}</dd>
                 </div>
                 <div className="flex justify-between gap-3">
-                  <dt>Paid</dt>
+                  <dt>Collected</dt>
                   <dd>{formatRupees(invoice.collected)}</dd>
                 </div>
+                {invoice.historicallyPaid ? (
+                  <div className="flex justify-between gap-3"><dt>Historical paid correction</dt>
+                    <dd>{formatRupees(invoice.historicalPaidAmount ?? 0)}</dd></div>
+                ) : null}
                 {invoice.returnCredit > 0 ? (
                   <div className="flex justify-between gap-3">
                     <dt>Return credit</dt>
@@ -1458,6 +1474,62 @@ function BillScreen({
         />
       ) : null}
     </div>
+  );
+}
+
+function ReopenHistoricalBill({ invoice, onSaved }: { invoice: InvoiceDetail; onSaved: () => void }) {
+  const [open, setOpen] = useState(false);
+  const [reason, setReason] = useState("");
+  const [confirmation, setConfirmation] = useState("");
+  const reopen = useMutation({
+    mutationFn: () => apiFetch(`/api/invoices/${invoice.id}/historical-paid/reopen`, {
+      method: "POST", body: JSON.stringify({ reason }),
+    }),
+    onSuccess: () => {
+      setOpen(false);
+      setReason("");
+      setConfirmation("");
+      toast.success("Bill reopened for review.");
+      onSaved();
+    },
+    onError: (error: Error) => toast.error(error.message),
+  });
+  return (
+    <>
+      <Button type="button" variant="outline" onClick={() => setOpen(true)}>Reopen bill</Button>
+      <Dialog open={open} onOpenChange={(next) => {
+        if (reopen.isPending) return;
+        setOpen(next);
+        if (!next) { setReason(""); setConfirmation(""); }
+      }}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Reopen bill {invoice.billNo}</DialogTitle>
+            <DialogDescription>
+              Restore its outstanding balance after confirming it is due. Enter a reason and type lc to confirm.
+            </DialogDescription>
+          </DialogHeader>
+          <form className="space-y-4" onSubmit={(event) => {
+            event.preventDefault();
+            if (reason.trim() && confirmation.trim().toLowerCase() === "lc") reopen.mutate();
+          }}>
+            <Field label="Reason" id="historical-reopen-reason">
+              <Input id="historical-reopen-reason" value={reason} maxLength={300} required
+                onChange={(event) => setReason(event.target.value)} />
+            </Field>
+            <Field label="Type lc to confirm" id="historical-reopen-confirm">
+              <Input id="historical-reopen-confirm" value={confirmation} autoComplete="off"
+                onChange={(event) => setConfirmation(event.target.value)} />
+            </Field>
+            <DialogFooter>
+              <Button type="submit" disabled={reopen.isPending || !reason.trim() || confirmation.trim().toLowerCase() !== "lc"}>
+                {reopen.isPending ? "Reopening…" : "Reopen bill"}
+              </Button>
+            </DialogFooter>
+          </form>
+        </DialogContent>
+      </Dialog>
+    </>
   );
 }
 
@@ -2464,7 +2536,8 @@ function invoiceWhatsAppUrl(invoice: InvoiceDetail): string {
       (line) => `${line.productName} × ${line.quantity} · ${formatRupees(line.amount)}`,
     ),
     `Total ${formatRupees(invoice.total)}`,
-    `Paid ${formatRupees(invoice.collected)}`,
+    `Collected ${formatRupees(invoice.collected)}`,
+    ...(invoice.historicallyPaid ? [`Historical paid correction ${formatRupees(invoice.historicalPaidAmount ?? 0)}`] : []),
     ...(invoice.returnCredit ? [`Return credit ${formatRupees(invoice.returnCredit)}`] : []),
     `Balance due ${formatRupees(invoice.balance)}`,
     ...(invoice.refundDue ? [`Refund or credit due ${formatRupees(invoice.refundDue)}`] : []),
@@ -2475,9 +2548,11 @@ function invoiceWhatsAppUrl(invoice: InvoiceDetail): string {
 function salesBillHtml(invoice: InvoiceDetail): string {
   const gross = invoice.lines.reduce((sum, line) => sum + lineAmount(line.quantity, line.rate), 0);
   const discount = invoice.lines.reduce((sum, line) => sum + line.discount, 0);
-  const credit = invoice.returnCredit
+  const credit = (invoice.returnCredit
     ? slipRow("RETURN CREDIT", plainAmount(invoice.returnCredit))
-    : "";
+    : "") + (invoice.historicallyPaid
+      ? slipRow("HISTORICAL PAID CORRECTION", plainAmount(invoice.historicalPaidAmount ?? 0))
+      : "");
   const refund = invoice.refundDue
     ? slipRow("REFUND OR CREDIT DUE", plainAmount(invoice.refundDue))
     : "";
@@ -2496,7 +2571,7 @@ function salesBillHtml(invoice: InvoiceDetail): string {
       return `<tr><td><h4>${index + 1}</h4></td><td><h4>${escapePrint(line.productName)}</h4>${notes ? `<div class="receipt-item-details">${escapePrint(notes)}</div>` : ""}</td><td><h4>${plainAmount(line.amount)}</h4></td></tr>`;
     })
     .join("");
-  return `<table class="receipt-header"><tbody>${shopHeading()}<tr><th class="center" colspan="2"><h4>SALES BILL</h4></th></tr>${slipRow("BILL NO.", invoice.billNo)}${slipRow("DATE", legacyDate(invoice.billedOn))}${slipRow("NAME", invoice.customerName)}${slipRow("MOBILE NO.", invoice.customerPhone)}</tbody></table><table class="receipt-items"><thead><tr><th><h4>SL.NO.</h4></th><th><h4>PARTICULARS</h4></th><th><h4>AMOUNT</h4></th></tr></thead><tbody>${lines}</tbody></table><table class="receipt-totals"><tbody>${slipRow("GROSS", plainAmount(gross))}${slipRow("DISCOUNT", plainAmount(discount))}${slipRow("NET TOTAL", plainAmount(invoice.total))}${slipRow("PAID", plainAmount(invoice.collected))}${credit}${slipRow("BALANCE", plainAmount(invoice.balance))}${refund}</tbody></table><table class="receipt-footer"><tbody><tr><th><h4>NOTE : <br>1. Any complaint for goods should be made within 3 days.<br>2. We are not responsible for any damage or colour fades.</h4></th></tr></tbody></table>`;
+  return `<table class="receipt-header"><tbody>${shopHeading()}<tr><th class="center" colspan="2"><h4>SALES BILL</h4></th></tr>${slipRow("BILL NO.", invoice.billNo)}${slipRow("DATE", legacyDate(invoice.billedOn))}${slipRow("NAME", invoice.customerName)}${slipRow("MOBILE NO.", invoice.customerPhone)}</tbody></table><table class="receipt-items"><thead><tr><th><h4>SL.NO.</h4></th><th><h4>PARTICULARS</h4></th><th><h4>AMOUNT</h4></th></tr></thead><tbody>${lines}</tbody></table><table class="receipt-totals"><tbody>${slipRow("GROSS", plainAmount(gross))}${slipRow("DISCOUNT", plainAmount(discount))}${slipRow("NET TOTAL", plainAmount(invoice.total))}${slipRow("COLLECTED", plainAmount(invoice.collected))}${credit}${slipRow("BALANCE", plainAmount(invoice.balance))}${refund}</tbody></table><table class="receipt-footer"><tbody><tr><th><h4>NOTE : <br>1. Any complaint for goods should be made within 3 days.<br>2. We are not responsible for any damage or colour fades.</h4></th></tr></tbody></table>`;
 }
 
 function salesBillDocument(invoice: InvoiceDetail): string {
