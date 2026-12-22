@@ -3,7 +3,7 @@ import { CareNav, ContactLinks, shippingSummary, useBoutique } from './boutique'
 import { useState, useEffect, type FormEvent } from 'react'
 import { ArrowRight, ArrowUpRight, ChevronDown, Heart, Menu, Minus, Plus, Ruler, Search, ShoppingBag, Truck, UserRound, X } from 'lucide-react'
 import { Link, useLocation, useNavigate } from 'react-router-dom'
-import { collectionUrl, matchesSearch, matchingColors, money, priceFor, productUrl, skuFor } from './catalog'
+import { categoryUrl, collectionUrl, matchesSearch, matchingColors, money, priceFor, productUrl, skuFor } from './catalog'
 import { bagCount, deliveryThreshold, linePrice, lineKey, shipping, standardDeliveryFee, subtotal, useShop } from './shop'
 import { useCatalog } from './catalog-provider'
 import { Dialog, EmptyState, Photo, Wordmark } from './ui'
@@ -19,14 +19,20 @@ function useNavigation() {
   return links
 }
 
+function useCategoryNavigation() {
+  const { categories } = useCatalog()
+  return categories.map(item => ({ name: item.name, to: categoryUrl(item.id) }))
+}
+
 export function Header() {
   const navigation = useNavigation()
+  const categoryNavigation = useCategoryNavigation()
   const { bag, wishlist, openOverlay } = useShop()
   const count = bagCount(bag)
   const { pathname, search } = useLocation()
   const site=useBoutique()
-  const [groupsOpen, setGroupsOpen] = useState(false)
-  useEffect(() => setGroupsOpen(false), [pathname, search])
+  const [openMenu, setOpenMenu] = useState<'collections' | 'categories' | null>(null)
+  useEffect(() => setOpenMenu(null), [pathname, search])
   const newArrivals = pathname === collectionUrl() && new URLSearchParams(search).get('sort') === 'new'
 
   return <header className="site-header">
@@ -43,20 +49,36 @@ export function Header() {
       <nav aria-label="Main navigation">
         <Link to={navigation[1].to} aria-current={pathname === collectionUrl() && !newArrivals ? 'page' : undefined}>Shop all</Link>
         {navigation.length > 2 && <div className="nav-collections" onBlur={event => {
-          if (!event.currentTarget.contains(event.relatedTarget)) setGroupsOpen(false)
+          if (!event.currentTarget.contains(event.relatedTarget)) setOpenMenu(null)
         }} onKeyDown={event => {
           if (event.key === 'Escape') {
-            setGroupsOpen(false)
+            setOpenMenu(null)
             event.currentTarget.querySelector('button')?.focus()
           }
         }}>
-          <button type="button" aria-expanded={groupsOpen} onClick={() => setGroupsOpen(!groupsOpen)}>Collections <ChevronDown size={14} /></button>
-          {groupsOpen && <div className="nav-options">
-            {navigation.slice(2).map(item => <Link key={item.to} to={item.to} onClick={() => setGroupsOpen(false)}
+          <button type="button" aria-expanded={openMenu === 'collections'} onClick={() => setOpenMenu(openMenu === 'collections' ? null : 'collections')}>Collections <ChevronDown size={14} /></button>
+          {openMenu === 'collections' && <div className="nav-options">
+            {navigation.slice(2).map(item => <Link key={item.to} to={item.to} onClick={() => setOpenMenu(null)}
               aria-current={pathname === item.to ? 'page' : undefined}>
                 {item.image && <Photo name={item.image} alt="" thumbnail />}
                 <span>{item.name}</span><ArrowUpRight size={15} aria-hidden="true" />
               </Link>)}
+          </div>}
+        </div>}
+        {categoryNavigation.length > 0 && <div className="nav-collections" onBlur={event => {
+          if (!event.currentTarget.contains(event.relatedTarget)) setOpenMenu(null)
+        }} onKeyDown={event => {
+          if (event.key === 'Escape') {
+            setOpenMenu(null)
+            event.currentTarget.querySelector('button')?.focus()
+          }
+        }}>
+          <button type="button" aria-expanded={openMenu === 'categories'} onClick={() => setOpenMenu(openMenu === 'categories' ? null : 'categories')}>Categories <ChevronDown size={14} /></button>
+          {openMenu === 'categories' && <div className="nav-options">
+            {categoryNavigation.map(item => <Link key={item.to} to={item.to} onClick={() => setOpenMenu(null)}
+              aria-current={pathname + search === item.to ? 'page' : undefined}>
+              <span>{item.name}</span><ArrowUpRight size={15} aria-hidden="true" />
+            </Link>)}
           </div>}
         </div>}
         <Link to={navigation[0].to} aria-current={newArrivals ? 'page' : undefined}>{navigation[0].name}</Link>
@@ -175,6 +197,7 @@ function SearchDialog() {
 
 function MenuDrawer() {
   const navigation = useNavigation()
+  const categoryNavigation = useCategoryNavigation()
   const { openOverlay } = useShop()
   const close = () => openOverlay(null)
 
@@ -186,6 +209,10 @@ function MenuDrawer() {
           <span>{item.name}</span><ArrowUpRight size={19} aria-hidden="true" />
         </Link>)}
       </nav>
+      {categoryNavigation.length > 0 && <nav aria-label="Shop by category" className="menu-categories">
+        <p className="eyebrow">Shop by category</p>
+        <div>{categoryNavigation.map(item => <Link key={item.to} to={item.to} onClick={close}>{item.name}<ArrowUpRight size={16} aria-hidden="true" /></Link>)}</div>
+      </nav>}
       <nav aria-label="The house and client care" className="menu-utility">
         {phase1Enabled && <Link to="/orders/guest" onClick={close}>Track guest order</Link>}
         <Link to="/our-story" onClick={close}>Our story</Link>

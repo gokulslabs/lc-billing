@@ -3,7 +3,7 @@ import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { ArrowUpRight } from 'lucide-react'
 import { Link } from 'react-router-dom'
 import { ContactLinks, FittingForm, useBoutique } from './boutique'
-import { collectionUrl } from './catalog'
+import { categoryUrl, collectionUrl } from './catalog'
 import { useCatalog } from './catalog-provider'
 import { CampaignHero } from './hero'
 import { Dialog, Photo, ProductCard } from './ui'
@@ -70,6 +70,22 @@ function CollectionEditorial() {
   </section>
 }
 
+function CategoryIndex() {
+  const { categories } = useCatalog()
+  if (!categories.length) return null
+  return <section className="category-index page-width" aria-labelledby="category-index-title">
+    <div className="edit-heading">
+      <h2 id="category-index-title">Shop by <em>category</em></h2>
+      <Link className="text-link" to={collectionUrl()}>Shop all <ArrowUpRight size={15} aria-hidden="true" /></Link>
+    </div>
+    <nav aria-label="Shop by product category" className="category-index-grid">
+      {categories.map(item => <Link key={item.id} to={categoryUrl(item.id)}>
+        <span>{item.name}</span><ArrowUpRight size={19} aria-hidden="true" />
+      </Link>)}
+    </nav>
+  </section>
+}
+
 function Bespoke() {
   const [open, setOpen] = useState(false)
   return <section className="bespoke page-width" id="bespoke-appointment" tabIndex={-1} aria-labelledby="bespoke-title">
@@ -119,7 +135,7 @@ export function Home() {
   const sections = content?.sections ?? ['campaign', 'collections', 'arrivals', 'craft', 'bespoke']
   const blocks: Record<string, ReactNode> = {
     campaign: <CampaignHero />,
-    collections: <CollectionEditorial />,
+    collections: <><CollectionEditorial /><CategoryIndex /></>,
     arrivals: newEdit.length > 0 ? <section className="arrivals page-width" aria-labelledby="arrivals-title">
       <div className="section-heading">
         <h2 id="arrivals-title">New <em>arrivals</em></h2>

@@ -81,6 +81,7 @@ export const money = (price: number) => inr.format(price)
 export const productUrl = (id: string, color?: string) =>
   '/product/' + id + (color ? '?' + new URLSearchParams({ color }) : '')
 export const collectionUrl = (id = '') => '/collections' + (id ? '/' + id : '')
+export const categoryUrl = (id: string) => collectionUrl() + '?' + new URLSearchParams({ category: id })
 
 export function matchesSearch(product: Product, search: string) {
   const keywords = [product.name, product.category, product.collection, product.subtitle, product.description, product.fabric,

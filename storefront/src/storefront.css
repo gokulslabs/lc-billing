@@ -69,6 +69,13 @@
 .campaign-plate img { object-fit: cover; object-position: center var(--image-y); }
 
 .storefront .collection-editorial { padding-block: var(--editorial-space); }
+.storefront .category-index { padding-block: 0 var(--editorial-space); }
+.category-index-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); border-top: 1px solid var(--rule); }
+.category-index-grid a { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-width: 0; min-height: 68px; padding: 12px 18px; border-bottom: 1px solid var(--rule); color: var(--ink); font: 600 clamp(1.35rem, 2vw, 2rem)/1 var(--font-display); }
+.category-index-grid a:not(:nth-child(4n+1)) { border-left: 1px solid var(--rule); }
+.category-index-grid a:hover { color: var(--accent); background: var(--soft); }
+.category-index-grid a span { overflow-wrap: anywhere; }
+.category-index-grid a svg { flex: none; color: var(--accent); }
 .edit-heading { display: flex; align-items: end; justify-content: space-between; gap: clamp(18px, 4vw, 72px); margin-bottom: clamp(20px, 2vw, 32px); }
 .edit-heading h2, .studio h2 { font-size: clamp(2.6rem, 4.65vw, 5.3rem); letter-spacing: -.062em; line-height: .85; margin-top: 8px; }
 .edit-spread { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: clamp(14px, 1.65vw, 28px); align-items: start; }
@@ -177,6 +184,11 @@
 .storefront .collection-nav a { flex: none; padding-inline: 7px; min-height: 48px; }
 .storefront .collection-nav a[aria-current="page"]::after { bottom: 0; }
 .storefront .collection-nav a:focus-visible { outline-offset: -3px; }
+.category-browse { display: flex; align-items: center; gap: 18px; padding-block: 15px; border-bottom: 1px solid var(--rule); }
+.category-browse > span { flex: none; }
+.category-browse > div { display: flex; gap: 8px; overflow-x: auto; min-width: 0; }
+.category-browse a { display: inline-flex; align-items: center; flex: none; min-height: 44px; padding: 7px 14px; border: 1px solid var(--rule); color: var(--ink); font-size: .82rem; }
+.category-browse a:hover, .category-browse a[aria-current="page"] { color: var(--surface); background: var(--accent); border-color: var(--accent); }
 .storefront .listing-toolbar { flex-wrap: wrap; padding-block: 17px; }
 .storefront .sort-control select { min-height: 48px; }
 .storefront .listing section > [role="alert"] { border-inline-start: 3px solid var(--accent); padding: 14px 16px; background: var(--surface); }
@@ -483,6 +495,10 @@
 .storefront :is(.nav-options,.menu-links) a span { flex: 1; overflow-wrap: anywhere; }
 .storefront :is(.nav-options,.menu-links) img { width: 44px; height: 44px; object-fit: cover; margin-right: 6px; }
 .storefront .menu-links a:has(img) { padding-block: 8px; }
+.storefront .menu-categories { margin-top: 27px; }
+.storefront .menu-categories > div { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0 12px; margin-top: 8px; }
+.storefront .menu-categories a { display: flex; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; border-bottom: 1px solid var(--rule); font-size: .88rem; }
+.storefront .menu-categories a svg { flex: none; color: var(--accent); }
 .house-nav-link { margin-right: 18px; }
 .house-nav-link:hover { color: var(--accent); text-decoration: underline; text-underline-offset: 6px; }
 .campaign-secondary { margin-left: 22px; min-height: 46px; }
@@ -524,6 +540,12 @@
   .storefront .navbar .wordmark { font-size: clamp(1.26rem, 6.1vw, 1.7rem); }
 }
 @media (max-width: 700px) {
+  .category-index-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .category-index-grid a { min-height: 59px; padding: 10px; }
+  .category-index-grid a:not(:nth-child(4n+1)) { border-left: 0; }
+  .category-index-grid a:nth-child(2n) { border-left: 1px solid var(--rule); }
+  .category-browse { display: block; }
+  .category-browse > div { margin-top: 7px; }
   .campaign-immersive .campaign-plate { --image-y: 24%; min-height: clamp(465px, min(148vw, 75svh), 690px); }
   .campaign-immersive .campaign-words {
     align-content: end;

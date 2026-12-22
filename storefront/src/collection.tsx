@@ -3,7 +3,7 @@ import { useListing } from './listing'
 import { useState, useEffect } from 'react'
 import { ChevronDown, SlidersHorizontal, X } from 'lucide-react'
 import { Link, useLocation, useParams, useSearchParams } from 'react-router-dom'
-import { collectionUrl, matchesSearch, matchingColors, sortSizes } from './catalog'
+import { categoryUrl, collectionUrl, matchesSearch, matchingColors, sortSizes } from './catalog'
 import { useCatalog } from './catalog-provider'
 import { Dialog, Photo, ProductCard } from './ui'
 import { SampleShelf } from './sample-store'
@@ -30,6 +30,7 @@ export function Collection() {
   const sizes = params.getAll('size')
   const colors = params.getAll('color')
   const categoryFilters = params.getAll('category')
+  const selectedCategory = categoryFilters.length === 1 ? categories.find(item => item.id === categoryFilters[0]) : undefined
   const prices = params.getAll('price').filter(value => priceBands.some(band => band.value === value))
   const sortValue = params.get('sort') ?? ''
   const sort = ['new', 'low', 'high'].includes(sortValue) ? sortValue : 'featured'
@@ -104,9 +105,10 @@ export function Collection() {
 
   const activeFilters = sizes.length + colors.length + prices.length + categoryFilters.length + Number(available)
   const displayColors = colors.length ? colors : matchingColors(query, products)
-  const title = query ? 'Search results' : activeCollection?.name ?? (sort === 'new' ? 'New Arrivals' : 'All Collections')
+  const title = query ? 'Search results' : activeCollection?.name ?? selectedCategory?.name ?? (sort === 'new' ? 'New Arrivals' : 'All Collections')
   const categoryParams = new URLSearchParams(params)
   categoryParams.delete('from')
+  categoryParams.delete('category')
   const categorySearch = categoryParams.toString()
   const total = page?.total ?? filtered.length
   const loading = phase1Enabled && !page && !failed
@@ -128,7 +130,7 @@ export function Collection() {
 
   function renderFilterOptions() {
     return <div className="filter-options">
-      {!activeCollection && categories.length > 0 && <fieldset>
+      {categories.length > 0 && <fieldset>
         <legend>Category</legend>
         <div className="filter-choices">{categories.map(entry => <label key={entry.id} className="check-option">
           <input type="checkbox" checked={categoryFilters.includes(entry.id)} onChange={() => toggle('category', entry.id)} />{entry.name}
@@ -185,6 +187,11 @@ export function Collection() {
           to={{ pathname: collectionUrl(item.id), search: categorySearch }} key={item.id}
           aria-current={(activeCollection?.id ?? '') === item.id ? 'page' : undefined}>{item.name}</Link>)}
       </nav>
+      {categories.length > 0 && <nav className="category-browse" aria-label="Browse product categories">
+        <span className="eyebrow">Categories</span>
+        <div>{categories.map(item => <Link key={item.id} to={categoryUrl(item.id)}
+          aria-current={!category && categoryFilters.length === 1 && categoryFilters[0] === item.id ? 'page' : undefined}>{item.name}</Link>)}</div>
+      </nav>}
       <div className="listing-toolbar" aria-label="Product filters and sorting">
         <p className="results-count" role="status">{loading ? 'Loading…' : failed && !page ? 'Unavailable' : (cursor ? 'Showing ' : '') + countLabel}</p>
         <button type="button" className="button secondary listing-filter" onClick={() => setOpen(true)}
