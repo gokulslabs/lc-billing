@@ -35,6 +35,16 @@ let billingToken: (() => Promise<string>) | undefined
 export function connectBilling(provider: () => Promise<string>) {
   billingToken = provider
 }
+export async function billingRequest<T>(path: '/api/products' | '/api/product-groups', init?: RequestInit): Promise<T> {
+  if (!billingToken) throw Error('Sign in to Billing again.')
+  const headers = new Headers(init?.headers)
+  headers.set('Authorization', 'Bearer ' + await billingToken())
+  if (init?.body) headers.set('Content-Type', 'application/json')
+  const response = await fetch(path, { ...init, headers, redirect: 'error', cache: 'no-store' })
+  const result = await response.json() as T & { error?: string }
+  if (!response.ok) throw Error(result.error || 'Billing could not complete the request.')
+  return result
+}
 export const storefrontOrigin = globalThis.location?.origin ?? ''
 
 export async function apiRequest(url: string, init?: RequestInit) {

@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import type { AdminProduct } from '../../api/catalog/contracts'
-import { phase1Request } from '../phase1-api'
+import { billingRequest, phase1Request } from '../phase1-api'
 import { send, notice } from './shared'
 import { inr } from '../finance'
 import type { Catalog } from './products'
@@ -19,6 +19,59 @@ type Retail = {
 }
 type Page<T> = { items: T[]; next: string | null }
 type Issue = { id: string; name: string; code: string; inventory_no: string; reason: string }
+type BillingGroup = { id: string; name: string }
+
+function ManualProduct({ cancel, edit }: { cancel: () => void; edit: (p: AdminProduct) => void }) {
+  const [groups, setGroups] = useState<BillingGroup[]>([])
+  const [error, setError] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [created, setCreated] = useState<{ id: string; code: string }>()
+  useEffect(() => {
+    let active = true
+    billingRequest<{ groups: BillingGroup[] }>('/api/product-groups')
+      .then(data => { if (active) setGroups(data.groups) })
+      .catch(e => { if (active) setError(notice(e)) })
+    return () => { active = false }
+  }, [])
+  async function submit(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    const form = new FormData(event.currentTarget)
+    setBusy(true)
+    setError('')
+    try {
+      let product = created
+      if (!product) {
+        const result = await billingRequest<{ product: { id: string; code: string } }>('/api/products', send({
+          groupId: form.get('group'), name: form.get('name'), code: '', unit: 'NO',
+          size: form.get('size'), price: Number(form.get('price')),
+        }, 'POST'))
+        product = result.product
+        setCreated(product)
+      }
+      const slug = skuCode(product.code).toLowerCase()
+      const draft = await phase1Request<AdminProduct>('/staff/billing/listings', send({
+        billingId: product.id, slug, variants: [],
+      }))
+      edit(draft)
+    } catch (e) { setError(notice(e)) }
+    finally { setBusy(false) }
+  }
+  return <form className="admin-form-panel" onSubmit={submit}>
+    <h2>Manually add a product</h2>
+    <p>Create a Billing product and an online draft, then upload its photos and publish. Receive physical stock in Billing Inventory before selling.</p>
+    {error && <p role="alert" className="admin-alert">{error}</p>}
+    {created && <p role="status">Billing product {created.code} was created. Retry to create its online draft.</p>}
+    <fieldset disabled={busy || !!created} className="admin-form-grid">
+      <label>Product name<input name="name" required maxLength={120} /></label>
+      <label>Category<select name="group" required defaultValue=""><option value="">Choose category</option>
+        {groups.map(group => <option key={group.id} value={group.id}>{group.name}</option>)}</select></label>
+      <label>Price (₹)<input name="price" type="number" min="0.01" max="9999999" step="0.01" required /></label>
+      <label>Size (optional)<input name="size" maxLength={40} /></label>
+    </fieldset>
+    <div className="admin-actions"><button className="button primary" disabled={busy || !groups.length}>{busy ? 'Creating…' : created ? 'Retry online draft' : 'Create product and add photos'}</button>
+      <button type="button" className="button secondary" disabled={busy} onClick={cancel}>Back</button></div>
+  </form>
+}
 
 function useRows<T>(path: string) {
   const [data, set] = useState<T>()
@@ -219,6 +272,7 @@ export function SelectBilling({
   close: () => void
 }) {
   const [q, search] = useState('')
+  const [manual, setManual] = useState(false)
   const [after, page] = useState('')
   const [product, choose] = useState<Retail>()
   const { data, problem } = useRows<Page<Retail>>(searchPath('products', q, after))
@@ -229,6 +283,7 @@ export function SelectBilling({
   useEffect(() => {
     if (pieces.data) setLabels(pieces.data.items.map(piece => piece.inventory_no))
   }, [pieces.data])
+  if (manual) return <ManualProduct cancel={() => setManual(false)} edit={edit} />
   async function create(e: FormEvent<HTMLFormElement>) {
     e.preventDefault()
     if (!product || busy) return
@@ -279,6 +334,7 @@ export function SelectBilling({
       ))}
       {!product ? (
         <>
+          <button type="button" className="button secondary" onClick={() => setManual(true)}>Manually add product</button>
           <label>
             Find Billing product
             <input
