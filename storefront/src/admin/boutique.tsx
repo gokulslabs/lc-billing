@@ -146,6 +146,7 @@ function SettingsForm({ initial, reload }: { initial: Settings; reload: () => vo
       {sections.filter(section => !editorial.sections.includes(section)).map(section => <button type="button" key={section} className="text-link"
         onClick={() => editEditorial({ sections: [...editorial.sections, section] })}>Show {section}</button>)}
       <p>Related products</p>
+      <p>These published, in-stock products appear first on the selected product page. Higher-priced alternatives are suggested automatically.</p>
       {editorial.related.map((item, index) => <div className="admin-form-grid" key={index}>
         <Field label="Product slug" required value={item.product} change={product => editEditorial({ related: editorial.related.map((row, i) => i === index ? { ...row, product } : row) })} />
         <Slugs label="Related product slugs" values={item.items} change={items => editEditorial({ related: editorial.related.map((row, i) => i === index ? { ...row, items } : row) })} />

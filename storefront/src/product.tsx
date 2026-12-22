@@ -1,4 +1,3 @@
-import { useSelected } from './listing'
 import { shippingSummary, useBoutique } from './boutique'
 import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { ChevronDown, ChevronLeft, ChevronRight, Maximize2, Minus, Plus, Scissors, Truck } from 'lucide-react'
@@ -9,6 +8,7 @@ import { Dialog, Photo, ProductCard, WishButton } from './ui'
 import { deliveryThreshold, standardDeliveryFee, useShop } from './shop'
 import { ProductOptions, useProductSize } from './product-options'
 import { useCatalog } from './catalog-provider'
+import { useRecommendations } from './recommendations'
 import { ApiError, phase1Enabled, phase1Request } from './phase1-api'
 import type { PublicProduct } from '../api/catalog/contracts'
 
@@ -27,7 +27,7 @@ function SizeGuide({ product, close }: { product: Product; close: () => void }) 
 }
 
 function ProductDetails({ product }: { product: Product }) {
-  const { products: feed, collections, categories, revision } = useCatalog()
+  const { collections, categories } = useCatalog()
   const boutique=useBoutique()
   const [params, setParams] = useSearchParams()
   const color = params.get('color')
@@ -50,11 +50,7 @@ function ProductDetails({ product }: { product: Product }) {
   const groupUrl = general
     ? collectionUrl() + '?' + new URLSearchParams({category: product.category})
     : collectionUrl(product.collection)
-  const manual=boutique?.editorial.related.find(row=>row.product===product.id)?.items ?? []
-  const {items: selected} = useSelected(manual,[],revision)
-  const products = [...selected,...feed]
-  const related = [...manual.flatMap(slug=>products.filter(item=>item.id===slug)), ...products.filter(item => item.category === product.category), ...products.filter(item => item.category !== product.category)]
-    .filter((item,index,items) => item.id !== product.id && items.findIndex(row=>row.id===item.id)===index).slice(0, 4)
+  const { related, upgrades } = useRecommendations(product)
   const imageIndex = Math.min(activeImage, variant.images.length - 1)
   const swipe = useRef<{ id: number; x: number; y: number } | null>(null)
   const didSwipe = useRef(false)
@@ -173,6 +169,12 @@ function ProductDetails({ product }: { product: Product }) {
         <button type="button" className="button primary" disabled={addDisabled} onClick={add}>Add to Bag</button>
       </div>
     </div>
+    {!!upgrades.length && <section className="related related-upgrade page-width" aria-labelledby="upgrade-title">
+      <div className="section-heading"><div><p className="eyebrow">An elevated option</p><h2 id="upgrade-title">Explore a little more</h2></div></div>
+      <div className="product-grid home-products grid grid-cols-2 lg:grid-cols-4">
+        {upgrades.map(item => <ProductCard product={item} key={item.id} />)}
+      </div>
+    </section>}
     {!!related.length && <section className="related page-width" aria-labelledby="related-title">
       <div className="section-heading"><h2 id="related-title">You may also like</h2>
         <Link to={groupUrl} className="text-link">Shop {groupName.toLowerCase()}</Link></div>

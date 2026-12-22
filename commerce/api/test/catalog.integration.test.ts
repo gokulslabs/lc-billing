@@ -3,7 +3,7 @@ import { mkdtemp, mkdir, readFile, utimes, writeFile } from 'node:fs/promises'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import sharp from 'sharp'
-import { eq, sql } from 'drizzle-orm'
+import { and, eq, sql } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/node-postgres/migrator'
 import { afterAll, beforeAll, expect, it } from 'vitest'
 import { createApp } from '../app.js'
@@ -15,6 +15,7 @@ import { loadConfig } from '../config.js'
 import { connect } from '../db/index.js'
 import { seedFullCatalogue } from '../db/seed-full.js'
 import { stockMovements } from '../inventory/schema.js'
+import { stockBalances } from '../inventory/schema.js'
 
 const url = process.env.TEST_DATABASE_URL
 if (!url || !/^\/lc_[a-z0-9_]*test$/.test(new URL(url).pathname) ||
@@ -77,6 +78,40 @@ it('seeds all seven products with distinct barcodes and repeatable opening stock
   expect((await read('/products?category=sarees')).json().items).toHaveLength(2)
   expect((await read('/staff/catalog')).statusCode).toBe(401)
   expect((await read('/staff/catalog', 'inventory')).statusCode).toBe(403)
+})
+
+it('recommends stocked published pieces, respects curation and hides sold-out upgrades', async () => {
+  const path = '/products/meher-lehenga/recommendations'
+  const first = await read(path)
+  expect(first.statusCode, first.body).toBe(200)
+  expect(first.json().upgrades.map((row: { slug: string }) => row.slug)).toContain('sitara-pearl-lehenga')
+  expect([...first.json().related, ...first.json().upgrades].every((row: { slug: string; skus: { available: boolean }[] }) =>
+    row.slug !== 'meher-lehenga' && row.skus.length > 0 && row.skus.every(sku => sku.available))).toBe(true)
+
+  const original = (await read('/staff/store-settings', 'admin')).json()
+  const changed = await write('/staff/store-settings', { ...original, editorial: {
+    ...original.editorial, related: [{ product: 'meher-lehenga', items: ['ira-silk-suit'] }],
+  } }, 'admin', 'PUT')
+  expect(changed.statusCode, changed.body).toBe(200)
+  try {
+    expect((await read(path)).json().related[0].slug).toBe('ira-silk-suit')
+    const [sitara] = await db.select().from(products).where(eq(products.slug, 'sitara-pearl-lehenga'))
+    const variants = await db.select().from(skus).where(eq(skus.productId, sitara.id))
+    const balances = await db.select().from(stockBalances)
+    const affected = balances.filter(row => variants.some(sku => sku.id === row.skuId))
+    try {
+      for (const row of affected) await db.update(stockBalances).set({ onHand: 0 })
+        .where(and(eq(stockBalances.skuId, row.skuId), eq(stockBalances.locationId, row.locationId)))
+      const after = (await read(path)).json()
+      expect([...after.related, ...after.upgrades].map((row: { slug: string }) => row.slug)).not.toContain('sitara-pearl-lehenga')
+    } finally {
+      for (const row of affected) await db.update(stockBalances).set({ onHand: row.onHand })
+        .where(and(eq(stockBalances.skuId, row.skuId), eq(stockBalances.locationId, row.locationId)))
+    }
+  } finally {
+    const current = changed.json()
+    expect((await write('/staff/store-settings', { ...original, revision: current.revision }, 'admin', 'PUT')).statusCode).toBe(200)
+  }
 })
 
 it('validates raw uploads, strips metadata and restricts draft media before publication', async () => {

@@ -586,6 +586,17 @@
 .storefront .bag-actions { gap: 8px; }
 .storefront .bag-actions .text-link { align-self: center; min-height: 44px; }
 .bag-note { color: var(--muted); font-size: .83rem; margin-bottom: 5px; }
+.storefront .bag-recommendations { padding: 22px 0 6px; }
+.storefront .bag-recommendations h3 { margin: 0 0 12px; font-family: var(--font-display); font-size: 1.45rem; }
+.storefront .bag-recommendation-list { display: grid; gap: 10px; }
+.storefront .bag-recommendation-list a { display: grid; grid-template-columns: 64px minmax(0, 1fr); gap: 12px; align-items: center; padding: 9px; border: 1px solid var(--rule); color: inherit; text-decoration: none; }
+.storefront .bag-recommendation-list a:hover { border-color: var(--accent); }
+.storefront .bag-recommendation-list img { width: 64px; aspect-ratio: 4 / 5; object-fit: cover; }
+.storefront .bag-recommendation-list span { display: grid; gap: 4px; min-width: 0; }
+.storefront .bag-recommendation-list strong { font-family: var(--font-display); font-size: 1.15rem; line-height: 1.1; }
+.storefront .bag-recommendation-list small { color: var(--muted); font-size: .78rem; }
+.storefront .bag-recommendation-list em { display: inline-flex; align-items: center; gap: 5px; color: var(--accent); font-size: .8rem; font-style: normal; font-weight: 700; }
+.storefront .related-upgrade { padding-bottom: 0; }
 .storefront .wishlist-page .results-count { font-size: .92rem; }
 .storefront .collection-intro { align-items: center; }
 .storefront .collection-intro .text-link { justify-self: end; min-height: 44px; }

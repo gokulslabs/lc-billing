@@ -8,6 +8,7 @@ import { bagCount, deliveryThreshold, linePrice, lineKey, shipping, standardDeli
 import { useCatalog } from './catalog-provider'
 import { Dialog, EmptyState, Photo, Wordmark } from './ui'
 import { phase1Enabled } from './phase1-api'
+import { useRecommendations } from './recommendations'
 
 function useNavigation() {
   const { collections } = useCatalog()
@@ -211,6 +212,11 @@ function BagDrawer() {
   const { bag, changeQuantity, openOverlay, unavailable, accountError, shoppingBusy } = useShop()
   const count = bagCount(bag)
   const { products, status } = useCatalog()
+  const source = bag.find(line => line.productId && line.availability !== 'archived')?.productId
+  const recommendations = useRecommendations(source)
+  const inBag = new Set(bag.map(line => line.productId))
+  const suggestions = [...recommendations.related, ...recommendations.upgrades]
+    .filter((item, index, items) => !inBag.has(item.id) && items.findIndex(row => row.id === item.id) === index).slice(0, 2)
   const amount = subtotal(bag, products)
   const remaining = Math.max(0, deliveryThreshold - amount)
   const close = () => openOverlay(null)
@@ -251,6 +257,16 @@ function BagDrawer() {
             <button type="button" className="icon-button remove-line" disabled={shoppingBusy} aria-label={'Remove ' + name + ' from bag'} onClick={() => changeQuantity(line, 0)}><X size={17} /></button>
           </article>
         })}
+        {!!suggestions.length && <section className="bag-recommendations" aria-labelledby="bag-recommendations-title">
+          <h3 id="bag-recommendations-title">You may also like</h3>
+          <div className="bag-recommendation-list">{suggestions.map(item => {
+            const variant = item.variants.find(row => row.skus.some(sku => sku.available)) ?? item.variants[0]
+            return <Link key={item.id} to={productUrl(item.id, variant.color)} onClick={close}>
+              <Photo name={variant.images[0]} alt="" thumbnail />
+              <span><strong>{item.name}</strong><small>From {money(item.price)}</small><em>View piece <ArrowRight size={14} aria-hidden="true" /></em></span>
+            </Link>
+          })}</div>
+        </section>}
       </div>
       <div className="dialog-actions bag-actions">
         {phase1Enabled ? <dl className="totals"><div className="total"><dt>Pieces subtotal</dt><dd>{money(amount)}</dd></div></dl> : <OrderTotals amount={amount} />}

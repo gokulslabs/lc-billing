@@ -3,7 +3,9 @@ import { and, asc, eq, gt, inArray, isNull, or, sql, type SQL } from 'drizzle-or
 import type { FastifyInstance } from 'fastify'
 import { z } from 'zod'
 import type { Database } from '../db/index.js'
+import type { Config } from '../config.js'
 import { errors, HttpError, json, slug, uuid, dateTime } from '../http.js'
+import { currentSettings } from '../operations/settings.js'
 import { stockBalances, stockLocations } from '../inventory/schema.js'
 import { detailSchema, galleryImage, guideRow, type PublicProduct } from './contracts.js'
 import { categories, collections, products, skus } from './schema.js'
@@ -48,7 +50,7 @@ async function hydrate(tx: Reader, filter: SQL | undefined, limit: number): Prom
     }))
 }
 
-export function catalogRoutes(app: FastifyInstance, db: Database) {
+export function catalogRoutes(app: FastifyInstance, db: Database, config: Config) {
   const tags = ['Catalogue']
   for (const [path, table] of [['/collections', collections], ['/categories', categories]] as const) {
     app.get(path, { schema: { tags, response: { 200: json(z.object({ items: z.array(taxonomy) })), ...errors() } } }, async () => {
@@ -95,5 +97,62 @@ export function catalogRoutes(app: FastifyInstance, db: Database) {
     const [product] = await readProducts(db, eq(products.slug, request.params.slug), 1)
     if (!product) throw new HttpError(404, 'PRODUCT_NOT_FOUND', 'Product was not found')
     return product
+  })
+
+  app.get<{ Params: { slug: string } }>('/products/:slug/recommendations', {
+    schema: { tags, params: json(z.object({ slug })), response: {
+      200: json(z.object({ related: z.array(listing), upgrades: z.array(listing) })), ...errors(400, 404),
+    } },
+  }, async request => {
+    const [source] = await readProducts(db, eq(products.slug, request.params.slug), 1)
+    if (!source) throw new HttpError(404, 'PRODUCT_NOT_FOUND', 'Product was not found')
+    if (!source.skus.length) return { related: [], upgrades: [] }
+    const sourcePrice = Math.min(...source.skus.map(item => item.pricePaise))
+    const sourceCategory = source.category
+    const sourceCollection = source.collection
+    const manual = (await currentSettings(db, config)).editorial.related
+      .find(row => row.product === source.slug)?.items ?? []
+    const { rows: ranked } = await db.execute<{ slug: string; category: string; collection: string; price: number }>(sql`
+      with available as (
+        select p.slug, coalesce(k.slug,c.slug) as category, c.slug as collection,
+          min(coalesce(s.sale_paise,s.price_paise))::int as price, p.position
+        from products p join collections c on c.id=p.collection_id
+        left join categories k on k.id=p.category_id
+        join skus s on s.product_id=p.id and s.active
+        where p.published and c.published and (k.id is null or k.published)
+          and p.slug <> ${source.slug}
+          and exists (select 1 from stock_balances b join stock_locations l on l.id=b.location_id
+            where b.sku_id=s.id and l.online and b.on_hand>b.reserved+b.allocated)
+        group by p.id,k.slug,c.slug
+      )
+      select slug,category,collection,price from available
+      order by case when category=${sourceCategory} then 0 when collection=${sourceCollection} then 1 else 2 end,
+        abs(price-${sourcePrice}),position,slug limit 24
+    `)
+    const { rows: premium } = await db.execute<{ slug: string }>(sql`
+      select p.slug from products p join collections c on c.id=p.collection_id
+        left join categories k on k.id=p.category_id
+        join skus s on s.product_id=p.id and s.active
+      where p.published and c.published and (k.id is null or k.published)
+        and p.slug <> ${source.slug} and coalesce(k.slug,c.slug)=${sourceCategory}
+        and exists (select 1 from stock_balances b join stock_locations l on l.id=b.location_id
+          where b.sku_id=s.id and l.online and b.on_hand>b.reserved+b.allocated)
+      group by p.id
+      having min(coalesce(s.sale_paise,s.price_paise)) > ${sourcePrice}
+      order by min(coalesce(s.sale_paise,s.price_paise)),p.slug limit 8
+    `)
+    const order = [...new Set([...manual, ...ranked.map(row => row.slug), ...premium.map(row => row.slug)])]
+      .filter(item => item !== source.slug)
+    const rows = order.length ? await readProducts(db, inArray(products.slug, order), order.length) : []
+    const usable = new Map(rows.filter(row => row.gallery.length && row.skus.some(item => item.available))
+      .map(row => [row.slug, row]))
+    const curated = [...new Set(manual)].filter(id => usable.has(id)).slice(0, 4)
+    const upgradeIds = premium.map(row => row.slug).filter(id => usable.has(id) && !curated.includes(id)).slice(0, 2)
+    const relatedIds = [...curated, ...order.filter(id => usable.has(id) && !curated.includes(id) && !upgradeIds.includes(id))].slice(0, 4)
+    const card = (id: string) => {
+      const { care: _care, dispatch: _dispatch, sizeGuide: _guide, sizeChart: _chart, ...product } = usable.get(id)!
+      return { ...product, skus: product.skus.filter(item => item.available) }
+    }
+    return { related: relatedIds.map(card), upgrades: upgradeIds.map(card) }
   })
 }

@@ -122,7 +122,7 @@ export async function createApp(db: Database, config: Config, recovery?: Recover
     orderRoutes(api, db, config, shopping, auth)
     financeRoutes(api, db, config, shopping, auth)
     fulfillmentRoutes(api, db, config, shopping, auth)
-    catalogRoutes(api, db)
+    catalogRoutes(api, db, config)
     adminRoutes(api, db, auth, media, !!verify)
     bulkCatalogueRoutes(api, db, auth, media)
     mediaRoutes(api, db, auth, media, config)
